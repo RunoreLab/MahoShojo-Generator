@@ -1,0 +1,19 @@
+{
+  "format": "mahoshojo-web-package",
+  "formatVersion": 1,
+  "id": "hei-jin-dawn.zero-protocol",
+  "version": "2.34.1",
+  "name": "黑烬黎明：零号协议",
+  "entry": "index.html",
+  "generation": {
+    "target": "static/chapter.json",
+    "mode": "replace",
+    "mediaType": "application/json",
+    "instructions": "generation/instructions.md",
+    "schema": "generation/schema.json",
+    "example": "generation/example.json"
+  },
+  "capabilities": [
+    "scripts"
+  ]
+}

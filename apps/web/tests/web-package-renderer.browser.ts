@@ -196,6 +196,33 @@ describe('魔法少女日麻回放预设的受限运行', () => {
   });
 });
 
+describe('黑烬黎明预设的受限运行', () => {
+  it('横屏可从 Overlay 部署并推进时间，地图和提示随包装配', async () => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setViewportSize({ width: 844, height: 390 });
+    const { html } = await communityPresetExample('hei-jin-dawn.zero-protocol', data => {
+      data.meta.title = '局面部署验证';
+    });
+    const frame = await mount(html);
+    await page.locator('iframe').evaluate(node => { node.style.cssText = 'border:0;width:100vw;height:100vh'; });
+    await frame.waitForSelector('#introStart', { state: 'visible' });
+    expect(await frame.locator('#introTitle').textContent()).toBe('局面部署验证');
+    expect(await frame.locator('#sessionNotice').innerText()).toContain('仅在此窗口保留进度');
+    expect(await frame.locator('#sessionNotice').isVisible()).toBe(true);
+    expect(await frame.locator('#resumePanel').isVisible()).toBe(false);
+    await frame.locator('#introStart').click();
+    await frame.waitForSelector('#intro', { state: 'hidden' });
+    expect(await frame.locator('#svgRegions .map-region').count()).toBe(18);
+    await frame.locator('[data-speed="4"]').click();
+    await frame.waitForFunction(() => Number(document.querySelector('#statWeek')?.textContent) > 0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await frame.waitForSelector('#rotateGate', { state: 'visible' });
+    expect(errors).toEqual([]);
+    expect(requests.filter(url => !url.startsWith(origin) && !url.startsWith('data:') && !url.startsWith('blob:'))).toEqual([]);
+  });
+});
+
 describe('本地 Web 包真实浏览器资源空间',()=>{
   it('runs JSON overlay, nested ESM/CSS and images in an opaque frame without host access',async()=>{
     const {instance}=await createGenericTestPackage();

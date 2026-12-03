@@ -1,0 +1,623 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "黑烬黎明：零号协议 局面包",
+  "type": "object",
+  "required": [
+    "meta",
+    "setup",
+    "acts",
+    "dilemmas",
+    "events",
+    "narrative",
+    "arena"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": [
+        "title",
+        "theme",
+        "dayTotal",
+        "difficulty",
+        "seed"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "theme": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "dayTotal": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 180
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": [
+            "叙事",
+            "标准",
+            "严峻"
+          ]
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        }
+      }
+    },
+    "setup": {
+      "type": "object",
+      "required": [
+        "plague",
+        "city",
+        "objective",
+        "team"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "plague": {
+          "type": "string",
+          "enum": [
+            "V",
+            "B",
+            "F",
+            "Pn",
+            "Z",
+            "D",
+            "T",
+            "N",
+            "Bl",
+            "G",
+            "R1",
+            "R2"
+          ]
+        },
+        "city": {
+          "type": "string",
+          "enum": [
+            "伦敦桥",
+            "汐港",
+            "曜京",
+            "澜川",
+            "赤湾",
+            "霜港",
+            "镜城",
+            "砂都",
+            "翠庭",
+            "星湾",
+            "铁原",
+            "青岬",
+            "雾谷",
+            "银湾",
+            "灰港",
+            "长滩",
+            "北垒",
+            "雨台"
+          ]
+        },
+        "objective": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "enum": [
+                "vaccine",
+                "contain"
+              ]
+            },
+            "params": {
+              "type": "object"
+            }
+          }
+        },
+        "challenges": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "maxLength": 32
+          }
+        },
+        "team": {
+          "type": "array",
+          "minItems": 7,
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "role",
+              "talents",
+              "background",
+              "perk"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 12
+              },
+              "role": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "talents": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "string",
+                  "maxLength": 24
+                }
+              },
+              "background": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24
+              },
+              "perk": {
+                "type": "string",
+                "enum": [
+                  "research",
+                  "authority",
+                  "resources",
+                  "medical"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "acts": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": [
+          "act",
+          "theme",
+          "fromDay",
+          "toDay"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "act": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "theme": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24
+          },
+          "fromDay": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180
+          },
+          "toDay": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180
+          }
+        }
+      }
+    },
+    "dilemmas": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "day",
+          "title",
+          "text",
+          "options"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24
+          },
+          "day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "text": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 220
+          },
+          "options": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "text",
+                "effects"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 24
+                },
+                "effects": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 5,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "target"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "authority",
+                          "resources",
+                          "research",
+                          "manufacturing",
+                          "analysis",
+                          "panic",
+                          "nonCompliance",
+                          "economy",
+                          "infection",
+                          "capacityAdd",
+                          "vaccinatedAdd",
+                          "city.lost",
+                          "teamSp",
+                          "teamHp",
+                          "teamStamina",
+                          "teamTrauma"
+                        ]
+                      },
+                      "delta": {
+                        "type": "number",
+                        "minimum": -100,
+                        "maximum": 100
+                      },
+                      "city": {
+                        "type": "string",
+                        "enum": [
+                          "伦敦桥",
+                          "汐港",
+                          "曜京",
+                          "澜川",
+                          "赤湾"
+                        ]
+                      },
+                      "scope": {
+                        "type": "string",
+                        "enum": [
+                          "global",
+                          "city"
+                        ]
+                      },
+                      "who": {
+                        "type": "string",
+                        "maxLength": 24
+                      },
+                      "value": {
+                        "type": "boolean"
+                      },
+                      "trauma": {
+                        "type": "string",
+                        "maxLength": 24
+                      }
+                    }
+                  }
+                },
+                "delayed": {
+                  "type": "array",
+                  "maxItems": 2,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "weeks",
+                      "text",
+                      "effects"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "weeks": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 20
+                      },
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 180
+                      },
+                      "effects": {
+                        "$ref": "#/properties/dilemmas/items/properties/options/items/properties/effects"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "day",
+          "title",
+          "text",
+          "choices"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24
+          },
+          "day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 180
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "text": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 220
+          },
+          "choices": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "text",
+                "effects"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 24
+                },
+                "effects": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 5,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "target"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "target": {
+                        "type": "string",
+                        "enum": [
+                          "authority",
+                          "resources",
+                          "research",
+                          "manufacturing",
+                          "analysis",
+                          "panic",
+                          "nonCompliance",
+                          "economy",
+                          "infection",
+                          "capacityAdd",
+                          "vaccinatedAdd",
+                          "city.lost",
+                          "teamSp",
+                          "teamHp",
+                          "teamStamina",
+                          "teamTrauma"
+                        ]
+                      },
+                      "delta": {
+                        "type": "number",
+                        "minimum": -100,
+                        "maximum": 100
+                      },
+                      "city": {
+                        "type": "string",
+                        "enum": [
+                          "伦敦桥",
+                          "汐港",
+                          "曜京",
+                          "澜川",
+                          "赤湾"
+                        ]
+                      },
+                      "scope": {
+                        "type": "string",
+                        "enum": [
+                          "global",
+                          "city"
+                        ]
+                      },
+                      "who": {
+                        "type": "string",
+                        "maxLength": 24
+                      },
+                      "value": {
+                        "type": "boolean"
+                      },
+                      "trauma": {
+                        "type": "string",
+                        "maxLength": 24
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "narrative": {
+      "type": "object",
+      "required": [
+        "opening",
+        "gaze",
+        "ending"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "opening": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": [
+              "from",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 30
+              },
+              "text": {
+                "type": "string",
+                "minLength": 20,
+                "maxLength": 220
+              }
+            }
+          }
+        },
+        "gaze": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 6,
+          "items": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 60
+          }
+        },
+        "ending": {
+          "type": "object",
+          "required": [
+            "success",
+            "failure",
+            "pyrrhic"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "success": {
+              "type": "string",
+              "minLength": 40,
+              "maxLength": 600
+            },
+            "failure": {
+              "type": "string",
+              "minLength": 40,
+              "maxLength": 600
+            },
+            "pyrrhic": {
+              "type": "string",
+              "minLength": 40,
+              "maxLength": 600
+            }
+          }
+        }
+      }
+    },
+    "arena": {
+      "type": "object",
+      "required": [
+        "headline",
+        "winner",
+        "impacts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "headline": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "winner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "impacts": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

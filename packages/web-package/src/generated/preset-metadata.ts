@@ -40,5 +40,15 @@ export const PRESET_METADATA: readonly Readonly<{ packageRef: WebPackageRef; tit
     "title": "魔法少女日麻回放",
     "description": "邀你的角色凑一桌日麻，回看这一局的摸牌、出牌和桌边闲聊。I_moly 创作。",
     "downloadUrl": "web-package:builtin/creator.I_moly.riichi-replay@1.0.0"
+  },
+  {
+    "packageRef": {
+      "id": "hei-jin-dawn.zero-protocol",
+      "version": "2.34.1",
+      "digest": "sha256:f21f2566b63a193633a81bac01f34752382dd08686b5945c6c97b5b251a47276"
+    },
+    "title": "黑烬黎明：零号协议",
+    "description": "疫情蔓延，各城接连告急。带领行动组调配人手和物资，决定先支援哪座城。清纯小偶像创作。手机请横屏。",
+    "downloadUrl": "web-package:builtin/hei-jin-dawn.zero-protocol@2.34.1"
   }
 ];
