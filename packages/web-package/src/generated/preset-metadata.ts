@@ -30,5 +30,15 @@ export const PRESET_METADATA: readonly Readonly<{ packageRef: WebPackageRef; tit
     "title": "存续院收容档案",
     "description": "冉霖创作：用宣纸档案呈现异常观察、访谈、录像与时间轴，体验权限黑条、虚构认知检查和模块化附录。",
     "downloadUrl": "web-package:builtin/continuance.cx-archive-package@1.3.3"
+  },
+  {
+    "packageRef": {
+      "id": "creator.I_moly.riichi-replay",
+      "version": "1.0.0",
+      "digest": "sha256:6a7a90fca1dc2e4bab16870588a87546898c0fa03f1ea703d4c95a9e68b734fe"
+    },
+    "title": "魔法少女日麻回放",
+    "description": "邀你的角色凑一桌日麻，回看这一局的摸牌、出牌和桌边闲聊。I_moly 创作。",
+    "downloadUrl": "web-package:builtin/creator.I_moly.riichi-replay@1.0.0"
   }
 ];

@@ -168,6 +168,34 @@ describe('社区收容档案预设的受限运行', () => {
   });
 });
 
+describe('魔法少女日麻回放预设的受限运行', () => {
+  it('小屏可步进查看观战记录和本局结算', async () => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { html } = await communityPresetExample('creator.I_moly.riichi-replay', data => {
+      for (const player of data.players) {
+        player.source = 'user';
+        player.isBuiltinBot = false;
+      }
+      data.spectators = [{ name: '小锦' }];
+      data.events[1].spectatorComment = { name: '小锦', text: '这一手值得复盘。' };
+    });
+    const frame = await mount(html);
+    await page.locator('iframe').evaluate(node => { node.style.cssText = 'border:0;width:100vw;height:100vh'; });
+    await frame.waitForFunction(() => document.querySelector('#hudRoomLabel')?.textContent?.includes('东1局'));
+    expect(await frame.locator('#hudSpectators').innerText()).toContain('小锦');
+    await frame.locator('#btnNext').click();
+    await frame.locator('#btnNext').click();
+    await frame.waitForFunction(() => document.body.innerText.includes('这一手值得复盘'));
+    await frame.locator('#btnSummaryOpen').click();
+    expect(await frame.locator('#modalBody').innerText()).toContain('32700');
+    expect(await frame.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    expect(requests.filter(url => !url.startsWith(origin) && !url.startsWith('data:') && !url.startsWith('blob:'))).toEqual([]);
+  });
+});
+
 describe('本地 Web 包真实浏览器资源空间',()=>{
   it('runs JSON overlay, nested ESM/CSS and images in an opaque frame without host access',async()=>{
     const {instance}=await createGenericTestPackage();

@@ -1,0 +1,343 @@
+{
+  "meta": {
+    "roundLabel": "东1局",
+    "roundWind": "东",
+    "honba": 0,
+    "doraIndicators": [
+      "4万"
+    ],
+    "uraDoraIndicators": [
+      "8筒"
+    ],
+    "remainingTiles": 70,
+    "riichiSticks": 0
+  },
+  "players": [
+    {
+      "seat": "东",
+      "name": "白玫",
+      "source": "user",
+      "isBuiltinBot": false,
+      "scoreBefore": 25000,
+      "scoreAfter": 25000,
+      "initialHand": [
+        "1万",
+        "2万",
+        "3万",
+        "5万",
+        "6万",
+        "2筒",
+        "3筒",
+        "4筒",
+        "7索",
+        "8索",
+        "白",
+        "白",
+        "东",
+        "发"
+      ],
+      "moodAfter": "略微警惕",
+      "isWinner": false,
+      "impactText": "未胡牌"
+    },
+    {
+      "seat": "南",
+      "name": "松花",
+      "source": "builtin",
+      "isBuiltinBot": true,
+      "scoreBefore": 25000,
+      "scoreAfter": 32700,
+      "initialHand": [
+        "2万",
+        "3万",
+        "4万",
+        "6万",
+        "7万",
+        "3筒",
+        "4筒",
+        "5筒",
+        "2索",
+        "7万",
+        "4索",
+        "6索",
+        "6索"
+      ],
+      "moodAfter": "笑着合上记分本",
+      "isWinner": true,
+      "yakuSummary": "立直·断幺九·平和·宝牌1",
+      "hanCount": 4,
+      "impactText": "和牌-立直·断幺九·平和·宝牌1-4番"
+    },
+    {
+      "seat": "西",
+      "name": "雪绒",
+      "source": "builtin",
+      "isBuiltinBot": true,
+      "scoreBefore": 25000,
+      "scoreAfter": 17300,
+      "initialHand": [
+        "1万",
+        "9万",
+        "1筒",
+        "8筒",
+        "9筒",
+        "1索",
+        "5索",
+        "9索",
+        "南",
+        "西",
+        "发",
+        "发",
+        "中"
+      ],
+      "moodAfter": "坦然认输，准备复盘",
+      "isWinner": false,
+      "impactText": "未胡牌（放铳）"
+    },
+    {
+      "seat": "北",
+      "name": "翠雀",
+      "source": "user",
+      "isBuiltinBot": false,
+      "scoreBefore": 25000,
+      "scoreAfter": 25000,
+      "initialHand": [
+        "4万",
+        "4万",
+        "7万",
+        "8万",
+        "9万",
+        "1筒",
+        "2筒",
+        "6筒",
+        "7筒",
+        "3索",
+        "4索",
+        "5索",
+        "9索"
+      ],
+      "moodAfter": "冷静复盘",
+      "isWinner": false,
+      "impactText": "未胡牌"
+    }
+  ],
+  "spectators": [],
+  "events": [
+    {
+      "turn": 1,
+      "seat": "东",
+      "type": "discard",
+      "tile": "发",
+      "thinkingMs": 2200,
+      "hesitatingTiles": [
+        "发",
+        "东"
+      ],
+      "speech": "先处理三元客牌，看清桌上风向再说。",
+      "actionDesc": "指尖轻点两张字牌后利落切出绿发"
+    },
+    {
+      "turn": 1,
+      "seat": "西",
+      "type": "pon",
+      "tile": "发",
+      "fromSeat": "东",
+      "meldTiles": [
+        "发",
+        "发",
+        "发"
+      ],
+      "thinkingMs": 3100,
+      "speech": "碰~这张役牌我就笑纳了。",
+      "actionDesc": "雪绒亮出一对绿发，碰牌后把果茶挪远"
+    },
+    {
+      "turn": 1,
+      "seat": "西",
+      "type": "discard",
+      "tile": "1万",
+      "thinkingMs": 2600,
+      "hesitatingTiles": [
+        "1万",
+        "9索"
+      ],
+      "actionDesc": "顺手清理边张一万"
+    },
+    {
+      "turn": 1,
+      "seat": "北",
+      "type": "draw",
+      "tile": "8筒",
+      "thinkingMs": 1100
+    },
+    {
+      "turn": 1,
+      "seat": "北",
+      "type": "discard",
+      "tile": "9索",
+      "thinkingMs": 3400,
+      "actionDesc": "翠雀扫了一眼雪绒的副露，切出九索"
+    },
+    {
+      "turn": 2,
+      "seat": "东",
+      "type": "draw",
+      "tile": "6索",
+      "thinkingMs": 1200
+    },
+    {
+      "turn": 2,
+      "seat": "东",
+      "type": "discard",
+      "tile": "东",
+      "thinkingMs": 4800,
+      "hesitatingTiles": [
+        "东",
+        "6索"
+      ],
+      "actionDesc": "权衡连庄速度后舍出东"
+    },
+    {
+      "turn": 2,
+      "seat": "南",
+      "type": "draw",
+      "tile": "5万",
+      "thinkingMs": 1300,
+      "actionDesc": "松花把摸到的五万轻轻靠在牌列旁"
+    },
+    {
+      "turn": 2,
+      "seat": "南",
+      "type": "discard",
+      "tile": "2索",
+      "thinkingMs": 3800,
+      "hesitatingTiles": [
+        "2索",
+        "6万"
+      ],
+      "speech": "这张先留着。打一张简单的吧。",
+      "actionDesc": "松花把五万插进手牌，打出二索"
+    },
+    {
+      "turn": 2,
+      "seat": "西",
+      "type": "draw",
+      "tile": "6筒",
+      "thinkingMs": 1100
+    },
+    {
+      "turn": 2,
+      "seat": "西",
+      "type": "discard",
+      "tile": "9筒",
+      "thinkingMs": 2900,
+      "speech": "先打一张看得懂的。",
+      "actionDesc": "雪绒把九筒推出去，顺手挪开果茶"
+    },
+    {
+      "turn": 2,
+      "seat": "北",
+      "type": "draw",
+      "tile": "3万",
+      "thinkingMs": 1000
+    },
+    {
+      "turn": 2,
+      "seat": "北",
+      "type": "discard",
+      "tile": "1筒",
+      "thinkingMs": 3200,
+      "actionDesc": "摸切边张一筒跟打安全牌"
+    },
+    {
+      "turn": 3,
+      "seat": "东",
+      "type": "draw",
+      "tile": "9索",
+      "thinkingMs": 1100
+    },
+    {
+      "turn": 3,
+      "seat": "东",
+      "type": "discard",
+      "tile": "9索",
+      "thinkingMs": 2100
+    },
+    {
+      "turn": 3,
+      "seat": "南",
+      "type": "draw",
+      "tile": "8万",
+      "thinkingMs": 1400
+    },
+    {
+      "turn": 3,
+      "seat": "南",
+      "type": "riichi",
+      "tile": "4索",
+      "thinkingMs": 7600,
+      "hesitatingTiles": [
+        "4索",
+        "3索"
+      ],
+      "speech": "再摸下去茶都凉了。立直。",
+      "actionDesc": "将四索横置拍在河里，摆出千点棒",
+      "tenpaiAfter": [
+        "5万",
+        "8万"
+      ]
+    },
+    {
+      "turn": 3,
+      "seat": "西",
+      "type": "draw",
+      "tile": "6万",
+      "thinkingMs": 1500
+    },
+    {
+      "turn": 3,
+      "seat": "西",
+      "type": "discard",
+      "tile": "6万",
+      "thinkingMs": 11800,
+      "hesitatingTiles": [
+        "6万",
+        "南"
+      ],
+      "speech": "先打六万。算错了就复盘。",
+      "actionDesc": "雪绒看了眼牌河，横过手指推出六万"
+    },
+    {
+      "turn": 3,
+      "seat": "南",
+      "type": "ron",
+      "tile": "6万",
+      "fromSeat": "西",
+      "thinkingMs": 1200,
+      "speech": "荣和。正好，可以喝茶了。",
+      "actionDesc": "松花推开牌列，让大家一起对分"
+    }
+  ],
+  "result": {
+    "outcome": "荣和",
+    "winners": [
+      {
+        "name": "松花",
+        "seat": "南",
+        "type": "荣和",
+        "loser": "雪绒",
+        "yaku": [
+          "立直",
+          "断幺九",
+          "平和",
+          "宝牌1"
+        ],
+        "han": 4,
+        "fu": 30,
+        "points": 7700
+      }
+    ],
+    "summaryText": "东1局第3巡，松花荣和雪绒打出的六万，4番30符7700点，收回自己的立直棒。",
+    "isFinalMatchOver": false
+  }
+}

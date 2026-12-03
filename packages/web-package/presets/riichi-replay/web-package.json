@@ -1,0 +1,19 @@
+{
+  "format": "mahoshojo-web-package",
+  "formatVersion": 1,
+  "id": "creator.I_moly.riichi-replay",
+  "version": "1.0.0",
+  "name": "魔法少女日麻回放",
+  "entry": "index.html",
+  "capabilities": [
+    "scripts"
+  ],
+  "generation": {
+    "target": "data/match.json",
+    "mode": "replace",
+    "mediaType": "application/json",
+    "instructions": "ai/instructions.md",
+    "schema": "schemas/match.schema.json",
+    "example": "generation/example.json"
+  }
+}

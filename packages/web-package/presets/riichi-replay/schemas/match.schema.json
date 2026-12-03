@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "魔法少女日麻回放 单局回放数据",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["meta", "players", "events", "result"],
+  "properties": {
+    "isPlaceholder": {
+      "type": "boolean"
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["roundLabel", "roundWind", "doraIndicators", "remainingTiles", "riichiSticks"],
+      "properties": {
+        "roundLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "roundWind": {
+          "type": "string",
+          "enum": ["东", "南", "西", "北"]
+        },
+        "honba": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        },
+        "doraIndicators": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": { "type": "string", "minLength": 1, "maxLength": 6 }
+        },
+        "uraDoraIndicators": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 5,
+          "items": { "type": "string", "minLength": 1, "maxLength": 6 }
+        },
+        "remainingTiles": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 136
+        },
+        "riichiSticks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        }
+      }
+    },
+    "players": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["seat", "name", "source", "scoreBefore", "scoreAfter", "initialHand", "moodAfter"],
+        "properties": {
+          "seat": {
+            "type": "string",
+            "enum": ["东", "南", "西", "北"]
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "source": {
+            "type": "string",
+            "enum": ["user", "builtin"]
+          },
+          "isBuiltinBot": {
+            "type": "boolean"
+          },
+          "scoreBefore": {
+            "type": "integer",
+            "minimum": -100000,
+            "maximum": 300000
+          },
+          "scoreAfter": {
+            "type": "integer",
+            "minimum": -100000,
+            "maximum": 300000
+          },
+          "initialHand": {
+            "type": "array",
+            "minItems": 13,
+            "maxItems": 14,
+            "items": { "type": "string", "minLength": 1, "maxLength": 6 }
+          },
+          "moodAfter": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "isWinner": {
+            "type": "boolean"
+          },
+          "yakuSummary": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "hanCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 99
+          },
+          "impactText": {
+            "type": "string",
+            "maxLength": 120
+          }
+        }
+      }
+    },
+    "spectators": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 28,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 48 },
+          "note": { "type": "string", "maxLength": 80 }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 220,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["turn", "seat", "type"],
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "seat": {
+            "type": "string",
+            "enum": ["东", "南", "西", "北"]
+          },
+          "type": {
+            "type": "string",
+            "enum": ["draw", "discard", "chi", "pon", "kan", "riichi", "tsumo", "ron", "draw_game"]
+          },
+          "tile": {
+            "type": "string",
+            "maxLength": 6
+          },
+          "fromSeat": {
+            "type": "string",
+            "enum": ["东", "南", "西", "北"]
+          },
+          "meldTiles": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 4,
+            "items": { "type": "string", "minLength": 1, "maxLength": 6 }
+          },
+          "newDoraIndicator": {
+            "type": "string",
+            "maxLength": 6
+          },
+          "thinkingMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000
+          },
+          "hesitatingTiles": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 4,
+            "items": { "type": "string", "minLength": 1, "maxLength": 6 }
+          },
+          "speech": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "actionDesc": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "tenpaiAfter": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 13,
+            "items": { "type": "string", "minLength": 1, "maxLength": 6 }
+          },
+          "spectatorComment": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "text"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 48 },
+              "text": { "type": "string", "minLength": 1, "maxLength": 160 }
+            }
+          }
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "winners", "summaryText", "isFinalMatchOver"],
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": ["自摸", "荣和", "流局"]
+        },
+        "winners": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "seat", "type", "yaku", "han", "points"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 48 },
+              "seat": { "type": "string", "enum": ["东", "南", "西", "北"] },
+              "type": { "type": "string", "enum": ["自摸", "荣和"] },
+              "loser": { "type": "string", "maxLength": 48 },
+              "yaku": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 12,
+                "items": { "type": "string", "minLength": 1, "maxLength": 30 }
+              },
+              "han": { "type": "integer", "minimum": 1, "maximum": 99 },
+              "fu": { "type": "integer", "minimum": 20, "maximum": 130 },
+              "points": { "type": "integer", "minimum": 0, "maximum": 192000 }
+            }
+          }
+        },
+        "summaryText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "isFinalMatchOver": {
+          "type": "boolean"
+        },
+        "finalWinner": {
+          "type": "string",
+          "maxLength": 48
+        }
+      }
+    }
+  }
+}
