@@ -44,6 +44,8 @@ it.each(['uncertain', 'conflict'] as const)('%s 保留输入、不重放；重�
   expect(button('保存').disabled).toBe(true); await click('保存'); expect(port.write).toHaveBeenCalledOnce();
   const next = { ...target, name: '我的草稿', version: 'b'.repeat(64) }; port.read = vi.fn(async () => ({ kind: 'ready' as const, target: next }));
   await click('重新读取云端信息'); expect(field().value).toBe('我的草稿'); expect(document.body.textContent).toContain('不能确认上一请求的结果'); expect(button('保存').disabled).toBe(true); expect(port.onSaved).not.toHaveBeenCalled();
+  expect(button('重新读取云端信息').classList.contains('min-h-8')).toBe(true);
+  expect(button('已核对，使用此版本继续编辑').classList.contains('focus-visible:ring-2')).toBe(true);
   await click('已核对，使用此版本继续编辑'); expect(port.write).toHaveBeenCalledOnce(); await click('保存');
   expect(port.write).toHaveBeenLastCalledWith(next, expect.objectContaining({ name: '我的草稿' }));
 });

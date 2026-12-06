@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { BaseModal } from '../modal/BaseModal';
+import { Button } from '../card-library/Button';
 import { createOwnedCardDeleteController, type OwnedCardDeleteController, type OwnedCardDeletePort } from './owned-card-delete';
 
 const labels = { character: '角色', scenario: '情景', history: '叙事历史', questionnaire: '问卷' };
@@ -29,10 +30,10 @@ export function OwnedCardDeleteDialog({ controller, onManageRecycle }: { control
       <button type="button" className="rounded bg-red-600 px-3 py-2 text-white" onClick={() => void controller.confirm()}>{permanent ? state.active && state.phase === 'confirm-purge-recycle' ? '永久清空并继续' : '确认永久删除' : '移入回收站'}</button>
     </>}
     {state.phase === 'full' && <div className="flex flex-col items-start gap-3">
-      <button type="button" onClick={cancel}>取消</button>
-      <button type="button" onClick={controller.choosePurgeActive}>永久删除「{state.active?.name || '未命名'}」…</button>
-      <button type="button" onClick={() => void controller.chooseClear()}>清空回收站并继续…</button>
-      {onManageRecycle && <button type="button" onClick={manage}>整理回收站</button>}
+      <Button size="sm" onClick={cancel}>取消</Button>
+      <Button size="sm" variant="danger" className="max-w-full break-all" onClick={controller.choosePurgeActive}>永久删除「{state.active?.name || '未命名'}」…</Button>
+      <Button size="sm" variant="danger" onClick={() => void controller.chooseClear()}>清空回收站并继续…</Button>
+      {onManageRecycle && <Button size="sm" onClick={manage}>整理回收站</Button>}
     </div>}
     {state.phase === 'unknown' && <p className="mt-3 text-sm text-gray-600">关闭会保留提示；明确结束只清除此提示，不会撤销服务器请求或确认删除成功。</p>}
     {state.phase === 'unknown' && <button type="button" className="mt-4 mr-3 rounded border px-3 py-2" onClick={() => controller.acknowledge()}>已知晓，结束本次操作</button>}

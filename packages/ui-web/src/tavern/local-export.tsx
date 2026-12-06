@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '../card-library/Button';
 import type { JsonValue } from '@mahoshojo/contracts/json-value';
 import { inferDataCardTemplate } from '@mahoshojo/domain/data-cards';
 import { buildDefaultFieldsFromDataCard, buildTavernExportCard, buildTavernScenarioFragment, getPlaceholderPngBytes, normalizeTavernCard, writeTavernCardToPngBytes, type ExportFields, type TavernScenarioFragment } from '@mahoshojo/domain/tavern-card';
@@ -128,7 +129,7 @@ export function TavernLocalExportPanel({ repository, exportFile, getDefaultBase,
       <TavernExportFields fields={source.fields} onFieldChange={onFieldChange} disabled={blocked} scenarioTools={<div className="mt-3 space-y-2">
         {(Object.keys(initialOptions) as Array<keyof typeof initialOptions>).map((key) => <label key={key} className="flex items-center gap-2 text-xs text-gray-700"><input type="checkbox" checked={options[key]} disabled={blocked} onChange={(event) => { setOptions((previous) => ({ ...previous, [key]: event.target.checked })); setStatus(''); }} />{optionLabels[key]}</label>)}
         <label className="block text-xs text-gray-700">附加本地情景 JSON<input aria-label="附加本地情景 JSON" type="file" accept="application/json,.json" disabled={blocked || scenarioReading} className="input-field mt-1" onChange={(event) => { const file = event.currentTarget.files?.[0] ?? null; event.currentTarget.value = ''; void readAuxiliary(file, 'scenario'); }} /></label>
-        {scenarios.map((scenario, index) => <div key={index} className="flex items-center justify-between text-xs"><span>{scenario.title}</span><button type="button" disabled={blocked} onClick={() => { setScenarios((items) => items.filter((_, at) => at !== index)); }}>移除情景</button></div>)}
+        {scenarios.map((scenario, index) => <div key={index} className="flex items-center justify-between gap-2 text-xs"><span className="min-w-0 break-words">{scenario.title}</span><Button size="sm" disabled={blocked} onClick={() => { setScenarios((items) => items.filter((_, at) => at !== index)); }}>移除情景</Button></div>)}
       </div>} />
       <TavernExportDialogueFields fields={source.fields} onFieldChange={onFieldChange} disabled={blocked} />
       <TavernExportCreatorFields fields={source.fields} onFieldChange={onFieldChange} disabled={blocked} />

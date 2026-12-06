@@ -125,6 +125,8 @@ describe('local questionnaire editor', () => {
     get.mockResolvedValue({ id: 'one', title: '本地问卷', cardType: 'questionnaire', deletedAt: 'deleted', data: original });
     await click('本地问卷'); expect(container.textContent).toContain('问卷已不可用');
     get.mockResolvedValue({ id: 'one', title: '本地问卷', cardType: 'questionnaire', data: original }); await click('本地问卷'); expect(data().title).toBe('已有问卷');
+    const nextPage = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('继续查找下一页'))!;
+    expect(nextPage.classList.contains('min-h-8')).toBe(true);
     await click('继续查找下一页'); expect(list).toHaveBeenLastCalledWith({ cardTypes: ['questionnaire'], limit: 100, cursor: 'next' });
   });
 });

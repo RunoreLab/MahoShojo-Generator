@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '../card-library/Button';
 import { buildEditableQuestionnaire, createEmptyQuestion, importEditableQuestionnaire, type EditableQuestionnaire } from '@mahoshojo/domain/questionnaire-editor';
 import { readQuestionnaireJsonFile } from './file';
 import type { CardRepository } from '@mahoshojo/local-library/repository';
@@ -110,7 +111,7 @@ export function LocalQuestionnairePanel({ repository, saveCard, downloadText, co
             });
           }}>{item.title}</button>)}
           {!items.length ? <p className="text-xs">本页暂无问卷卡</p> : null}
-          {cursor ? <button type="button" onClick={() => void loadLibrary(true)}>继续查找下一页</button> : null}
+          {cursor ? <Button size="sm" onClick={() => void loadLibrary(true)}>继续查找下一页</Button> : null}
           {unreadable ? <p role="status">{unreadable} 条记录暂不可读，已显示可读子集，原件未修改</p> : null}
         </div> : null}
       </div>

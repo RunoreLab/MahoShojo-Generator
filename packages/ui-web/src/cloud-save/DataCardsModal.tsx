@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PageJump } from '../pagination';
+import { Button } from '../card-library/Button';
 import { createPortal } from 'react-dom';
 import DataCard from '../card-library/DataCard';
 import EditCardForm from './EditCardForm';
@@ -743,13 +744,13 @@ function DataCardsModalScope({
                     {(metadata.selection.phase === 'reading' || metadata.selection.phase === 'checking') && <p role="status">正在读取云端信息…</p>}
                     {['uncertain', 'conflict'].includes(metadata.selection.phase) && <div className="space-y-2 text-sm">
                       {metadata.selection.phase === 'uncertain' && <p>关闭只会隐藏本次修改。明确结束会放弃保留的输入和提示，不会撤销服务器可能已执行的修改。</p>}
-                      <button type="button" onClick={() => void metadata.check()}>重新读取云端信息</button>
+                      <div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => void metadata.check()}>重新读取云端信息</Button></div>
                       {metadata.selection.candidate && <div className="rounded border p-2">
                         <p>当前云端名称：{metadata.selection.candidate.name}</p>
                         <p>当前云端描述：{metadata.selection.candidate.description || '（空）'}</p>
                         <p>当前云端可见性：{metadata.selection.candidate.isPublic === -1 ? '封禁' : metadata.selection.candidate.isPublic === 1 ? '公开' : '私有'}</p>
                         <p>此信息仅供核对，不能确认上一请求的结果。编辑输入仍保留。</p>
-                        <button type="button" onClick={metadata.acceptCandidate}>已核对，使用此版本继续编辑</button>
+                        <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" onClick={metadata.acceptCandidate}>已核对，使用此版本继续编辑</Button></div>
                       </div>}
                     </div>}
                   </>} />

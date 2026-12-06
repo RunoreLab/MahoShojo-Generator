@@ -23,6 +23,8 @@ it('full offers four actions; permanent delete uses a new irreversible dialog wi
   await act(async () => { root.render(<OwnedCardDeleteDialog controller={owner} onManageRecycle={manage} />); await owner.beginActive(active.id); });
   expect(document.activeElement?.textContent).toBe('取消'); await click('移入回收站');
   expect(button('永久删除「当前角色」…')).toBeDefined(); expect(button('清空回收站并继续…')).toBeDefined(); expect(button('整理回收站')).toBeDefined();
+  expect(button('永久删除「当前角色」…').classList.contains('border-red-300')).toBe(true);
+  expect(button('整理回收站').classList.contains('min-h-8')).toBe(true);
   await click('永久删除「当前角色」…'); expect(port.write).toHaveBeenCalledTimes(1); expect(document.body.textContent).toContain('无法撤销'); expect(document.body.textContent).toContain('角色'); expect(document.body.textContent).toContain('card-1234567');
   expect(document.activeElement?.textContent).toBe('取消'); await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.querySelector('[role=dialog]')).toBeNull(); expect(blocked).toBe(false); expect(port.write).toHaveBeenCalledTimes(1);

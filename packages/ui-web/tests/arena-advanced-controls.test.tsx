@@ -34,6 +34,8 @@ describe('advanced Arena shared controls', () => {
   it('Lore controls dispatch enable, order, details, remove and preset actions', async () => {
     const toggle = vi.fn(), move = vi.fn(), remove = vi.fn(), preset = vi.fn(), details = vi.fn();
     await render(<QuestionnaireLorePanel selectedQuestionnaires={[selection('A'), selection('B')]} presets={[{ id: 'preset', title: '预设' }]} referenceItemCount={2} maxReferenceItems={256} onAddPreset={preset} onPaste={vi.fn()} onClear={vi.fn()} onRemove={remove} onToggleLore={toggle} onMove={move} onDetails={details} />);
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="上移 A"]')?.classList.contains('min-h-10')).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="下移 A"]')?.classList.contains('focus-visible:ring-2')).toBe(true);
     await act(async () => (container.querySelector('input[type="checkbox"]') as HTMLInputElement).click()); expect(toggle).toHaveBeenCalledWith('A', false);
     await act(async () => (container.querySelector('[aria-label="下移 A"]') as HTMLButtonElement).click()); expect(move).toHaveBeenCalledWith('A', 'down');
     await click('详情'); expect(details).toHaveBeenCalledWith(selection('A')); await click('移除'); expect(remove).toHaveBeenCalledWith('A');

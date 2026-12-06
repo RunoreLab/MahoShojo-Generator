@@ -8,6 +8,7 @@ import type { OwnedCardDeletePort } from './owned-card-delete';
 import { createOwnedCardRestoreController, type OwnedCardRestorePort } from './owned-card-restore';
 import { BaseModal } from '../modal/BaseModal';
 import { PageJump } from '../pagination';
+import { Button } from '../card-library/Button';
 
 export interface OwnedRecycleBinReadPort {
   isCurrent(): boolean;
@@ -123,9 +124,9 @@ export function RecycleBinModal({ isOpen, onClose, port, limit, type: fixedType,
       </div>
       {restore?.message && <p role={restore.phase === 'success' ? 'status' : 'alert'} className="mb-3 rounded border p-3">{restore.message}</p>}
       {writing && <p role="status">{restore?.phase === 'reading' ? '正在核对数据卡…' : '正在恢复，请等待结果…'}</p>}
-      {uncertain && <div className="mb-3 flex gap-3">
-        <button type="button" disabled={loading} onClick={() => { restoration?.check(); setRefresh(value => value + 1); }}>刷新核对当前回收站</button>
-        <button type="button" onClick={() => restoration?.dismiss()}>已核对，结束本次操作</button>
+      {uncertain && <div className="mb-3 flex flex-wrap gap-3">
+        <Button size="sm" disabled={loading} onClick={() => { restoration?.check(); setRefresh(value => value + 1); }}>刷新核对当前回收站</Button>
+        <Button size="sm" onClick={() => restoration?.dismiss()}>已核对，结束本次操作</Button>
       </div>}
       {loading && <p role="status" className="py-8 text-center text-gray-500">正在加载云端回收站…</p>}
       {error && <p role="alert" className="rounded bg-red-50 p-3 text-red-700">{error}</p>}
@@ -143,7 +144,7 @@ export function RecycleBinModal({ isOpen, onClose, port, limit, type: fixedType,
           {deletion.controller && <button type="button" disabled={disabled} className="rounded bg-red-500 px-3 py-1 text-xs text-white" onClick={() => { if (!operation.current && !latest.current.busy && !['reading', 'writing', 'unknown'].includes(restoration?.getSnapshot().phase ?? 'idle')) void deletion.controller?.beginRecycle(card.id); }}>永久删除…</button>}
         </div>
       </div>)}</div>}
-      {page && <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-sm"><button type="button" disabled={disabled || offset === 0} onClick={() => setOffset(Math.max(0, offset - 12))}>上一页</button><span>第 {Math.floor(offset / 12) + 1} 页</span><button type="button" disabled={disabled || page.nextOffset === null} onClick={() => { if (page.nextOffset !== null) setOffset(page.nextOffset); }}>下一页</button>
+      {page && <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-sm"><Button size="sm" disabled={disabled || offset === 0} onClick={() => setOffset(Math.max(0, offset - 12))}>上一页</Button><span>第 {Math.floor(offset / 12) + 1} 页</span><Button size="sm" disabled={disabled || page.nextOffset === null} onClick={() => { if (page.nextOffset !== null) setOffset(page.nextOffset); }}>下一页</Button>
         <PageJump currentPage={Math.floor(offset / 12) + 1} totalPages={Math.max(1, Math.ceil(page.filteredCount / 12))} disabled={disabled} onPageChange={next => setOffset((next - 1) * 12)} />
       </div>}
     </BaseModal>

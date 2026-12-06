@@ -69,6 +69,8 @@ it('loading/error不伪装为空，刷新后才显示已确认空态', async () 
 it('按类型分页与账号总数分开，refresh维持页码，空页可以返回上一页', async () => {
   port.readPage = vi.fn(async (query) => ({ ...page, total: 30, filteredCount: 20, cards: query.offset ? [] : [row], nextOffset: query.offset ? null : 12 }));
   await render({ type: 'questionnaire' }); expect(text()).toContain('账号回收站：30/5'); expect(text()).toContain('当前类型 20 个');
+  expect(button('上一页').classList.contains('min-h-8')).toBe(true);
+  expect(button('下一页').classList.contains('focus-visible:ring-2')).toBe(true);
   await click('下一页'); expect(port.readPage).toHaveBeenLastCalledWith({ limit: 12, offset: 12, type: 'questionnaire' }, expect.any(AbortSignal)); expect(text()).toContain('当前筛选或分页没有数据卡');
   await click('刷新'); expect(port.readPage).toHaveBeenLastCalledWith({ limit: 12, offset: 12, type: 'questionnaire' }, expect.any(AbortSignal));
   await click('上一页'); expect(text()).toContain('第 1 页');
@@ -153,6 +155,8 @@ it('ordinary close hides an unknown restore; only explicit acknowledgement clear
   expect(props.onClose).toHaveBeenCalledOnce(); expect(notice.uncertain).toBe(true);
   await render({ isOpen: false }); await render({ isOpen: true });
   expect(text()).toContain('恢复结果不确定'); expect(restore.write).toHaveBeenCalledOnce();
+  expect(button('刷新核对当前回收站').classList.contains('min-h-8')).toBe(true);
+  expect(button('已核对，结束本次操作').classList.contains('focus-visible:ring-2')).toBe(true);
   await click('已核对，结束本次操作'); expect(notice.uncertain).toBe(false);
   await render({ isOpen: false }); await render({ isOpen: true }); expect(text()).not.toContain('恢复结果不确定');
 });

@@ -1,6 +1,7 @@
 'use client';
 import { useRef, useState, type ReactNode } from 'react';
 import type { QuestionnaireSelection } from '@mahoshojo/domain/questionnaire-selection';
+import { Button } from '../card-library/Button';
 import { useArenaInputLifecycle, type ArenaInputLifecyclePorts } from './input-lifecycle';
 
 /** A stale host scope may cancel without clearing draft text or showing an obsolete error. */
@@ -188,7 +189,7 @@ export function QuestionnaireLorePanel({ selectedQuestionnaires, presets, refere
                         </div>
                       </div>
                         <div className="flex items-center gap-2">
-                          {onMove && <><button type="button" aria-label={`上移 ${selection.questionnaire.title}`} disabled={blocked || index === 0} onClick={() => onMove(selectionId, 'up')}>↑</button><button type="button" aria-label={`下移 ${selection.questionnaire.title}`} disabled={blocked || index === selectedQuestionnaires.length - 1} onClick={() => onMove(selectionId, 'down')}>↓</button></>}
+                          {onMove && <><Button size="icon" aria-label={`上移 ${selection.questionnaire.title}`} disabled={blocked || index === 0} onClick={() => onMove(selectionId, 'up')}>↑</Button><Button size="icon" aria-label={`下移 ${selection.questionnaire.title}`} disabled={blocked || index === selectedQuestionnaires.length - 1} onClick={() => onMove(selectionId, 'down')}>↓</Button></>}
                           {onDetails && <button
                             type="button"
                             className="px-3 py-1.5 text-xs rounded border bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"

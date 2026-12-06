@@ -1,5 +1,6 @@
 'use client';
 import type { ArenaRoomSessionResponse, ArenaRoomSharedConfig } from '@mahoshojo/contracts/arena-room';
+import { Button } from '../card-library/Button';
 import { RoomConfigDiffView } from './RoomConfigDiffView';
 import { buildArenaRoomConfigDiffEntries } from './config-diff';
 import { useState } from 'react';
@@ -24,7 +25,7 @@ export function RoomConfigPublishStatus({ phase, observation, trackingId, busy, 
   const [confirming, setConfirming] = useState<string | null>(null);
   if (phase === 'ended-needs-read') return <section aria-label="配置发布跟踪">
     <p role="status">已结束本机跟踪；这不会撤销服务器请求。再次发布前，请重新读取房间并比较设置。</p>
-    <button type="button" disabled={busy} onClick={onRead}>重新读取房间</button>
+    <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={onRead}>重新读取房间</Button></div>
   </section>;
   return <section aria-label="配置发布跟踪">
     <p role="status">{observationCopy[observation]}</p>
@@ -32,12 +33,16 @@ export function RoomConfigPublishStatus({ phase, observation, trackingId, busy, 
       revision={authoritySession.snapshot.revision} entries={buildArenaRoomConfigDiffEntries(authoritySession.snapshot.sharedConfig, targetConfig, () => undefined)}
       heading="原发布目标与当前房间的差异" localLabel="原发布目标（不是当前草稿）" emptyMessage="当前设置已符合原目标，原请求结果仍未知。" /> : null}
     <p>核对只读取权威状态，不重发发布请求，也不覆盖本地草稿。</p>
-    <button type="button" disabled={busy} onClick={onCheck}>核对当前房间</button>
-    <button type="button" disabled={busy || !canEnd} onClick={() => setConfirming(trackingId)}>结束本次跟踪</button>
+    <div className="mt-3 flex flex-wrap gap-2">
+      <Button size="sm" disabled={busy} onClick={onCheck}>核对当前房间</Button>
+      <Button size="sm" variant="danger" disabled={busy || !canEnd} onClick={() => setConfirming(trackingId)}>结束本次跟踪</Button>
+    </div>
     {confirming === trackingId ? <div role="group" aria-label="确认结束配置跟踪">
       <p>结束跟踪不会取消或回滚已派发的服务器写入。确定不再跟踪这次请求？</p>
-      <button type="button" disabled={busy || !canEnd} onClick={() => { setConfirming(null); onEnd(); }}>确认结束跟踪</button>
-      <button type="button" disabled={busy} onClick={() => setConfirming(null)}>继续跟踪</button>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button size="sm" variant="danger" disabled={busy || !canEnd} onClick={() => { setConfirming(null); onEnd(); }}>确认结束跟踪</Button>
+        <Button size="sm" disabled={busy} onClick={() => setConfirming(null)}>继续跟踪</Button>
+      </div>
     </div> : null}
   </section>;
 }

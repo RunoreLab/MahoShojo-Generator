@@ -14,8 +14,12 @@ const click = async (text: string) => { const button = [...container.querySelect
 it('requires explicit confirmation tied to the displayed operation, not hide or cancel', async () => {
   const c = callbacks();
   await act(async () => root.render(<RoomConfigPublishStatus {...defaults} {...c} />));
+  expect([...container.querySelectorAll('button')].every(button => button.classList.contains('min-h-8'))).toBe(true);
+  expect(container.querySelector<HTMLButtonElement>('button:not(:disabled)')?.classList.contains('border')).toBe(true);
   await click('核对当前房间'); expect(c.onCheck).toHaveBeenCalledOnce(); expect(c.onEnd).not.toHaveBeenCalled();
-  await click('结束本次跟踪'); await click('继续跟踪'); expect(c.onEnd).not.toHaveBeenCalled();
+  await click('结束本次跟踪');
+  expect(container.querySelector('[aria-label="确认结束配置跟踪"] button')?.classList.contains('border-red-300')).toBe(true);
+  await click('继续跟踪'); expect(c.onEnd).not.toHaveBeenCalled();
   await click('结束本次跟踪');
   await act(async () => root.render(<RoomConfigPublishStatus {...defaults} {...c} trackingId="B" />));
   expect(container.querySelector('[aria-label="确认结束配置跟踪"]')).toBeNull();

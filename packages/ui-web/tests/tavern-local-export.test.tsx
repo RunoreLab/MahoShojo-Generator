@@ -214,6 +214,7 @@ describe('rendered local Tavern export journey', () => {
     const exportFile = await mount({ getDefaultBase }); await choose(file(source));
     const bytes = getPlaceholderPngBytes(); await choose({ name: 'chosen.png', size: bytes.length, arrayBuffer: async () => new Uint8Array(bytes).buffer }, '自定义 PNG 底图');
     await choose(file({ templateId: '通用情景', title: '客厅', content: '场景正文' }, 'scene.json'), '附加本地情景 JSON');
+    expect(button('移除情景').classList.contains('min-h-8')).toBe(true);
     toggle('写入竞技场默认世界书'); toggle('把情景片段写入 scenario'); edit('scenario', '自定义舞台');
     await act(async () => button('导出酒馆 PNG').click());
     const card = parseExport(exportFile.mock.calls[0][0]);
