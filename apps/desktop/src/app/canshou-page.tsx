@@ -902,6 +902,9 @@ function CanshouForm({ session, restored }: { session: CanshouSession; restored:
                   filenameBase="残兽问卷_答案备份"
                   hasContent={visibleQuestionTargets.some((item) => Boolean(answersByKey[item.key]?.trim()))}
                   buildContent={buildAnswerExportText}
+                  backupTargets={allQuestionTargets}
+                  answersByKey={answersByKey}
+                  downloadText={downloadTextFile}
                   disabled={busy}
                 />
                 <div className="flex flex-wrap gap-2">

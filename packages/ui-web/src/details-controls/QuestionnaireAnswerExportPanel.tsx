@@ -1,5 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import { Download } from 'lucide-react';
+import type { QuestionnaireAnswerMatchTarget } from '@mahoshojo/domain/questionnaire';
+import { buildQuestionnaireAnswerBackupJson } from '@mahoshojo/domain/questionnaire-answer-export';
 
+import { Button } from '../card-library/Button';
 import { downloadBlob } from '../client/blob';
 import { buildSafeFileName } from '../client/fileName';
 import { copyTextToClipboard } from '../client/clipboard';
@@ -7,12 +11,18 @@ import { copyTextToClipboard } from '../client/clipboard';
 type CopyStatus = 'idle' | 'success' | 'error';
 type PanelVariant = 'light' | 'dark' | 'app';
 
+const downloadAnswerText = (fileName: string, text: string, mimeType: string) =>
+  downloadBlob(new Blob([text], { type: mimeType }), fileName);
+
 export type QuestionnaireAnswerExportPanelProps = {
   variant: PanelVariant;
   title: string;
   filenameBase: string;
   hasContent: boolean;
   buildContent: () => string;
+  backupTargets: readonly QuestionnaireAnswerMatchTarget[];
+  answersByKey: Record<string, string>;
+  downloadText?: (fileName: string, text: string, mimeType: string) => void;
   disabled?: boolean;
 };
 
@@ -22,6 +32,9 @@ export function QuestionnaireAnswerExportPanel({
   filenameBase,
   hasContent,
   buildContent,
+  backupTargets,
+  answersByKey,
+  downloadText = downloadAnswerText,
   disabled = false,
 }: QuestionnaireAnswerExportPanelProps) {
   const [copyStatus, setCopyStatus] = useState<CopyStatus>('idle');
@@ -29,13 +42,15 @@ export function QuestionnaireAnswerExportPanel({
   const [previewContent, setPreviewContent] = useState<string | null>(null);
 
   const actionDisabled = disabled || !hasContent;
+  const hasBackup = backupTargets.some(({ key }) => Boolean(answersByKey[key]?.trim()));
 
   const statusText = useMemo(() => {
+    if (!hasContent && hasBackup) return '当前隐藏题的答案可下载为 JSON 备份。';
     if (!hasContent) return '暂无可导出的答案（尚未填写或已全部清空）。';
     if (copyStatus === 'success') return '✅ 已复制到剪贴板。';
     if (copyStatus === 'error') return '⚠️ 复制失败（内容可能过长或浏览器限制）。建议下载 TXT，或展开下方手动复制。';
-    return '提示：内容较长时，下载 TXT 往往比复制更稳定。';
-  }, [copyStatus, hasContent]);
+    return '下载的 JSON 备份可在「一键填充答案」中导入。';
+  }, [copyStatus, hasBackup, hasContent]);
 
   const resolveContent = useCallback(() => {
     const next = buildContent();
@@ -48,9 +63,17 @@ export function QuestionnaireAnswerExportPanel({
   const handleDownload = () => {
     if (actionDisabled) return;
     const latest = resolveContent();
-    const blob = new Blob([latest], { type: 'text/plain;charset=utf-8' });
-    downloadBlob(blob, buildSafeFileName(filenameBase, 'txt', 'questionnaire-answers'));
+    downloadText(buildSafeFileName(filenameBase, 'txt', 'questionnaire-answers'), latest, 'text/plain;charset=utf-8');
     setCopyStatus('idle');
+  };
+
+  const handleDownloadBackup = () => {
+    if (disabled || !hasBackup) return;
+    downloadText(
+      buildSafeFileName(filenameBase, 'json', 'questionnaire-answers'),
+      buildQuestionnaireAnswerBackupJson(backupTargets, answersByKey),
+      'application/json;charset=utf-8',
+    );
   };
 
   const handleCopy = async () => {
@@ -117,6 +140,9 @@ export function QuestionnaireAnswerExportPanel({
           </p>
         </div>
         <div className="flex flex-wrap gap-2 sm:justify-end">
+          <Button variant="neutral" size="sm" onClick={handleDownloadBackup} disabled={disabled || !hasBackup}>
+            <Download size={16} aria-hidden="true" />下载 JSON 备份
+          </Button>
           <button
             type="button"
             onClick={handleDownload}
@@ -158,6 +184,7 @@ export function QuestionnaireAnswerExportPanel({
       {showPreview && (
         <>
           <textarea
+            aria-label="答案文本备份预览"
             value={previewContent ?? ''}
             readOnly
             className={textareaClassName}

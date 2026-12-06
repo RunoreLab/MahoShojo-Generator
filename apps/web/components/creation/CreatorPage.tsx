@@ -2308,6 +2308,8 @@ export const CreatorPage: React.FC = () => {
             filenameBase="创作问卷_答案备份"
             hasContent={answerItems.length > 0}
             buildContent={buildAnswerExportText}
+            backupTargets={allQuestionTargets}
+            answersByKey={answersByKey}
             disabled={submitting || isTransitioning || isCooldown}
           />
         </>

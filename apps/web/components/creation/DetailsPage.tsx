@@ -1836,6 +1836,8 @@ export const DetailsPage: React.FC = () => {
                   filenameBase="魔法少女问卷_答案备份"
                   hasContent={answerItems.length > 0}
                   buildContent={buildAnswerExportText}
+                  backupTargets={allQuestionTargets}
+                  answersByKey={answersByKey}
                   disabled={submitting || isTransitioning || isCooldown}
                 />
 

@@ -2,9 +2,11 @@ import { describe, expect, test } from 'vitest';
 
 import {
   buildQuestionnaireAnswerExportText,
+  buildQuestionnaireAnswerBackupJson,
   collectQuestionnaireAnswerExportItems,
 } from '@mahoshojo/domain/questionnaire-answer-export';
-import { parseBulkQuestionnaireAnswers } from '@mahoshojo/domain/questionnaire-bulk-parser';
+import { matchBulkQuestionnaireAnswers, parseBulkQuestionnaireAnswers } from '@mahoshojo/domain/questionnaire-bulk-parser';
+import { buildQuestionnaireAnswerLookup } from '@mahoshojo/domain/questionnaire';
 
 describe('buildQuestionnaireAnswerExportText', () => {
   test('produces the Web backup text shape with questionnaire label', () => {
@@ -66,4 +68,30 @@ describe('collectQuestionnaireAnswerExportItems', () => {
       { index: 2, question: '第三题', answer: '答案三' },
     ]);
   });
+});
+
+test('JSON 备份按稳定身份精确保留多问卷、隐藏题和多行正文', () => {
+  const targets = [
+    { index: 0, key: 'first::name', questionnaireId: 'alpha', questionId: 'name', question: '姓名' },
+    { index: 1, key: 'second::name', questionnaireId: 'beta', questionId: 'name', question: '姓名' },
+    { index: 2, key: 'third::name', questionnaireId: 'gamma', questionId: 'name', question: '空题' },
+  ];
+  const multiline = '  第一行\r\nQ2：正文中的角色台词\r\nA：正文中的回答\r\n';
+  const raw = buildQuestionnaireAnswerBackupJson(targets, {
+    'first::name': '蔷薇',
+    'second::name': multiline,
+    'third::name': '  ',
+  });
+  expect(JSON.parse(raw).answerEntries).toEqual([
+    { key: 'first::name', questionnaireId: 'alpha', questionId: 'name', question: '姓名', answer: '蔷薇' },
+    { key: 'second::name', questionnaireId: 'beta', questionId: 'name', question: '姓名', answer: multiline },
+  ]);
+  const visible = [{ ...targets[0]!, index: 0, question: '怎么称呼你？' }];
+  const hidden = { ...targets[1]!, index: 1, key: 'beta-reloaded::name' };
+  const lookup = buildQuestionnaireAnswerLookup([hidden, ...visible]);
+  const backup = parseBulkQuestionnaireAnswers(raw);
+  const restored = matchBulkQuestionnaireAnswers(backup.entries, lookup, visible);
+  expect(restored.unmatchedEntries).toEqual([]);
+  expect(restored.matches.map(({ target, hidden: isHidden, value }) => [target.key, isHidden, value]))
+    .toEqual([['first::name', false, '蔷薇'], ['beta-reloaded::name', true, multiline]]);
 });

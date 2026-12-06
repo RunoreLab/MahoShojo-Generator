@@ -126,7 +126,7 @@ export const buildQuestionKey = (questionnaireId: string | undefined, questionId
 };
 
 export const collectStoredQuestionnaireAnswerItems = <T extends QuestionnaireAnswerMatchTarget>(
-  targets: T[],
+  targets: readonly T[],
   answersByKey: Record<string, string>
 ): StoredQuestionnaireAnswerItem[] => {
   return targets.flatMap((target) => {

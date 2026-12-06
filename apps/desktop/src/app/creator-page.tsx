@@ -1180,6 +1180,9 @@ function CreatorForm({ session, restored }: { session: CreatorSession; restored:
               filenameBase="创作工房_答案备份"
               hasContent={visibleQuestionTargets.some((item) => Boolean(answersByKey[item.key]?.trim()))}
               buildContent={buildAnswerExportText}
+              backupTargets={allQuestionTargets}
+              answersByKey={answersByKey}
+              downloadText={downloadTextFile}
               disabled={busy}
             />
           </>

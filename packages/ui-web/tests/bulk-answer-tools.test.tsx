@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { BulkAnswerTools } from '../src/details-controls/index';
+import { BulkAnswerTools, QuestionnaireAnswerExportPanel } from '../src/details-controls/index';
 import type { QuestionnaireAnswerMatchTarget } from '@mahoshojo/domain/questionnaire';
 
 let container: HTMLDivElement;
@@ -184,5 +184,31 @@ describe('BulkAnswerTools shared handlers', () => {
     expect(button('填充').disabled).toBe(true);
     expect(button('清空存档').disabled).toBe(true);
     expect(container.querySelector('textarea')?.disabled).toBe(true);
+  });
+
+  test('可下载只有隐藏题答案的 JSON，并从文件回灌完整正文', async () => {
+    const download = vi.fn();
+    const answer = '  第一行\nQ2：台词\nA：仍是正文\n';
+    render(<QuestionnaireAnswerExportPanel variant="app" title="备份" filenameBase="问卷备份"
+      hasContent={false} buildContent={() => ''} backupTargets={targets} answersByKey={{ 'q::2': answer }} downloadText={download} />);
+    expect(button('下载 TXT').disabled).toBe(true);
+    await click('下载 JSON 备份');
+    expect(download.mock.lastCall?.[0]).toBe('问卷备份.json');
+    const raw = download.mock.lastCall?.[1];
+    expect(JSON.parse(raw).answerEntries[0].answer).toBe(answer);
+
+    const onApply = vi.fn();
+    render(<BulkAnswerTools targets={targets} indexFallbackTargets={[targets[0]!]} answersByKey={{}} onApplyAnswers={onApply} open />);
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File([raw], '问卷备份.json', { type: 'application/json' });
+    await act(async () => {
+      Object.defineProperty(input, 'files', { value: [file], configurable: true });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container.querySelector('[aria-label="预览题目和答案"]')?.textContent).toContain('当前隐藏');
+    expect(onApply).not.toHaveBeenCalled();
+    await click('确认填充');
+    expect(onApply).toHaveBeenCalledExactlyOnceWith({ 'q::2': answer });
   });
 });

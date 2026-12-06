@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { DEFAULT_MODELSCOPE_SIZE, DEFAULT_MODELSCOPE_MODEL, type ModelScopePresetSize } from '@mahoshojo/ai-core/modelscope';
 import { DEFAULT_NOVELAI_SETTINGS } from '@mahoshojo/ai-core/novelai';
+import { buildQuestionnaireAnswerExportText, collectQuestionnaireAnswerExportItems } from '@mahoshojo/domain/questionnaire-answer-export';
 import { Download, ExternalLink, LogIn, RefreshCw, RotateCw, X } from 'lucide-react';
 
 import { CHARACTER_CARD_EXPORTER_LABEL, MAGICAL_GIRL_CARD_GRADIENT, MagicalGirlCard } from '../character-card';
@@ -15,6 +16,7 @@ import { BattleStoryBranchChainModal, BattleStoryChapterReader, BattleStorySessi
 import { COLOR_MODE_OPTIONS, useColorModePreference } from '../color-mode';
 import { ResultJsonCopyButton } from '../details-controls/ResultJsonCopyButton';
 import { BulkAnswerTools } from '../details-controls/BulkAnswerTools';
+import { QuestionnaireAnswerExportPanel } from '../details-controls/QuestionnaireAnswerExportPanel';
 import { ErrorMessageBox } from '../details-controls/ErrorMessageBox';
 import { ArenaFeedbackView, resolveArenaFeedbackTone } from '../arena/ArenaFeedbackView';
 import { AdvancedArenaPageView } from '../arena/AdvancedArenaPageView';
@@ -291,6 +293,14 @@ function BulkAnswerToolsSample() {
       <BulkAnswerTools variant="app" targets={SAMPLE_BULK_TARGETS} answersByKey={answers} onApplyAnswers={setAnswers}
         open={open} onOpenChange={setOpen} onInfo={setNotice} onError={setNotice} />
       {notice && <p role="status" className="text-sm text-(--app-text)">{notice}</p>}
+      <QuestionnaireAnswerExportPanel variant="app" title="备份问卷答案" filenameBase="问卷样板"
+        hasContent={Object.keys(answers).length > 0}
+        buildContent={() => buildQuestionnaireAnswerExportText({
+          title: '问卷样板答案备份',
+          total: SAMPLE_BULK_TARGETS.length,
+          items: collectQuestionnaireAnswerExportItems(SAMPLE_BULK_TARGETS, answers),
+        })}
+        backupTargets={SAMPLE_BULK_TARGETS} answersByKey={answers} />
       <BulkAnswerTools variant="app" targets={SAMPLE_BULK_TARGETS} answersByKey={{}} onApplyAnswers={() => {}}
         disabledReason="处理待恢复草稿后即可填写。" />
     </div>

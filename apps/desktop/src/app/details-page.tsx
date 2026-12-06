@@ -848,6 +848,9 @@ function DetailsForm({ session, restored }: { session: DetailsSession; restored:
                   filenameBase="魔法少女问卷_答案备份"
                   hasContent={visibleQuestionTargets.some((item) => Boolean(answersByKey[item.key]?.trim()))}
                   buildContent={buildAnswerExportText}
+                  backupTargets={allQuestionTargets}
+                  answersByKey={answersByKey}
+                  downloadText={downloadTextFile}
                   disabled={busy}
                 />
                 <div className="flex flex-wrap gap-2">

@@ -1607,6 +1607,8 @@ export const CanshouPage: React.FC = () => {
                   filenameBase="残兽问卷_答案备份"
                   hasContent={answerItems.length > 0}
                   buildContent={buildAnswerExportText}
+                  backupTargets={allQuestionTargets}
+                  answersByKey={answersByKey}
                   disabled={submitting || isTransitioning || isCooldown}
                 />
 

@@ -1,3 +1,6 @@
+import type { QuestionnaireAnswerMatchTarget } from './questionnaire';
+import { collectStoredQuestionnaireAnswerItems } from './questionnaire-definition';
+
 /**
  * 问卷答案备份文本构造。
  *
@@ -69,3 +72,9 @@ export const collectQuestionnaireAnswerExportItems = <
       ...(target.questionnaireTitle ? { questionnaireTitle: target.questionnaireTitle } : {}),
     }];
   });
+
+/** 复用已有的 answerEntries 结构，保留已答隐藏题、题目身份和完整答案。 */
+export const buildQuestionnaireAnswerBackupJson = (
+  targets: readonly QuestionnaireAnswerMatchTarget[],
+  answersByKey: Record<string, string>,
+): string => JSON.stringify({ answerEntries: collectStoredQuestionnaireAnswerItems(targets, answersByKey) }, null, 2);

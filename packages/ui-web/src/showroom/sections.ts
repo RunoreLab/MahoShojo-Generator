@@ -46,7 +46,7 @@ export const SHOWROOM_SECTIONS: readonly ShowroomSectionMeta[] = [
   {
     id: 'forms',
     title: '表单底座',
-    summary: '.input-group/.input-label/.input-field、生成方式默认/宿主说明、问卷批量填写与禁用原因、卡牌工坊源卡/附加要求输入与主题色选中/自定义态、NovelAI 简单/自定义/禁用设置与优化器插槽、ModelScope 尺寸/可选模型/禁用参数、模型选择器长列表滚动/状态更新/键盘导航/无描述选项及 battle-lite 文本/盒面共享类。',
+    summary: '.input-group/.input-label/.input-field、生成方式默认/宿主说明、问卷批量填写、禁用原因与 JSON 备份、卡牌工坊源卡/附加要求输入与主题色选中/自定义态、NovelAI 简单/自定义/禁用设置与优化器插槽、ModelScope 尺寸/可选模型/禁用参数、模型选择器长列表滚动/状态更新/键盘导航/无描述选项及 battle-lite 文本/盒面共享类。',
   },
   {
     id: 'overlay',

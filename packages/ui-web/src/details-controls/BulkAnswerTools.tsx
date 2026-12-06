@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ClipboardPaste } from 'lucide-react';
 import {
   buildQuestionnaireAnswerLookup,
@@ -252,12 +252,26 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
   const visible = indexFallbackTargets ?? targets;
   const reason = disabledReason ?? (visible.length === 0 ? '当前没有可填充的题目，请先选择问卷。' : undefined);
   const unavailable = disabled || Boolean(reason);
+  const fileReadRevision = useRef(0);
+  useEffect(() => () => { fileReadRevision.current += 1; }, [
+    answersByKey, bulkAnswers, format, lookup, mergeMode, open, pasteMergeMode, unavailable, visible,
+  ]);
 
-  const readPaste = (base?: BulkNumberingBase, choices?: readonly BulkNumberingBase[]): PasteReview<T> => {
-    const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, {
+  const readPaste = ({
+    base,
+    choices,
+    raw = bulkAnswers,
+    inputFormat = format,
+  }: {
+    base?: BulkNumberingBase;
+    choices?: readonly BulkNumberingBase[];
+    raw?: string;
+    inputFormat?: BulkInputFormat;
+  } = {}): PasteReview<T> => {
+    const parsed = parseBulkQuestionnaireAnswers(raw, {
       targets,
       expectedCount: visible.length,
-      format,
+      format: inputFormat,
       numberingBase: base,
     });
     return {
@@ -330,17 +344,28 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
     applyPaste(review);
   };
 
-  const handleCharacterCardAnswerImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleJsonAnswerImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    if (unavailable) {
-      onError?.('当前没有可填充的题目，请先选择问卷。');
-      return;
-    }
+    if (unavailable) return;
+    const revision = ++fileReadRevision.current;
     try {
       const text = await file.text();
+      if (revision !== fileReadRevision.current) return;
       const parsed = JSON.parse(text) as unknown;
+      if (parsed && typeof parsed === 'object' && 'answerEntries' in parsed && Array.isArray(parsed.answerEntries)) {
+        const stage = readPaste({ raw: text, inputFormat: 'json' });
+        if (!stage.matches.length && !stage.unmatchedEntries.length && !stage.duplicateTargets.length && !stage.parsed.numberingChoices) {
+          onError?.(PARSE_MESSAGES[stage.parsed.warnings[0] ?? ''] ?? '备份里没有可导入的答案。');
+          return;
+        }
+        setBulkAnswers(text);
+        setFormat('json');
+        setPasteMergeMode(mergeMode);
+        setReview(stage);
+        return;
+      }
       const extracted = extractQuestionnaireAnswersFromCharacterCard(parsed);
       if (!extracted.success) {
         onError?.(extracted.error);
@@ -363,8 +388,9 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
         `${applied.ignoredCount > 0 ? `，忽略 ${applied.ignoredCount} 条未匹配内容` : ''}。`,
       );
     } catch (error) {
+      if (revision !== fileReadRevision.current) return;
       const message = error instanceof SyntaxError
-        ? '角色卡 JSON 无法解析：请检查文件内容是否为有效 JSON。'
+        ? 'JSON 无法解析，请检查文件内容。'
         : error instanceof Error
           ? error.message
           : '导入角色卡答案失败。';
@@ -424,13 +450,13 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
             )}
           </div>}
           {review && <PasteReviewPanel review={review} mergeMode={pasteMergeMode} disabled={unavailable}
-            onChooseBase={(base) => setReview(readPaste(base, review.choices))}
+            onChooseBase={(base) => setReview(readPaste({ base, choices: review.choices }))}
             onConfirm={confirmReview} onCancel={() => setReview(null)} />}
           <div className={classes.importBox}>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className={classes.importTitle}>从角色卡 JSON 导入答案</p>
-                <p className={classes.importHint}>支持本仓库角色 JSON、万途互通 JSON 与万途往返 JSON。</p>
+                <p className={classes.importTitle}>从 JSON 文件导入答案</p>
+                <p className={classes.importHint}>支持问卷备份、本仓库角色卡和万途互通或往返文件。</p>
               </div>
               <select
                 aria-label="导入合并方式"
@@ -444,14 +470,14 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
               </select>
             </div>
             <label className={classes.fileLabel}>
-              选择角色卡 JSON
+              选择 JSON 文件
               <input
                 type="file"
                 accept="application/json,.json"
                 className="sr-only"
-                aria-label="选择角色卡 JSON"
+                aria-label="选择 JSON 文件"
                 disabled={unavailable}
-                onChange={(event) => { void handleCharacterCardAnswerImport(event); }}
+                onChange={(event) => { void handleJsonAnswerImport(event); }}
               />
             </label>
           </div>
