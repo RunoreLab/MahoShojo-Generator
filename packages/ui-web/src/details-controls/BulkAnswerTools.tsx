@@ -135,6 +135,8 @@ type PasteReview<T extends QuestionnaireAnswerMatchTarget> = ReturnType<typeof m
   parsed: BulkParseResult;
   choices?: readonly BulkNumberingBase[];
   base?: BulkNumberingBase;
+  inputFormat: BulkInputFormat;
+  mergeMode: QuestionnaireAnswerMergeMode;
   answers: Record<string, string>;
   lookup: QuestionnaireAnswerLookup<T>;
   visible: readonly T[];
@@ -147,20 +149,19 @@ const describeTarget = (target: QuestionnaireAnswerMatchTarget) =>
 
 function PasteReviewPanel<T extends QuestionnaireAnswerMatchTarget>({
   review,
-  mergeMode,
   disabled,
   onChooseBase,
   onConfirm,
   onCancel,
 }: {
   review: PasteReview<T>;
-  mergeMode: QuestionnaireAnswerMergeMode;
   disabled: boolean;
   onChooseBase: (base: BulkNumberingBase | undefined) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   const baseId = useId();
+  const { mergeMode } = review;
   const canApply = !review.parsed.numberingChoices && review.matches.some(({ target, value }) =>
     value !== review.answers[target.key] && (mergeMode === 'overwrite' || !hasSavedAnswer(review.answers[target.key])));
   return (
@@ -262,11 +263,13 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
     choices,
     raw = bulkAnswers,
     inputFormat = format,
+    requestedMergeMode = pasteMergeMode,
   }: {
     base?: BulkNumberingBase;
     choices?: readonly BulkNumberingBase[];
     raw?: string;
     inputFormat?: BulkInputFormat;
+    requestedMergeMode?: QuestionnaireAnswerMergeMode;
   } = {}): PasteReview<T> => {
     const parsed = parseBulkQuestionnaireAnswers(raw, {
       targets,
@@ -279,6 +282,8 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
       parsed,
       choices: parsed.numberingChoices ?? choices,
       base,
+      inputFormat,
+      mergeMode: requestedMergeMode,
       answers: answersByKey,
       lookup,
       visible,
@@ -291,7 +296,7 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
     let keptCount = 0;
     for (const { target, value } of matches) {
       const previous = stage.answers[target.key];
-      if (previous === value || (pasteMergeMode === 'fill-empty' && hasSavedAnswer(previous))) {
+      if (previous === value || (stage.mergeMode === 'fill-empty' && hasSavedAnswer(previous))) {
         keptCount += 1;
         continue;
       }
@@ -326,7 +331,7 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
     }
     if (stage.parsed.warnings.length || stage.unmatchedEntries.length
       || stage.matches.some(({ target, hidden, value }) => hidden
-        || (pasteMergeMode === 'overwrite' && hasSavedAnswer(stage.answers[target.key]) && stage.answers[target.key] !== value))) {
+        || (stage.mergeMode === 'overwrite' && hasSavedAnswer(stage.answers[target.key]) && stage.answers[target.key] !== value))) {
       setReview(stage);
       return;
     }
@@ -337,7 +342,7 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
     if (!review || unavailable || review.parsed.numberingChoices) return;
     const sameOrder = review.visible.length === visible.length && review.visible.every((item, index) => item.key === visible[index]?.key);
     if (review.answers !== answersByKey || review.lookup !== lookup || !sameOrder) {
-      setReview(readPaste());
+      setReview(readPaste({ inputFormat: review.inputFormat, requestedMergeMode: review.mergeMode }));
       onError?.('问卷或已有答案已变化，请重新核对填充内容。');
       return;
     }
@@ -355,14 +360,12 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
       if (revision !== fileReadRevision.current) return;
       const parsed = JSON.parse(text) as unknown;
       if (parsed && typeof parsed === 'object' && 'answerEntries' in parsed && Array.isArray(parsed.answerEntries)) {
-        const stage = readPaste({ raw: text, inputFormat: 'json' });
+        const stage = readPaste({ raw: text, inputFormat: 'json', requestedMergeMode: mergeMode });
         if (!stage.matches.length && !stage.unmatchedEntries.length && !stage.duplicateTargets.length && !stage.parsed.numberingChoices) {
           onError?.(PARSE_MESSAGES[stage.parsed.warnings[0] ?? ''] ?? '备份里没有可导入的答案。');
           return;
         }
         setBulkAnswers(text);
-        setFormat('json');
-        setPasteMergeMode(mergeMode);
         setReview(stage);
         return;
       }
@@ -429,15 +432,19 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="input-group">
               <label className="input-label" htmlFor={panelId + '-format'}>输入格式</label>
-              <select id={panelId + '-format'} value={format} className="input-field" disabled={unavailable}
+              <select id={panelId + '-format'} value={review?.inputFormat ?? format} className="input-field" disabled={unavailable}
                 onChange={(event) => { setFormat(event.target.value as BulkInputFormat); setReview(null); }}>
                 {Object.entries(INPUT_FORMAT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </div>
             <div className="input-group">
               <label className="input-label" htmlFor={panelId + '-merge'}>填充方式</label>
-              <select id={panelId + '-merge'} value={pasteMergeMode} className="input-field" disabled={unavailable}
-                onChange={(event) => { setPasteMergeMode(event.target.value as QuestionnaireAnswerMergeMode); setReview(null); }}>
+              <select id={panelId + '-merge'} value={review?.mergeMode ?? pasteMergeMode} className="input-field" disabled={unavailable}
+                onChange={(event) => {
+                  const mode = event.target.value as QuestionnaireAnswerMergeMode;
+                  setPasteMergeMode(mode);
+                  if (review) setReview({ ...review, mergeMode: mode });
+                }}>
                 <option value="fill-empty">只填空题</option>
                 <option value="overwrite">覆盖匹配题</option>
               </select>
@@ -449,8 +456,10 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
               <button type="button" onClick={onClearDraft} disabled={disabled || Boolean(disabledReason)} className={classes.clearButton}>清空存档</button>
             )}
           </div>}
-          {review && <PasteReviewPanel review={review} mergeMode={pasteMergeMode} disabled={unavailable}
-            onChooseBase={(base) => setReview(readPaste({ base, choices: review.choices }))}
+          {review && <PasteReviewPanel review={review} disabled={unavailable}
+            onChooseBase={(base) => setReview(readPaste({
+              base, choices: review.choices, inputFormat: review.inputFormat, requestedMergeMode: review.mergeMode,
+            }))}
             onConfirm={confirmReview} onCancel={() => setReview(null)} />}
           <div className={classes.importBox}>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

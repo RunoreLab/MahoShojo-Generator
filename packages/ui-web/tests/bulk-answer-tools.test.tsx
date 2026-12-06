@@ -199,6 +199,11 @@ describe('BulkAnswerTools shared handlers', () => {
 
     const onApply = vi.fn();
     render(<BulkAnswerTools targets={targets} indexFallbackTargets={[targets[0]!]} answersByKey={{}} onApplyAnswers={onApply} open />);
+    const fileMode = container.querySelector<HTMLSelectElement>('select[aria-label="导入合并方式"]')!;
+    await act(async () => {
+      fileMode.value = 'overwrite';
+      fileMode.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
     const file = new File([raw], '问卷备份.json', { type: 'application/json' });
     await act(async () => {
@@ -210,5 +215,10 @@ describe('BulkAnswerTools shared handlers', () => {
     expect(onApply).not.toHaveBeenCalled();
     await click('确认填充');
     expect(onApply).toHaveBeenCalledExactlyOnceWith({ 'q::2': answer });
+    expect(container.querySelector<HTMLSelectElement>('select[id$="-format"]')?.value).toBe('auto');
+    expect(container.querySelector<HTMLSelectElement>('select[id$="-merge"]')?.value).toBe('fill-empty');
+    await setTextarea('文件导入后的普通粘贴');
+    await click('填充');
+    expect(onApply.mock.lastCall?.[0]).toEqual({ 'q::1': '文件导入后的普通粘贴' });
   });
 });
