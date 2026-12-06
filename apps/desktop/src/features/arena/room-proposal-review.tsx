@@ -1,6 +1,7 @@
 import type { ArenaRoomSessionResponse } from '@mahoshojo/contracts/arena-room';
 import { DesktopRoomSessionProposalIdSchema, DesktopRoomSessionRoomIdSchema } from '@mahoshojo/contracts/desktop-room-session';
 import { RoomProposalHostReview } from '@mahoshojo/ui-web/arena-room';
+import { Button } from '@mahoshojo/ui-web/card-library';
 import type { DesktopArenaRoomSession, DesktopRoomState } from './room-session';
 
 const observationLabels = {
@@ -60,7 +61,7 @@ export function DesktopRoomProposalStatus({ owner, state, disabled }: {
     <h3>提案处理状态</h3>
     {tracking.phase === 'resolving' ? <p role="status">正在处理原提案请求，请勿重复操作。</p>
       : tracking.phase === 'ended-needs-read' ? <><p>已结束本机跟踪，服务器请求不会因此取消。新审阅前须读取最新完整房间状态。</p>
-        <button type="button" disabled={disabled || state.busy} onClick={() => { void owner.readProposalAfterEnd(); }}>读取最新房间后重新审阅</button></>
+        <Button size="sm" disabled={disabled || state.busy} onClick={() => { void owner.readProposalAfterEnd(); }}>读取最新房间后重新审阅</Button></>
       : tracking.phase === 'settled' ? <p role="status">{observation
         ? observation.outcome === 'scope-unverified' ? '已观察到提案部分接受；具体接受范围尚无法确认。'
           : observation.outcome === 'different' ? '已观察到提案结束，结果与原意图不同。'
@@ -68,7 +69,9 @@ export function DesktopRoomProposalStatus({ owner, state, disabled }: {
         : '原提案处理回执已确认，房间权威状态已更新。本机草稿保持不变。'}</p>
         : <><p>原提案操作结果未知，不会自动重发。pending、缺失或关联不足均不能证明未执行。</p>
           {observation ? <p>{observationLabels[observation.observation]}</p> : null}
-          <button type="button" disabled={disabled || state.busy} onClick={() => { void owner.checkProposalTracking(); }}>读取房间核对提案</button>
-          <button type="button" disabled={disabled || state.busy || !tracking.id || state.unknown?.intentId !== tracking.id || state.phase === 'unavailable'} onClick={end}>明确结束本机提案跟踪</button></>}
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={disabled || state.busy} onClick={() => { void owner.checkProposalTracking(); }}>读取房间核对提案</Button>
+            <Button variant="danger" size="sm" disabled={disabled || state.busy || !tracking.id || state.unknown?.intentId !== tracking.id || state.phase === 'unavailable'} onClick={end}>明确结束本机提案跟踪</Button>
+          </div></>}
   </section>;
 }

@@ -740,8 +740,10 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
           </> : null}
           <ArenaDataSettingsPanel value={draft.settings} onChange={(patch) => update({ settings: { ...draft.settings, ...patch } })} disabled={disabled} footerNote={<p className="text-xs">设置与角色工作副本保存在本机草稿；原始库卡保持不变。</p>} />
           <NarrativeHistorySettings value={draft.settings} onChange={(patch) => update({ settings: { ...draft.settings, ...patch } })} disabled={disabled} persistenceNote="完成后追加正式历史。未完成草稿的自动保留请使用下面的独立本机开关。" readingNote="只有正式历史用于提示词，未完成草稿仅供查看和导出。" />
-          <DesktopArenaHistoryControls session={session} draft={draft} scope={scope} disabled={disabled} importInput={performImport} onDirtyChange={onHistoryDirty} onBusyChange={onHistoryBusy} />
-          <button type="button" className={secondary} disabled={disabled} onClick={() => setHistoryOpen(true)}>引用本地叙事历史</button>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <DesktopArenaHistoryControls session={session} draft={draft} scope={scope} disabled={disabled} importInput={performImport} onDirtyChange={onHistoryDirty} onBusyChange={onHistoryBusy} />
+            <button type="button" className={secondary} disabled={disabled} onClick={() => setHistoryOpen(true)}>引用本地叙事历史</button>
+          </div>
           <p className="text-xs">已引用 {draft.historyReferences.length} 条；正式 {draft.narrativeHistoryEntries.length} 条 · 未完成草稿 {draft.narrativeDrafts?.length ?? 0} 条</p>
           {draftArchive.error && <p role="alert" className="text-xs">{draftArchive.error}</p>}
           <NarrativeDraftsPanel {...narrativeArchiveControls} drafts={draftArchive.drafts} candidate={draftArchive.candidate} status={draftArchive.status} onExport={exportNarrativeDrafts}

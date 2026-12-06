@@ -187,14 +187,14 @@ function DesktopCloudCardActionsView({ data, cardType = 'character', isBlocked, 
         saveDisabled={!guard.ready || disabled || saving || metadataBusy || preparing || created}
         replaceDisabled={!guard.ready || disabled || saving || metadataBusy || preparing}
       />}
-      {showManageButton && <button disabled={saving || metadataBusy || preparing} onClick={() => { if (available()) { setLibraryPurpose('manage'); setLibraryOpen(true); } }}>我的云端卡</button>}
+      {showManageButton && <button type="button" className={buttonClassName({ size: 'sm' })} disabled={saving || metadataBusy || preparing} onClick={() => { if (available()) { setLibraryPurpose('manage'); setLibraryOpen(true); } }}>我的云端卡</button>}
       <CloudCardActionFeedback>{feedback}</CloudCardActionFeedback>
     </div> : <>
       {data != null && <>
         <button className={className} disabled={!guard.ready || disabled || saving || metadataBusy || preparing || created} onClick={showSave}>{created ? '已保存到云端' : '保存到云端'}</button>
         <button className={className} disabled={!guard.ready || disabled || saving || metadataBusy || preparing} onClick={showReplace}>替换已有</button>
       </>}
-      {showManageButton && <button disabled={saving || metadataBusy || preparing} onClick={() => { if (available()) { setLibraryPurpose('manage'); setLibraryOpen(true); } }}>我的云端卡</button>}
+      {showManageButton && <button type="button" className={buttonClassName({ size: 'sm' })} disabled={saving || metadataBusy || preparing} onClick={() => { if (available()) { setLibraryPurpose('manage'); setLibraryOpen(true); } }}>我的云端卡</button>}
       {feedback}
     </>}
     <SaveCardModal isOpen={saveOpen} onClose={() => { if (!pending.current) { capacityEpoch.current++; setSaveOpen(false); } }} onSave={() => void save(false)}

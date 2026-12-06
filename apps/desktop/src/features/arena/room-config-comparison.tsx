@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ArenaRoomSessionResponse, ArenaRoomSharedConfig } from '@mahoshojo/contracts/arena-room';
 import { buildArenaRoomConfigDiffEntries, RoomConfigDiffView } from '@mahoshojo/ui-web/arena-room';
+import { Button } from '@mahoshojo/ui-web/card-library';
 import { generationActionClassNames } from '@mahoshojo/ui-web/generation-actions';
 import { prepareDesktopRoomSource } from './room-source';
 import type { ArenaDraft } from './session';
@@ -39,9 +40,11 @@ export function DesktopRoomConfigComparison({ owner, session, draft, isDraftCurr
     {current?.local ? <>
       <button type="button" disabled={disabled || busy} className={generationActionClassNames.primary} onClick={() => setConfirmation(current)}>发布已比较的设置</button>
       {confirmation === current ? <div role="group" aria-label="确认发布房间配置"><p>确认把上方已比较的可共享设置发布到房间？本地正文不会上传；发布结果未知时不会自动重试。</p>
-        <button type="button" disabled={disabled || busy} onClick={() => { setConfirmation(null); if (current.local) void owner.publishConfig(current.session, current.local, current.identity,
-          () => isDraftCurrent(current.draft) && owner.getSnapshot().session === current.session && owner.confirmationOwner() === current.identity); }}>确认发布房间配置</button>
-        <button type="button" disabled={disabled || busy} onClick={() => setConfirmation(null)}>返回比较</button></div> : null}
+        <div className="flex flex-wrap gap-2">
+        <Button variant="primary" size="sm" disabled={disabled || busy} onClick={() => { setConfirmation(null); if (current.local) void owner.publishConfig(current.session, current.local, current.identity,
+          () => isDraftCurrent(current.draft) && owner.getSnapshot().session === current.session && owner.confirmationOwner() === current.identity); }}>确认发布房间配置</Button>
+        <Button size="sm" disabled={disabled || busy} onClick={() => setConfirmation(null)}>返回比较</Button>
+        </div></div> : null}
       <RoomConfigDiffView roomConfig={session.snapshot.sharedConfig} localConfig={current.local} revision={session.snapshot.revision}
       entries={buildArenaRoomConfigDiffEntries(session.snapshot.sharedConfig, current.local, () => undefined, code => languages.find(language => language.code === code)?.name ?? code)}
       emptyMessage="当前可共享设置一致；本地正文不参与比较。" /></> : null}

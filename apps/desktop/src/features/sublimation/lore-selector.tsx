@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { type QuestionnairePresetEntry, MAX_QUESTIONNAIRE_IMPORT_BYTES } from '@mahoshojo/domain/questionnaire-definition';
 import { ensureQuestionnaireSelectionId, collectUsedQuestionnaireSelectionIds, removeQuestionnaireSelection, setQuestionnaireSelectionLore, type QuestionnaireSelection } from '@mahoshojo/domain/questionnaire-selection';
-import { CardLibraryModal, type BattleSelectionPayload, type CardLibrarySelectionContext } from '@mahoshojo/ui-web/card-library';
+import { Button, CardLibraryModal, type BattleSelectionPayload, type CardLibrarySelectionContext } from '@mahoshojo/ui-web/card-library';
 import { SublimationLoreSelection } from '@mahoshojo/ui-web/sublimation';
 import { TokenIndicator } from '@mahoshojo/ui-web/details-controls';
 import { useDesktopCardLibraryHost } from '../../platform/card-library-host';
@@ -70,6 +70,6 @@ export function DesktopSublimationLoreSelector({ selections, onChange, disabled,
       warnNonNative={!!supplementalLore?.text.trim() || selections.some((s) => s.useLore !== false && !!s.questionnaire.loreMarkdown?.trim() && (s.source === 'upload' || s.questionnaire.nativeAllowed !== true))}
     />
     <CardLibraryModal key={identity} host={host} isOpen={picker} onClose={() => setPicker(false)} onSelectCard={(payload, context) => choose(payload, context, identity)} selectedType="questionnaire" allowedTypes={['questionnaire']} initialTab="local" titleOverride="选择问卷 / 设定卡" allowDeckImport={false} />
-    {details && <div role="region" aria-label="设定来源详情" className="mb-6 rounded-lg border p-4"><h3>{details.questionnaire.title}</h3><pre className="max-h-72 overflow-auto whitespace-pre-wrap">{JSON.stringify(details.questionnaire, null, 2)}</pre><button type="button" onClick={() => setDetails(null)}>关闭详情</button></div>}
+    {details && <div role="region" aria-label="设定来源详情" className="mb-6 space-y-3 rounded-lg border p-4"><h3>{details.questionnaire.title}</h3><pre className="max-h-72 overflow-auto whitespace-pre-wrap">{JSON.stringify(details.questionnaire, null, 2)}</pre><Button size="sm" onClick={() => setDetails(null)}>关闭详情</Button></div>}
   </>;
 }

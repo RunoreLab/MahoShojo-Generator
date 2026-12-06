@@ -25,6 +25,7 @@ import { GenerationMarkdownPreview } from './generation-markdown-preview';
 import { AiReasoningPanel } from '@mahoshojo/ui-web/details-controls';
 import { QuestionnaireDraftPanel } from './questionnaire-draft-panel';
 import { DesktopCloudCardActions } from '../features/cloud-save/private-result-save';
+import { Button } from '@mahoshojo/ui-web/card-library';
 
 const SYSTEM_COOLDOWN_MS = 120_000;
 const PRESET_COOLDOWN_MS = 3_000;
@@ -231,7 +232,7 @@ function TavernPage({ session }: { session: TavernAiSession }) {
             {aiInputError ? <p role="alert">{aiInputError}</p> : null}
             {warnings.map(warning => <p className="text-xs text-amber-700" key={warning}>{warning}</p>)}
             <button type="button" className="generate-button" disabled={generateDisabled} onClick={generate}>{generating ? '转换中…' : serverCooldown ? `冷却中 (${remainingTime}s)` : '开始转换'}</button>
-            {ai.phase === 'generating' || aiStore.isPreparingGeneration() ? <button type="button" onClick={() => { aiStore.cancelPreparingGeneration(); session.cancel(); }}>取消转换</button> : null}
+            {ai.phase === 'generating' || aiStore.isPreparingGeneration() ? <Button size="sm" onClick={() => { aiStore.cancelPreparingGeneration(); session.cancel(); }}>取消转换</Button> : null}
             {ai.message ? <p role={ai.phase === 'failed' ? 'alert' : 'status'}>{ai.message}</p> : null}
             <GenerationMarkdownPreview active={ai.phase === 'generating' && ai.activeGenerationMode === 'stream'} text={ai.rawText} />
             <AiReasoningPanel
@@ -244,10 +245,10 @@ function TavernPage({ session }: { session: TavernAiSession }) {
             {ai.rawText ? <details open={ai.phase !== 'completed'}><summary>AI 原始输出</summary><pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words">{ai.rawText}</pre></details> : null}
             {ai.rawText && ai.phase !== 'completed' && ai.phase !== 'generating' ? <div className="space-y-2">
               <p className="text-xs text-amber-700">未完成正文仅供保留，不是完成卡，不能保存到卡库。</p>
-              <button type="button" disabled={blocked} onClick={() => {
+              <Button size="sm" disabled={blocked} onClick={() => {
                 try { exportTavernFile({ name: 'tavern-unfinished.txt', bytes: new TextEncoder().encode(ai.rawText), mimeType: 'text/plain;charset=utf-8' }); }
                 catch (cause) { setError(cause instanceof Error ? cause.message : '未完成正文导出失败'); }
-              }}>导出未完成正文（文本）</button>
+              }}>导出未完成正文（文本）</Button>
             </div> : null}
           </div> : null}
           {conversion.error ? <p role="alert" className="text-sm text-red-700">{conversion.error}</p> : null}
@@ -269,7 +270,7 @@ function TavernPage({ session }: { session: TavernAiSession }) {
       </div> : null}
       </>} />
       <QuestionnaireDraftPanel draftError={ai.draftError} draftBlocked={session.isDraftBlocked()} busy={blocked} actionClass="footer-link" onRetrySave={() => session.retryDraftSave()} />
-      {session.isDraftBlocked() ? <button disabled={sourceBlocked} onClick={() => { if (cloudIntents.current.size === 0 && cloudRequests.current.size === 0 && window.confirm('确认清除损坏的 AI 草稿？请先导出需要保留的内容。')) session.discardDraft(); }}>清除损坏 AI 草稿</button> : null}
+      {session.isDraftBlocked() ? <Button className="mt-2" variant="danger" size="sm" disabled={sourceBlocked} onClick={() => { if (cloudIntents.current.size === 0 && cloudRequests.current.size === 0 && window.confirm('确认清除损坏的 AI 草稿？请先导出需要保留的内容。')) session.discardDraft(); }}>清除损坏 AI 草稿</Button> : null}
       {ai.resultRestored ? <p role="status">已恢复 AI 结果与酒馆 JSON 原件，不会重新发起请求。草稿不保存 PNG 底图；PNG 导出使用占位图。</p> : null}
       {guard.message ? <p role="alert" className="mt-3 text-sm text-red-700">{guard.message}</p> : null}
       <ProductFooter className="footer" assetSource={{ baseUrl: '/' }} onNavigateInternal={(href) => navigateByProductHref(router, href)} resolveInternalHref={resolveInternalHrefForHashHistory} onNavigateExternal={openFixed} />

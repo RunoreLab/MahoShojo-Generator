@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { ArenaRoomSessionResponse } from '@mahoshojo/contracts/arena-room';
+import { Button } from '@mahoshojo/ui-web/card-library';
 import { RoomGenerationCancelAction, RoomGenerationStartConfirmButton, RoomGenerationPendingProposalsWarning } from '@mahoshojo/ui-web/arena-room';
 import { captureArenaRoomGenerationCancelTarget, isArenaRoomGenerationCancelTargetCurrent, type ArenaRoomGenerationCancelTarget } from '@mahoshojo/multiplayer-core';
 import { generationActionClassNames } from '@mahoshojo/ui-web/generation-actions';
@@ -26,15 +27,17 @@ export function DesktopRoomStartTracking({ owner, state, disabled }: {
       }}>停止本机跟踪并返回大厅</button>
       {current ? <div role="alertdialog" aria-label="确认停止本机生成跟踪">
         <p>这不会取消服务器任务。原材料和重试许可会被销毁，不能再以原 ID 重试；本窗口仍保留原房间防重复记录，暂不能开始新生成，但可查看、退出或换房。关闭应用会丢失本机记录，不代表生成未发生。</p>
-        <button type="button" disabled={blocked} onClick={() => { const frozen = current; setConfirmation(null); void owner.endGenerationStartTracking(frozen.intentId, frozen.identity); }}>确认停止本机跟踪</button>
-        <button type="button" onClick={() => setConfirmation(null)}>继续保留跟踪</button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="danger" size="sm" disabled={blocked} onClick={() => { const frozen = current; setConfirmation(null); void owner.endGenerationStartTracking(frozen.intentId, frozen.identity); }}>确认停止本机跟踪</Button>
+          <Button size="sm" onClick={() => setConfirmation(null)}>继续保留跟踪</Button>
+        </div>
       </div> : null}
     </section> : null}
     {state.generationStartBlocked ? <section aria-label="未确认生成防重复记录">
       <p>本窗口保留一条未确认生成记录，暂不允许新的生成。大厅、只读、退出和换房仍可使用。</p>
       {state.generationStartFence ? <>
         <p>原房间：{state.generationStartFence.roomId}。原请求：{state.generationStartFence.generationRequestId}。只能核对，不能重新发送原请求；明确关闭原房间也不等于停止服务器模型。</p>
-        <button type="button" disabled={disabled || state.busy || !!state.unknown || !!state.session && state.session.roomId !== state.generationStartFence.roomId} onClick={() => { void owner.checkGenerationStartFence(); }}>只读核对保留记录的原房间</button>
+        <Button size="sm" disabled={disabled || state.busy || !!state.unknown || !!state.session && state.session.roomId !== state.generationStartFence.roomId} onClick={() => { void owner.checkGenerationStartFence(); }}>只读核对保留记录的原房间</Button>
         {state.session && state.session.roomId !== state.generationStartFence.roomId ? <p>请先明确断开当前房间、返回大厅，再核对原房间；当前成员草稿不会被只读按钮悄悄替换。</p> : null}
       </> : <p>请由原账号核对其未确认记录。这里不会显示其它账号的房间或请求信息。</p>}
     </section> : null}
@@ -103,7 +106,7 @@ export function DesktopRoomGenerationStart({ owner, state, draft, isDraftCurrent
         : <><p>本次：{roomFundingLabel(current.funding)}。{current.funding.presetConfig ? '所选已保存 Key 将由 Native 读取并交给项目生成服务转发输入。' : ''}</p><p>确认使用下方当前可见设置和完整本地正文开始？不会应用未处理的提案。配置未发布或来源不完整时会阻止发送。</p>
           <RoomGenerationPendingProposalsWarning count={session?.snapshot.proposals.filter(item => item.status === 'submitted').length ?? 0} /></>}
       <RoomGenerationStartConfirmButton retry={!!current.intentId} disabled={current.intentId ? retryBlocked : blocked} onConfirm={confirm} />
-      <button type="button" onClick={() => setConfirmation(null)}>返回检查</button>
+      <Button size="sm" onClick={() => setConfirmation(null)}>返回检查</Button>
     </div> : null}
   </section>;
 }

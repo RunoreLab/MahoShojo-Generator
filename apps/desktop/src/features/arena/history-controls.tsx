@@ -55,7 +55,7 @@ export function DesktopArenaHistoryControls({ session, draft, scope, disabled, i
   };
   const setHistory = (entries: readonly NarrativeHistoryEntry[]) => mutate((current) => ({ next: { ...current, narrativeHistoryEntries: [...entries], historyUpdatedAt: new Date().toISOString() }, value: undefined }));
   return <>
-    <button type="button" className={`${generationActionClassNames.secondary} mt-3`} disabled={disabled} onClick={() => setHistoryOpen(true)}><History className="h-4 w-4" aria-hidden="true" />查看 / 编辑活动叙事历史</button>
+    <button type="button" className={generationActionClassNames.secondary} disabled={disabled} onClick={() => setHistoryOpen(true)}><History className="h-4 w-4" aria-hidden="true" />查看 / 编辑活动叙事历史</button>
     <NarrativeHistoryEditor isOpen={historyOpen} onClose={() => setHistoryOpen(false)} entries={[...draft.narrativeHistoryEntries]}
       lastUpdatedAt={draft.historyUpdatedAt ?? draft.narrativeHistoryEntries.at(-1)?.updatedAt ?? null} sort={draft.historySort ?? 'updated_desc'}
       onSortChange={(historySort) => mutate((current) => ({ next: { ...current, historySort }, value: undefined }))} formatDateTime={(value) => value}
@@ -74,6 +74,6 @@ export function DesktopArenaHistoryControls({ session, draft, scope, disabled, i
     <CardLibraryModal host={host} isOpen={library !== null} onClose={() => setLibrary(null)} onSelectCard={choose}
       selectedType="history" allowedTypes={historyTypes}
       initialTab="local" visibleTabs={['local', 'public']} allowDeckImport={false} titleOverride="选择本地或公开历史副本" />
-    {error ? <p role="alert">{error}</p> : null}
+    {error ? <p role="alert" className="basis-full">{error}</p> : null}
   </>;
 }
