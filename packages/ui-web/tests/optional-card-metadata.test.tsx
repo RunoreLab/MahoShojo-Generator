@@ -45,6 +45,7 @@ it('opens mixed legacy history safely, keeps valid order and leaves source bytes
   expect(() => act(() => container.querySelector('button')!.click())).not.toThrow();
   expect(container.textContent).toContain('2 条历战记录格式暂不支持预览');
   expect(container.textContent!.indexOf('较新')).toBeLessThan(container.textContent!.indexOf('较早'));
+  expect(container.querySelectorAll('[class~="bg-black/10"]')).toHaveLength(2);
   expect(JSON.stringify(value)).toBe(original);
 });
 

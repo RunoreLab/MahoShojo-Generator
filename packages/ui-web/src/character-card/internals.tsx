@@ -186,7 +186,7 @@ export function ArenaHistoryBlock({
 }: {
   history: ArenaHistory | null | undefined;
   Markdown: CharacterCardMarkdown;
-  /** 静态条目背景（GeneralCharacterCard/CanshouCard：`bg-black bg-opacity-10`）。 */
+  /** 静态条目背景（GeneralCharacterCard/CanshouCard：`bg-black/10`）。 */
   entryBackground?: string;
   /** 逐条目动态背景（MagicalGirlCard：从卡片渐变取色）。 */
   resolveEntryBackground?: () => string;
@@ -221,7 +221,7 @@ export function ArenaHistoryBlock({
           {entries.map((entry) => (
             <div
               key={entry.previewKey}
-              className={resolveEntryBackground ? 'p-2 rounded' : 'p-2 bg-black bg-opacity-10 rounded'}
+              className={resolveEntryBackground ? 'p-2 rounded' : 'p-2 bg-black/10 rounded'}
               style={resolveEntryBackground ? { backgroundColor: resolveEntryBackground() } : entryBackground ? { backgroundColor: entryBackground } : undefined}
             >
               <p className="font-semibold text-sm">{entry.title || '未命名事件'}</p>
