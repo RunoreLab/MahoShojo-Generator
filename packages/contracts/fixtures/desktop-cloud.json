@@ -577,7 +577,7 @@
       "favorites.remove": {"method": "DELETE", "path": "/api/favorites", "auth": "required"},
       "decks.query": {"method": "GET", "path": "/api/decks", "auth": "required"},
       "deck-cards.query": {"method": "GET", "path": "/api/deck-cards", "auth": "required"},
-      "public-data-cards.query": {"method": "GET", "path": "/api/public-data-cards", "auth": "optional"},
+      "public-data-cards.query": {"method": "GET", "path": "/api/public-data-cards", "auth": "anonymous"},
       "random-public-card.query": {"method": "GET", "path": "/api/random-public-card", "auth": "optional"},
       "tags.query": {"method": "GET", "path": "/api/tags", "auth": "optional"},
       "data-card-stats.report": {"method": "POST", "path": "/api/data-card-stats", "auth": "optional"},

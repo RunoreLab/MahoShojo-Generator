@@ -3129,11 +3129,13 @@ const CLOUD_ROUTE_QUERY_VALUE_MAX: usize = 1024;
 /// - `Required`：无已存会话即 `not-authenticated` fail-closed（「我的」「收藏」
 ///   「卡组」「创建」「消息摘要/已读」入口）；服务端明确回 401 时按会话被拒
 ///   处理（旧读取清本地凭据；fenced/创建请求只报告，避免误删新会话）；
-/// - `Optional`：有会话附带、没有则匿名（公开列表/标签/统计上报/全站消息）。
+/// - `Optional`：有会话附带、没有则匿名（标签/统计上报/全站消息等）；
+/// - `Anonymous`：公开卡列表与详情无需接触本机账号凭据。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CloudRouteAuth {
     Required,
     Optional,
+    Anonymous,
 }
 
 struct CloudRoute {
@@ -3258,7 +3260,7 @@ const CARD_LIBRARY_ROUTES: &[CloudRoute] = &[
         id: "public-data-cards.query",
         method: reqwest::Method::GET,
         path: "/api/public-data-cards",
-        auth: CloudRouteAuth::Optional,
+        auth: CloudRouteAuth::Anonymous,
     },
     CloudRoute {
         id: "random-public-card.query",
@@ -4220,8 +4222,16 @@ async fn dispatch_cloud_route(
     {
         return Err(invalid_request("账号标识超出允许范围"));
     }
-    // 本次请求只使用这个凭据快照；在途账号切换不能改变发送的 cookie。
-    let snapshot = load_session_snapshot(env.state, env.secrets)?;
+    // 需要会话的请求只使用冻结快照；公开卡读取独立于账号及凭据存储状态。
+    let snapshot = match route.auth {
+        CloudRouteAuth::Anonymous if request.expected_user_id.is_some() => {
+            return Err(invalid_request("公开卡读取不接受账号标识"));
+        }
+        CloudRouteAuth::Anonymous => None,
+        CloudRouteAuth::Required | CloudRouteAuth::Optional => {
+            load_session_snapshot(env.state, env.secrets)?
+        }
+    };
     let session = snapshot.as_ref().map(|snapshot| &snapshot.session);
     if request
         .expected_user_id
@@ -4536,6 +4546,7 @@ mod tests {
         entries: Mutex<BTreeMap<String, String>>,
         deletions: std::sync::atomic::AtomicUsize,
         resolves: std::sync::atomic::AtomicUsize,
+        fail_reads: std::sync::atomic::AtomicBool,
     }
 
     impl MemorySecrets {
@@ -4544,6 +4555,7 @@ mod tests {
                 entries: Mutex::new(BTreeMap::new()),
                 deletions: std::sync::atomic::AtomicUsize::new(0),
                 resolves: std::sync::atomic::AtomicUsize::new(0),
+                fail_reads: std::sync::atomic::AtomicBool::new(false),
             }
         }
     }
@@ -4566,6 +4578,9 @@ mod tests {
         }
         fn resolve(&self, secret_ref: &str) -> Result<Option<String>, SecretStoreError> {
             self.resolves.fetch_add(1, Ordering::SeqCst);
+            if self.fail_reads.load(Ordering::SeqCst) {
+                return Err(SecretStoreError::failure_for_test());
+            }
             Ok(self.entries.lock().unwrap().get(secret_ref).cloned())
         }
     }
@@ -6358,6 +6373,7 @@ mod tests {
             let expected_auth = match route.auth {
                 CloudRouteAuth::Required => "required",
                 CloudRouteAuth::Optional => "optional",
+                CloudRouteAuth::Anonymous => "anonymous",
             };
             assert_eq!(
                 entry["auth"].as_str(),
@@ -6398,6 +6414,7 @@ mod tests {
             let expected_auth = match route.auth {
                 CloudRouteAuth::Required => "required",
                 CloudRouteAuth::Optional => "optional",
+                CloudRouteAuth::Anonymous => "anonymous",
             };
             assert_eq!(
                 entry["auth"].as_str(),
@@ -9512,34 +9529,66 @@ mod tests {
     }
 
     #[test]
-    fn card_library_optional_route_works_anonymously_and_attaches_session() {
+    fn card_library_public_list_and_detail_skip_session_storage() {
         rt().block_on(async {
             let server = spawn_mock_server();
             let state = CloudState::with_origin(&server.origin);
             let secrets = MemorySecrets::new();
-            let cache = TestCache::new("optional-anon");
-
-            // 无会话：公开路由匿名成功，不带 Cookie。
-            let mut request = card_request("public-data-cards.query");
-            request.query = Some(std::collections::BTreeMap::from([
-                ("type".to_string(), "character".to_string()),
-                ("limit".to_string(), "12".to_string()),
-            ]));
-            let response = cloud_card_library_request(&state, &secrets, cache.get(), request)
-                .await
-                .expect("optional route must work anonymously");
-            assert_eq!(response.status, 200);
-            assert_eq!(response.body["success"], serde_json::json!(true));
-            let (target, head, _) =
-                server.last_card_request.lock().unwrap().clone().unwrap();
-            assert!(target.contains("type=character"), "query 必须透传：{target}");
-            assert!(target.contains("limit=12"));
-            assert!(
-                !head.to_ascii_lowercase().contains("\r\ncookie:"),
-                "无会话时不得携带 Cookie：{head}"
+            let cache = TestCache::new("public-list-detail-anonymous");
+            store_session(&secrets, &stored_test_session()).unwrap();
+            let reads_before = secrets.resolves.load(Ordering::SeqCst);
+            let mut fenced = card_request("public-data-cards.query");
+            fenced.expected_user_id = Some(7);
+            assert_eq!(
+                cloud_card_library_request(&state, &secrets, cache.get(), fenced)
+                    .await
+                    .unwrap_err()
+                    .code,
+                CloudErrorCode::InvalidRequest
             );
+            assert_eq!(server.card_request_count.load(Ordering::SeqCst), 0);
 
-            // 有会话：Required 路由附带 Cookie 并把 body 原样送达。
+            for (query, target, fail_reads) in [
+                (
+                    BTreeMap::from([
+                        ("type".to_string(), "character".to_string()),
+                        ("limit".to_string(), "12".to_string()),
+                        ("view".to_string(), "summary".to_string()),
+                    ]),
+                    "/api/public-data-cards?limit=12&type=character&view=summary",
+                    false,
+                ),
+                (
+                    BTreeMap::from([("id".to_string(), "public-character".to_string())]),
+                    "/api/public-data-cards?id=public-character",
+                    true,
+                ),
+            ] {
+                secrets.fail_reads.store(fail_reads, Ordering::SeqCst);
+                let mut request = card_request("public-data-cards.query");
+                request.query = Some(query);
+                let response = cloud_card_library_request(&state, &secrets, cache.get(), request)
+                    .await
+                    .expect("public reads must be independent of account storage");
+                assert_eq!(response.status, 200);
+                assert_eq!(response.body["success"], serde_json::json!(true));
+                let (actual_target, head, _) =
+                    server.last_card_request.lock().unwrap().clone().unwrap();
+                assert_eq!(actual_target, target);
+                assert!(!head.to_ascii_lowercase().contains("\r\ncookie:"));
+            }
+            assert_eq!(secrets.resolves.load(Ordering::SeqCst), reads_before);
+            server.shutdown.cancel();
+        });
+    }
+
+    #[test]
+    fn card_library_required_write_attaches_session_and_body() {
+        rt().block_on(async {
+            let server = spawn_mock_server();
+            let state = CloudState::with_origin(&server.origin);
+            let secrets = MemorySecrets::new();
+            let cache = TestCache::new("required-write-session");
             store_session(&secrets, &stored_test_session()).unwrap();
             let response = cloud_card_library_request(
                 &state,
@@ -9563,6 +9612,7 @@ mod tests {
                 "已登录请求必须附带会话 cookie：{head}"
             );
             assert_eq!(body.unwrap()["name"], serde_json::json!("n"));
+            server.shutdown.cancel();
         });
     }
 

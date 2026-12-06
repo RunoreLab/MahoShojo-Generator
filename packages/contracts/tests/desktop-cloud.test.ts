@@ -550,11 +550,11 @@ describe('renderer IPC 投影', () => {
 describe('公开库持久缓存投影（D5.1-K1）', () => {
   const cache = fixture.cardLibrary.publicReadCache;
 
-  it('缓存来源固定在 public-data-cards.query，且该路由是 optional 公开读', () => {
+  it('缓存来源固定在匿名公开读取 public-data-cards.query', () => {
     expect(cache.sourceRouteId).toBe('public-data-cards.query');
     const route = fixture.cardLibrary.routes[cache.sourceRouteId];
     expect(route.method).toBe('GET');
-    expect(route.auth).toBe('optional');
+    expect(route.auth).toBe('anonymous');
   });
 
   it('投影白名单与 fixture 同步，且摘要不越出共享 schema 字段集', () => {
