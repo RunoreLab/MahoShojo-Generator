@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Save } from 'lucide-react';
+import { Button } from '@mahoshojo/ui-web/card-library';
 import { DesktopCloudCardActions } from '../cloud-save/private-result-save';
 import type { InvokeFn } from '../../platform/cloud-bridge';
 import type { ArenaCharacterSaveSelection, DesktopArenaSession } from './session';
@@ -46,10 +48,10 @@ export function DesktopArenaRoleUpdateActions({ data, selection, repairSelection
   return <div className="mt-2 space-y-2">
     <div className="flex flex-wrap justify-end gap-2">
       <button type="button" className="shrink-0 rounded-lg bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-600" onClick={onDownload}>下载更新设定</button>
-      {repairSelection && session.canSaveRepairedCharacter?.(repairSelection) ? <button type="button" className="random-button" disabled={disabled || locks.sourceLocked}
-        onClick={() => { if (!isBlocked() && !locks.isSourceLocked()) void session.saveRepairedCharacters?.(repairSelection); }}>另存此修复副本到本地库</button> : null}
-      {selection && session.canSaveCharacter(selection) ? <button type="button" className="random-button" disabled={disabled || locks.sourceLocked}
-        onClick={() => { if (!isBlocked() && !locks.isSourceLocked()) void session.saveCharacter(selection); }}>另存此角色到本地库</button> : null}
+      {repairSelection && session.canSaveRepairedCharacter?.(repairSelection) ? <Button size="sm" disabled={disabled || locks.sourceLocked}
+        onClick={() => { if (!isBlocked() && !locks.isSourceLocked()) void session.saveRepairedCharacters?.(repairSelection); }}><Save className="h-4 w-4" aria-hidden="true" />另存此修复副本到本地库</Button> : null}
+      {selection && session.canSaveCharacter(selection) ? <Button size="sm" disabled={disabled || locks.sourceLocked}
+        onClick={() => { if (!isBlocked() && !locks.isSourceLocked()) void session.saveCharacter(selection); }}><Save className="h-4 w-4" aria-hidden="true" />另存此角色到本地库</Button> : null}
     </div>
     <DesktopCloudCardActions data={data} cardType="character" presentation="generation-result"
       disabled={disabled || locks.busy} isBlocked={cloudBlocked} invokeFn={locks.invokeTracked}

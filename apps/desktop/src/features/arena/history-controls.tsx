@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { History } from 'lucide-react';
+import { History, Save } from 'lucide-react';
 import { NarrativeHistoryEditor } from '@mahoshojo/ui-web/narrative-history';
-import { CardLibraryModal, type BattleSelectionPayload, type CardLibrarySelectionContext } from '@mahoshojo/ui-web/card-library';
+import { Button, CardLibraryModal, type BattleSelectionPayload, type CardLibrarySelectionContext } from '@mahoshojo/ui-web/card-library';
+import { generationActionClassNames } from '@mahoshojo/ui-web/generation-actions';
 import { appendNarrativeHistoryEntry, buildNarrativeHistoryCardPayload, moveNarrativeHistoryEntry, reorderNarrativeHistoryEntries, updateNarrativeHistoryEntry, type NarrativeHistoryImportMode } from '@mahoshojo/domain/narrative-history-operations';
 import type { NarrativeHistoryEntry } from '@mahoshojo/domain/arena-types';
 import { useDesktopCardLibraryHost } from '../../platform/card-library-host';
@@ -54,7 +55,7 @@ export function DesktopArenaHistoryControls({ session, draft, scope, disabled, i
   };
   const setHistory = (entries: readonly NarrativeHistoryEntry[]) => mutate((current) => ({ next: { ...current, narrativeHistoryEntries: [...entries], historyUpdatedAt: new Date().toISOString() }, value: undefined }));
   return <>
-    <button type="button" className="random-button mt-3" disabled={disabled} onClick={() => setHistoryOpen(true)}><History className="inline h-4 w-4" aria-hidden="true" /> 查看 / 编辑活动叙事历史</button>
+    <button type="button" className={`${generationActionClassNames.secondary} mt-3`} disabled={disabled} onClick={() => setHistoryOpen(true)}><History className="h-4 w-4" aria-hidden="true" />查看 / 编辑活动叙事历史</button>
     <NarrativeHistoryEditor isOpen={historyOpen} onClose={() => setHistoryOpen(false)} entries={[...draft.narrativeHistoryEntries]}
       lastUpdatedAt={draft.historyUpdatedAt ?? draft.narrativeHistoryEntries.at(-1)?.updatedAt ?? null} sort={draft.historySort ?? 'updated_desc'}
       onSortChange={(historySort) => mutate((current) => ({ next: { ...current, historySort }, value: undefined }))} formatDateTime={(value) => value}
@@ -68,7 +69,7 @@ export function DesktopArenaHistoryControls({ session, draft, scope, disabled, i
       onImportFile={(file, mode) => importHistory((signal) => readArenaFile(file, signal), mode, file.name)}
       onBrowse={(mode) => setLibrary({ mode, scope })} browseLabel="从本地 / 公开库导入" browseTitle="原始历史卡另建活动副本，不覆盖源库记录"
       onExport={() => { const current = session.getSnapshot().draft; downloadTextFile('arena-history.json', JSON.stringify(buildNarrativeHistoryCardPayload(current.narrativeHistoryEntries, current.historyUpdatedAt ?? null, { now: () => new Date().toISOString() }), null, 2), 'application/json'); }}
-      saveAction={(blocked) => <button type="button" disabled={blocked || !draft.narrativeHistoryEntries.length} className="random-button" onClick={() => { void session.save('history'); }}>另存完整历史到本地库</button>}
+      saveAction={(blocked) => <Button size="sm" disabled={blocked || !draft.narrativeHistoryEntries.length} onClick={() => { void session.save('history'); }}><Save className="h-4 w-4" aria-hidden="true" />另存完整历史到本地库</Button>}
       externalError={session.getSnapshot().saveError} externalHint={session.getSnapshot().saveStatus === 'saved' ? '已另存本地库，源卡未覆盖。' : '这里编辑本机活动草稿。显示排序不改变提示词顺序；原始导入文本保存在完整会话导出中。'} />
     <CardLibraryModal host={host} isOpen={library !== null} onClose={() => setLibrary(null)} onSelectCard={choose}
       selectedType="history" allowedTypes={historyTypes}

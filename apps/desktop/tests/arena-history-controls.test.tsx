@@ -12,7 +12,9 @@ import { DesktopArenaSession } from '../src/features/arena/session';
 const mocks = vi.hoisted(() => ({ download: vi.fn() }));
 vi.mock('../src/platform/download-text-file', () => ({ downloadTextFile: mocks.download }));
 vi.mock('../src/platform/card-library-host', () => ({ useDesktopCardLibraryHost: () => ({}) }));
-vi.mock('@mahoshojo/ui-web/card-library', () => ({ CardLibraryModal: () => null }));
+vi.mock('@mahoshojo/ui-web/card-library', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@mahoshojo/ui-web/card-library')>(), CardLibraryModal: () => null,
+}));
 
 let root: Root, container: HTMLDivElement, session: DesktopArenaSession;
 let scope: string;
@@ -54,9 +56,17 @@ afterEach(async () => { await act(async () => root.unmount()); session?.dispose(
 describe('Desktop 活动历史使用 Web 共源编辑器', () => {
   it.each(['battle', 'arena'] as const)('%s 可导入网页正式历史、导出并显式保存，重开草稿保留', async product => {
     session = new DesktopArenaSession({ product, repository, storage }); session.setScope(scope);
-    await render(); await click('查看 / 编辑活动叙事历史'); await click('粘贴导入'); await paste(webExport);
+    await render();
+    const entryButton = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('查看 / 编辑活动叙事历史'))!;
+    expect(entryButton.classList.contains('ui-web-generation-action--secondary')).toBe(true);
+    await click('查看 / 编辑活动叙事历史');
+    const saveButton = [...document.querySelectorAll('button')].find(button => button.textContent?.includes('另存完整历史到本地库'))!;
+    expect(saveButton.classList.contains('min-h-8')).toBe(true);
+    expect(saveButton.disabled).toBe(true);
+    await click('粘贴导入'); await paste(webExport);
     expect(dirty).toHaveBeenLastCalledWith(true);
     await click('确认追加导入');
+    expect(saveButton.disabled).toBe(false);
     expect(session.getSnapshot().draft.narrativeHistoryEntries).toEqual([entry]);
     expect(session.getSnapshot().draft.historyOriginals?.[0].text).toBe(webExport);
     expect(records).toHaveLength(0);
