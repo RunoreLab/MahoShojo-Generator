@@ -30,6 +30,7 @@ import {
 import {
   ProfileDraftError,
   buildProfile,
+  normalizeProviderApiKeyDraft,
   type ProfileDraft,
 } from '../providers/profile-draft';
 
@@ -188,7 +189,7 @@ export class DesktopAiConfigStore {
   getCredentialIntentRevision = (): number => this.credentialIntentRevision;
   private preparing = false;
   private profilesPromise: Promise<void> | null = null;
-  /** 已确认删除会推进版本，拒绝删除前启动的读取回填旧 Profile。 */
+  /** Native Profile 发生变更后，不接受变更前发起的列表结果。 */
   private profilesEpoch = 0;
 
   constructor(private readonly deps: DesktopAiConfigDeps) {}
@@ -357,11 +358,16 @@ export class DesktopAiConfigStore {
             `本地 Provider 配置加载失败，可以稍后重试。${detail ? `（${detail}）` : ''}`,
         });
       } finally {
-        this.profilesPromise = null;
+        if (epoch === this.profilesEpoch) this.profilesPromise = null;
       }
     })();
     return this.profilesPromise;
   };
+
+  private invalidateProfilesRefresh(): void {
+    this.profilesEpoch += 1;
+    this.profilesPromise = null;
+  }
 
   /** 只改执行位置偏好；客户端连接选择保持不变（两个维度正交）。 */
   selectExecutionLocation = (location: 'client' | 'server'): void => {
@@ -608,18 +614,22 @@ export class DesktopAiConfigStore {
   private async persistPresetKey(providerId: string): Promise<void> {
     if (!AI_PROVIDER_PRESETS.some((entry) => entry.id === providerId)) throw new Error('供应商已不在项目目录中');
     this.invalidatePresetProbe(providerId);
-    const key = this.getPresetKeyDraft(providerId).trim();
+    const key = normalizeProviderApiKeyDraft(this.getPresetKeyDraft(providerId));
     let present: boolean;
     try {
-      if (key) await setProviderSecret(this.deps.invoke, presetApiKeyRef(providerId), key);
-      present = await hasProviderSecret(this.deps.invoke, presetApiKeyRef(providerId));
+      if (key) {
+        await setProviderSecret(this.deps.invoke, presetApiKeyRef(providerId), key);
+        present = true;
+      } else {
+        present = await hasProviderSecret(this.deps.invoke, presetApiKeyRef(providerId));
+      }
     } catch (cause) {
       this.setPresetStatus(providerId, 'error');
       throw cause;
     }
     if (!present) {
       this.setPresetStatus(providerId, 'absent');
-      throw new Error(key ? '凭据保存后无法确认，请重试' : '请填写 API Key');
+      throw new Error('请填写 API Key');
     }
     if (key) {
       this.presetKeyDrafts.delete(providerId);
@@ -924,9 +934,7 @@ export class DesktopAiConfigStore {
       }
 
       const built = buildProfile(draft, this.deps.now, existing);
-      const plaintextApiKey = draft.apiKey !== undefined && draft.apiKey.length > 0
-        ? draft.apiKey
-        : undefined;
+      const plaintextApiKey = normalizeProviderApiKeyDraft(draft.apiKey);
       const clearApiKey = draft.clearApiKey === true;
       if (clearApiKey && plaintextApiKey !== undefined) {
         throw new ProfileDraftError('apiKey', '清除凭据与更换凭据不能同时生效');
@@ -993,19 +1001,17 @@ export class DesktopAiConfigStore {
         // 读回的记录逐字段等于本次候选——写入实际生效，错误发生在响应回程；
         // staged ref 已被该 Profile 引用，落入下方成功路径照常收尾。
       }
-      // 保存成功后旧凭据变为孤儿，尽力清理（失败只留下不可达 secret）。
-      if (
-        existing?.apiKeyRef !== undefined &&
-        existing.apiKeyRef !== profile.apiKeyRef
-      ) {
-        await deleteProviderSecret(this.deps.invoke, existing.apiKeyRef).catch(() => undefined);
-      }
-      await this.refreshProfiles();
       // 提交核验：按本次候选的完整文档比对，而不是只查同 ID 存在性——
       // 编辑既有连接失败时旧版本仍在，存在性核验会把失败误报成已保存。
       // 不做激活——「记住/启用这条连接」是调用方经 `activateConnection` 的
       // 显式操作（r1-B：编辑保存不得偷改当前选择）。
       const persisted = await this.isSubmittedProfilePersisted(profile);
+      this.invalidateProfilesRefresh();
+      await this.refreshProfiles();
+      if (persisted && existing?.apiKeyRef !== undefined && existing.apiKeyRef !== profile.apiKeyRef) {
+        // 写 Key 的 IPC 已完成原生读回核验，Profile 确认后旧凭据才成为孤儿。
+        await deleteProviderSecret(this.deps.invoke, existing.apiKeyRef).catch(() => undefined);
+      }
       return { profileId: profile.id, persisted };
     } finally {
       this.publish({ savingConnection: false });
@@ -1049,8 +1055,7 @@ export class DesktopAiConfigStore {
     await deleteProviderProfile(this.deps.invoke, profileId);
     // Native 已确认删除：立即移除可编辑缓存，不依赖后续可能失败的列表读取。
     // 同时拦下删除前已读到旧文档、仍在等待凭据探测的 refresh。
-    const pendingRefresh = this.profilesPromise;
-    this.profilesEpoch += 1;
+    this.invalidateProfilesRefresh();
     const secretStatus = { ...this.state.secretStatus };
     delete secretStatus[profileId];
     this.publish({ profiles: this.state.profiles.filter((profile) => profile.id !== profileId), secretStatus });
@@ -1064,7 +1069,6 @@ export class DesktopAiConfigStore {
         selection: { ...overlay.selection, clientConnectionId: null, clientTarget: null },
       }));
     }
-    await pendingRefresh;
     await this.refreshProfiles();
   };
 }

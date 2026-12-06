@@ -51,6 +51,7 @@ enum Scenario {
     ByteChunks(Vec<u8>),
     /// 完整 SSE 载荷，覆盖大帧但不把每个字节扩成独立 HTTP chunk。
     RawBytes(Vec<u8>),
+    AuthFailure(u16),
 }
 
 struct TestServer {
@@ -107,6 +108,15 @@ async fn serve_one(
 
     let (request_line, saw_authorization) = read_request_head(&mut stream).await;
     let _ = request_received.send(());
+
+    if let Scenario::AuthFailure(status) = &scenario {
+        let response = format!(
+            "HTTP/1.1 {status} Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let _ = stream.write_all(response.as_bytes()).await;
+        let _ = stream.shutdown().await;
+        return observe_disconnect(stream, request_line, saw_authorization).await;
+    }
 
     if matches!(&scenario, Scenario::DelayHeaders) {
         // Deliberately withhold response headers. The client must be able to cancel
@@ -175,6 +185,7 @@ async fn serve_one(
         }
         Scenario::DelayHeaders => unreachable!("handled before writing response headers"),
         Scenario::ByteChunks(_) => unreachable!("handled before writing response headers"),
+        Scenario::AuthFailure(_) => unreachable!("handled before writing response headers"),
         Scenario::RawBytes(bytes) => {
             let _ = stream.write_all(&bytes).await;
             let _ = stream.shutdown().await;
@@ -308,6 +319,7 @@ impl EventSink for TerminalFailingSink {
 struct TestSecretStore {
     values: Mutex<BTreeMap<String, String>>,
     resolve_calls: std::sync::atomic::AtomicUsize,
+    deny_reads: bool,
 }
 
 impl SecretStore for TestSecretStore {
@@ -338,6 +350,9 @@ impl SecretStore for TestSecretStore {
     fn resolve(&self, secret_ref: &str) -> Result<Option<String>, SecretStoreError> {
         self.resolve_calls
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.deny_reads {
+            return Err(SecretStoreError::failure_for_test());
+        }
         Ok(self
             .values
             .lock()
@@ -910,6 +925,99 @@ async fn a_missing_secret_fails_before_any_request_is_dispatched() {
         matches!(terminals(&events).first(), Some(AiExecutionResult::Failed(result)) if result.error.code == "authentication-failed"),
         "the failure must be attributable to the missing secret, got {events:?}"
     );
+}
+
+#[tokio::test]
+async fn credential_read_failure_and_invalid_key_are_distinguished_before_dispatch() {
+    for (deny_reads, expected_code, expected_message) in [
+        (true, "service-unavailable", "无法读取本机系统凭据"),
+        (false, "invalid-request", "API Key 格式无效"),
+    ] {
+        let mut server = spawn_sse_server(Scenario::Complete).await;
+        let store = LocalStore::open_in_memory().unwrap();
+        store
+            .put("local", &stored_profile("local", &server.base_url, true), "t")
+            .unwrap();
+        let secrets = TestSecretStore {
+            deny_reads,
+            ..TestSecretStore::default()
+        };
+        secrets
+            .set("provider:local:api-key", "synthetic\nkey")
+            .unwrap();
+        let sink = CollectingSink::default();
+        stream_direct_ai(
+            "local",
+            request("req-local"),
+            &store,
+            &secrets,
+            &RequestRegistry::default(),
+            &sink,
+        )
+        .await
+        .unwrap();
+        let events = sink.snapshot();
+        assert_well_formed(&events, "req-local");
+        match terminals(&events)[0] {
+            AiExecutionResult::Failed(result) => {
+                assert_eq!(result.error.code, expected_code);
+                assert!(result
+                    .error
+                    .message
+                    .as_deref()
+                    .unwrap()
+                    .contains(expected_message));
+            }
+            other => panic!("expected credential error, got {other:?}"),
+        }
+        assert_eq!(
+            server.request_received.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        );
+    }
+}
+
+#[tokio::test]
+async fn loopback_provider_auth_rejections_have_distinct_codes_and_send_only_once() {
+    for (status, expected_code) in [(401, "authentication-failed"), (403, "permission-denied")] {
+        let server = spawn_sse_server(Scenario::AuthFailure(status)).await;
+        let store = LocalStore::open_in_memory().unwrap();
+        store
+            .put("local", &stored_profile("local", &server.base_url, true), "t")
+            .unwrap();
+        let secrets = TestSecretStore::default();
+        secrets
+            .set("provider:local:api-key", " \u{feff}synthetic-key\r\n")
+            .unwrap();
+        let sink = CollectingSink::default();
+        stream_direct_ai(
+            "local",
+            request("req-auth"),
+            &store,
+            &secrets,
+            &RequestRegistry::default(),
+            &sink,
+        )
+        .await
+        .unwrap();
+        let events = sink.snapshot();
+        assert_well_formed(&events, "req-auth");
+        match terminals(&events)[0] {
+            AiExecutionResult::Failed(result) => {
+                assert_eq!(result.error.code, expected_code);
+                assert!(result
+                    .error
+                    .message
+                    .as_deref()
+                    .unwrap()
+                    .contains(&format!("HTTP {status}")));
+            }
+            other => panic!("expected supplier rejection, got {other:?}"),
+        }
+        let observation = server.observation.await.unwrap();
+        assert_eq!(observation.request_count, 1);
+        assert!(observation.saw_authorization);
+    }
 }
 
 #[tokio::test]

@@ -2240,7 +2240,15 @@ fn map_hosted_preset_error(error: crate::hosted_preset::HostedPresetError) -> Cl
         HostedPresetError::StorageUnavailable => {
             CloudError::new(CloudErrorCode::StorageUnavailable, "无法读取供应商安全凭据")
         }
-        _ => invalid_request("服务器 BYOK 供应商、模型、参数或已保存凭据不可用"),
+        HostedPresetError::CredentialUnavailable => {
+            invalid_request("所选供应商的本机 API Key 缺失或不可用，请在连接设置中核对。")
+        }
+        HostedPresetError::CredentialChanged => {
+            invalid_request("所选供应商的 API Key 已变化，请重新发起生成。")
+        }
+        HostedPresetError::InvalidSelection => {
+            invalid_request("服务器 BYOK 供应商、模型或参数不可用")
+        }
     }
 }
 

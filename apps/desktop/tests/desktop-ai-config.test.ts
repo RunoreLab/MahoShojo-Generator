@@ -800,6 +800,90 @@ describe('DesktopAiConfigStore', () => {
     expect(store.getSnapshot().secretStatus['p_new']).toBe('present');
   });
 
+  it('normalizes preset and custom keys and rejects embedded control characters before changing storage', async () => {
+    const native = createNativeStub([profileFixture()]);
+    native.secrets.add('provider:p_local:api-key');
+    const written: unknown[] = [];
+    const invoke: DesktopAiConfigInvokeFn = async (command, args) => {
+      if (command === 'set_provider_secret') written.push(args?.value);
+      return native.invoke(command, args);
+    };
+    const store = createStore(createStorage(), invoke);
+    store.init();
+    await store.refreshProfiles();
+    const raw = '\ufeff  synthetic-review-key\r\n';
+    store.setPresetKeyDraft('deepseek', raw);
+    await store.savePresetKey('deepseek');
+    const draft = { id: 'p_local', name: '更新连接', baseUrl: 'http://127.0.0.1:11434/v1', modelId: 'qwen3:8b' };
+    const oldRef = native.profiles.get(draft.id)?.apiKeyRef;
+    await store.saveConnection({ ...draft, apiKey: '  \r\n\t' });
+    expect(native.profiles.get(draft.id)?.apiKeyRef).toBe(oldRef);
+    await expect(store.saveConnection({ ...draft, apiKey: 'synthetic\nbroken' })).rejects.toMatchObject({ field: 'apiKey' });
+    await store.saveConnection({ ...draft, apiKey: raw });
+    expect(written).toEqual(['synthetic-review-key', 'synthetic-review-key']);
+  });
+
+  it('keeps the previous connection and credential when Native fails to verify the staged key', async () => {
+    const original = profileFixture();
+    const native = createNativeStub([original]);
+    native.secrets.add(original.apiKeyRef!);
+    const invoke: DesktopAiConfigInvokeFn = async (command, args) => {
+      const result = await native.invoke(command, args);
+      if (command === 'set_provider_secret') {
+        throw { code: 'secret-store-unavailable', message: '凭据写入后无法确认' };
+      }
+      return result;
+    };
+    const store = createStore(createStorage(), invoke);
+    store.init();
+    await store.refreshProfiles();
+    await expect(store.saveConnection({
+      id: original.id, name: '新连接', baseUrl: original.baseUrl, modelId: original.modelId, apiKey: 'synthetic-key',
+    })).rejects.toThrow('凭据写入后无法确认');
+    expect(native.profiles.get(original.id)).toEqual(original);
+    expect([...native.secrets]).toEqual([original.apiKeyRef]);
+    expect(native.calls).not.toContain('save_provider_profile');
+  });
+
+  it('refreshes after save without waiting for an earlier read and discards its late result', async () => {
+    const original = profileFixture();
+    const native = createNativeStub([original]);
+    native.secrets.add(original.apiKeyRef!);
+    let allowStaleProbe!: () => void;
+    let notifyStaleRead!: () => void;
+    const gate = new Promise<void>((resolve) => { allowStaleProbe = resolve; });
+    const staleStarted = new Promise<void>((resolve) => { notifyStaleRead = resolve; });
+    let delayOldRead = false;
+    const invoke: DesktopAiConfigInvokeFn = async (command, args) => {
+      if (delayOldRead && command === 'has_provider_secret' && args?.secretRef === original.apiKeyRef) {
+        delayOldRead = false;
+        notifyStaleRead();
+        await gate;
+      }
+      return native.invoke(command, args);
+    };
+    const store = createStore(createStorage(), invoke);
+    store.init();
+    await store.refreshProfiles();
+    delayOldRead = true;
+    const staleRefresh = store.refreshProfiles();
+    await staleStarted;
+
+    try {
+      const result = await store.saveConnection({
+        id: original.id, name: '新连接', baseUrl: original.baseUrl, modelId: original.modelId, apiKey: 'synthetic-key',
+      });
+      expect(result.persisted).toBe(true);
+      expect(store.getSnapshot().profiles[0]?.name).toBe('新连接');
+    } finally {
+      allowStaleProbe();
+      await staleRefresh;
+    }
+    expect(store.getSnapshot().profiles[0]).toEqual(native.profiles.get(original.id));
+    expect(store.getSnapshot().secretStatus[original.id]).toBe('present');
+    expect(native.calls.lastIndexOf('get_provider_profile')).toBeLessThan(native.calls.indexOf('delete_provider_secret'));
+  });
+
   it('does not rewrite the credential when native profile validation fails', async () => {
     const storage = createStorage();
     const native = createNativeStub([profileFixture()], { failValidation: true });

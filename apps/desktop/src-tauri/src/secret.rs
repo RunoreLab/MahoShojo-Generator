@@ -107,6 +107,47 @@ fn validate_secret_value(value: &str) -> Result<(), SecretStoreError> {
     Ok(())
 }
 
+pub(crate) fn normalize_provider_api_key(value: &str) -> Option<&str> {
+    // Match JavaScript trim, including an initial BOM and excluding NEL.
+    let trimmed = value.trim_matches(|character: char| {
+        (character.is_whitespace() && character != '\u{0085}') || character == '\u{feff}'
+    });
+    if trimmed.is_empty()
+        || trimmed.chars().any(|character| {
+            character.is_control() || matches!(character, '\u{2028}' | '\u{2029}' | '\u{feff}')
+        })
+    {
+        return None;
+    }
+    Some(trimmed)
+}
+
+pub(crate) fn set_verified_provider_secret(
+    store: &dyn SecretStore,
+    secret_ref: &str,
+    value: &str,
+) -> Result<(), SecretStoreError> {
+    validate_secret_value(value)?;
+    // Opaque secret headers keep their supplied value. These namespaces are used by
+    // new staged keys, legacy profile keys and the fixed preset provider keys.
+    let value = if secret_ref.starts_with("provider-key:") || secret_ref.ends_with(":api-key") {
+        normalize_provider_api_key(value).ok_or_else(|| SecretStoreError {
+            code: SecretStoreErrorCode::SecretStoreFailure,
+            message: "API Key 为空或含有无法用于请求的字符。".to_string(),
+        })?
+    } else {
+        value
+    };
+    store.set(secret_ref, value)?;
+    if store.resolve(secret_ref)?.as_deref() == Some(value) {
+        return Ok(());
+    }
+    Err(SecretStoreError {
+        code: SecretStoreErrorCode::SecretStoreFailure,
+        message: "凭据写入后无法确认，请重新检查系统凭据存储。".to_string(),
+    })
+}
+
 /// 平台凭据存储的窄接口。
 ///
 /// 抽象成 trait 是为了让 command 层、引用校验与错误映射都能被不触碰真实系统凭据的
@@ -211,8 +252,9 @@ pub fn default_secret_store() -> SharedSecretStore {
 #[cfg(test)]
 mod tests {
     use super::{
-        classify, validate_secret_ref, validate_secret_value, CredentialStore, SecretStore,
-        SecretStoreError, SecretStoreErrorCode, MAX_SECRET_REF_LENGTH, MAX_SECRET_VALUE_BYTES,
+        classify, set_verified_provider_secret, validate_secret_ref, validate_secret_value,
+        CredentialStore, SecretStore, SecretStoreError, SecretStoreErrorCode, MAX_SECRET_REF_LENGTH,
+        MAX_SECRET_VALUE_BYTES,
     };
     use std::collections::BTreeMap;
     use std::sync::Mutex;
@@ -240,12 +282,16 @@ mod tests {
     /// 完整 fixture 通过 `include_str!` 在下方的一致性测试中读取；这里只保留纯逻辑断言。
     struct InMemorySecretStore {
         entries: Mutex<BTreeMap<String, String>>,
+        drop_writes: bool,
+        deny_reads: bool,
     }
 
     impl InMemorySecretStore {
         fn new() -> Self {
             Self {
                 entries: Mutex::new(BTreeMap::new()),
+                drop_writes: false,
+                deny_reads: false,
             }
         }
     }
@@ -254,6 +300,9 @@ mod tests {
         fn set(&self, secret_ref: &str, value: &str) -> Result<(), SecretStoreError> {
             validate_secret_ref(secret_ref)?;
             validate_secret_value(value)?;
+            if self.drop_writes {
+                return Ok(());
+            }
             self.entries
                 .lock()
                 .expect("in-memory store lock")
@@ -281,6 +330,9 @@ mod tests {
 
         fn resolve(&self, secret_ref: &str) -> Result<Option<String>, SecretStoreError> {
             validate_secret_ref(secret_ref)?;
+            if self.deny_reads {
+                return Err(SecretStoreError::unavailable());
+            }
             Ok(self
                 .entries
                 .lock()
@@ -288,6 +340,45 @@ mod tests {
                 .get(secret_ref)
                 .cloned())
         }
+    }
+
+    #[test]
+    fn provider_secret_write_confirms_the_value_and_preserves_opaque_headers() {
+        let store = InMemorySecretStore::new();
+        let reference = "provider-key:local-review";
+        let opaque = "provider:local-review:opaque-header";
+        let key = "synthetic-key";
+        set_verified_provider_secret(&store, reference, &format!("\u{feff} {key}\r\n")).unwrap();
+        assert_eq!(store.resolve(reference).unwrap().as_deref(), Some(key));
+        assert!(set_verified_provider_secret(&store, reference, "synthetic\ninvalid").is_err());
+        assert_eq!(store.resolve(reference).unwrap().as_deref(), Some(key));
+        set_verified_provider_secret(&store, opaque, " opaque ").unwrap();
+        assert_eq!(store.resolve(opaque).unwrap().as_deref(), Some(" opaque "));
+    }
+
+    #[test]
+    fn provider_secret_write_fails_closed_on_missing_or_unreadable_read_back() {
+        let reference = "provider-key:local-review";
+        let no_write = InMemorySecretStore {
+            drop_writes: true,
+            ..InMemorySecretStore::new()
+        };
+        assert_eq!(
+            set_verified_provider_secret(&no_write, reference, "synthetic-key")
+                .unwrap_err()
+                .code,
+            SecretStoreErrorCode::SecretStoreFailure
+        );
+        let no_read = InMemorySecretStore {
+            deny_reads: true,
+            ..InMemorySecretStore::new()
+        };
+        assert_eq!(
+            set_verified_provider_secret(&no_read, reference, "synthetic-key")
+                .unwrap_err()
+                .code,
+            SecretStoreErrorCode::SecretStoreUnavailable
+        );
     }
 
     #[test]

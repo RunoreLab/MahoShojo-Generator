@@ -150,7 +150,7 @@ fn set_provider_secret(
 ) -> Result<(), secret::SecretStoreError> {
     provider_target::validate_provider_secret_ref_scope(&secret_ref)
         .map_err(|_| secret::SecretStoreError::invalid_ref())?;
-    store.set(&secret_ref, &value)
+    secret::set_verified_provider_secret(store.inner().as_ref(), &secret_ref, &value)
 }
 
 /// 报告某条 secret 是否已存在。**永不**返回值本身。

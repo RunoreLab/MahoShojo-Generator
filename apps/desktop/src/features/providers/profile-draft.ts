@@ -86,6 +86,14 @@ export class ProfileDraftError extends Error {
   }
 }
 
+export const normalizeProviderApiKeyDraft = (input: string | undefined): string | undefined => {
+  const key = input?.trim();
+  if (key && /[\p{Cc}\u2028\u2029\ufeff]/u.test(key)) {
+    throw new ProfileDraftError('apiKey', 'API Key 内含换行或不可用于请求的字符，请重新粘贴。');
+  }
+  return key || undefined;
+};
+
 /** 派生 secret 引用。它同时是凭据存储的目标名，因此必须满足同一套字符集。 */
 export const deriveApiKeyRef = (profileId: string): string => `provider:${profileId}:api-key`;
 
@@ -127,7 +135,7 @@ export const buildProfile = (
     baseUrl: draft.baseUrl.trim(),
     modelId: draft.modelId.trim(),
     ...(draft.allowPublicHttp === true ? { transport: { allowPublicHttp: true as const } } : {}),
-    ...(draft.apiKey !== undefined && draft.apiKey.length > 0
+    ...(normalizeProviderApiKeyDraft(draft.apiKey) !== undefined
       ? { apiKeyRef: deriveApiKeyRef(draft.id) }
       : {}),
     createdAt: timestamp,
@@ -172,7 +180,8 @@ export const saveProfileDraft = async (
   now?: () => string,
 ): Promise<SaveProfileOutcome> => {
   const built = buildProfile(draft, now);
-  const secretWritten = draft.apiKey !== undefined && draft.apiKey.length > 0;
+  const apiKey = normalizeProviderApiKeyDraft(draft.apiKey);
+  const secretWritten = apiKey !== undefined;
   // staged secretRef：候选 Profile 指向一次性凭据名，校验、写凭据、落盘依次进行；
   // save_provider_profile 失败时删掉 staged ref，旧 Profile + 旧凭据原样不动。
   // ref 不带长 profileId，避免撞凭据目标名的 256 字符上限。
@@ -181,8 +190,8 @@ export const saveProfileDraft = async (
 
   try {
     await validateProviderExecutionProfile(tauriInvoke, profile);
-    if (stagedRef !== undefined) {
-      await setProviderSecret(tauriInvoke, stagedRef, draft.apiKey as string);
+    if (stagedRef !== undefined && apiKey !== undefined) {
+      await setProviderSecret(tauriInvoke, stagedRef, apiKey);
     }
     await saveProviderProfile(tauriInvoke, profile);
   } catch (cause) {

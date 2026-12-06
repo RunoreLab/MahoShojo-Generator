@@ -370,6 +370,7 @@ pub enum DirectAiErrorCode {
     ProfileNotFound,
     ProfileRejected,
     MissingSecret,
+    SecretStoreUnavailable,
     UnsupportedRequest,
     UpstreamUnavailable,
     UpstreamRejected,
@@ -1085,16 +1086,22 @@ pub(crate) fn build_headers_for_purpose(
             .resolve(secret_ref)
             .map_err(|_| {
                 DirectAiError::new(
-                    DirectAiErrorCode::MissingSecret,
-                    "cannot read the stored API key",
+                    DirectAiErrorCode::SecretStoreUnavailable,
+                    "暂时无法读取本机系统凭据，请稍后重试。",
                 )
             })?
             .ok_or_else(|| {
                 DirectAiError::new(
                     DirectAiErrorCode::MissingSecret,
-                    "no API key is stored for this profile",
+                    "所选连接的 API Key 凭据缺失，请在 AI 连接设置中重新录入。",
                 )
             })?;
+        let value = crate::secret::normalize_provider_api_key(&value).ok_or_else(|| {
+            DirectAiError::new(
+                DirectAiErrorCode::ProfileRejected,
+                "已保存的 API Key 格式无效，请检查是否含有换行或控制字符。",
+            )
+        })?;
         headers.insert(
             if anthropic {
                 reqwest::header::HeaderName::from_static("x-api-key")
@@ -1104,14 +1111,14 @@ pub(crate) fn build_headers_for_purpose(
                 reqwest::header::AUTHORIZATION
             },
             reqwest::header::HeaderValue::from_str(&if anthropic || google {
-                value
+                value.to_owned()
             } else {
                 format!("Bearer {value}")
             })
             .map_err(|_| {
                 DirectAiError::new(
                     DirectAiErrorCode::ProfileRejected,
-                    "stored API key is not a valid header value",
+                    "已保存的 API Key 无法用于请求，请检查格式后重新录入。",
                 )
             })?,
         );
@@ -1122,8 +1129,8 @@ pub(crate) fn build_headers_for_purpose(
             .resolve(&secret_ref)
             .map_err(|_| {
                 DirectAiError::new(
-                    DirectAiErrorCode::MissingSecret,
-                    "cannot read a stored secret header",
+                    DirectAiErrorCode::SecretStoreUnavailable,
+                    "暂时无法读取本机保存的请求凭据，请稍后重试。",
                 )
             })?
             .ok_or_else(|| {
@@ -1752,6 +1759,7 @@ pub fn error_code_string(code: DirectAiErrorCode) -> &'static str {
         DirectAiErrorCode::ProfileNotFound => "invalid-request",
         DirectAiErrorCode::ProfileRejected => "invalid-request",
         DirectAiErrorCode::MissingSecret => "authentication-failed",
+        DirectAiErrorCode::SecretStoreUnavailable => "service-unavailable",
         DirectAiErrorCode::UnsupportedRequest => "invalid-request",
         DirectAiErrorCode::UpstreamUnavailable => "service-unavailable",
         DirectAiErrorCode::UpstreamRejected => "permission-denied",
@@ -2149,7 +2157,7 @@ async fn stream_direct_ai_inner(
                 DirectAiError::new(
                     DirectAiErrorCode::UpstreamUnavailable,
                     // 传输错误可能携带包含凭据数据的上游重定向 URL。
-                    "cannot reach the provider endpoint",
+                    "无法连接供应商，请检查网络及连接地址后重试。",
                 ),
                 on_event,
             );
@@ -2158,43 +2166,39 @@ async fn stream_direct_ai_inner(
 
     if !upstream.status().is_success() {
         // 不回显上游响应体：它可能包含供应商侧的内部标识，且对用户排障无帮助。
+        let status = upstream.status();
+        let (message, contract_code) = match status.as_u16() {
+            401 => (
+                "供应商返回 HTTP 401，请确认所选连接的 API Key 有效。".to_owned(),
+                Some("authentication-failed".to_owned()),
+            ),
+            403 => (
+                "供应商返回 HTTP 403，请核对 Key 的权限和模型访问资格。".to_owned(),
+                Some("permission-denied".to_owned()),
+            ),
+            other => (
+                format!("provider endpoint returned HTTP {other}"),
+                match (other, profile.adapter) {
+                    (400, ProviderAdapter::Anthropic | ProviderAdapter::Google) => {
+                        Some("invalid-request".into())
+                    }
+                    (413, ProviderAdapter::Anthropic | ProviderAdapter::Google) => {
+                        Some("output-too-large".into())
+                    }
+                    (
+                        429,
+                        ProviderAdapter::OpenaiResponses | ProviderAdapter::Anthropic | ProviderAdapter::Google,
+                    ) => Some("rate-limited".into()),
+                    _ => None,
+                },
+            ),
+        };
         return emit_pre_stream_error_terminal(
             request,
             DirectAiError {
-                code: map_http_status(upstream.status()),
-                message: format!(
-                    "provider endpoint returned HTTP {}",
-                    upstream.status().as_u16()
-                ),
-                contract_code: if matches!(
-                    profile.adapter,
-                    ProviderAdapter::OpenaiResponses
-                        | ProviderAdapter::Anthropic
-                        | ProviderAdapter::Google
-                ) {
-                    match upstream.status().as_u16() {
-                        400 if matches!(
-                            profile.adapter,
-                            ProviderAdapter::Anthropic | ProviderAdapter::Google
-                        ) =>
-                        {
-                            Some("invalid-request".into())
-                        }
-                        413 if matches!(
-                            profile.adapter,
-                            ProviderAdapter::Anthropic | ProviderAdapter::Google
-                        ) =>
-                        {
-                            Some("output-too-large".into())
-                        }
-                        401 => Some("authentication-failed".into()),
-                        403 => Some("permission-denied".into()),
-                        429 => Some("rate-limited".into()),
-                        _ => None,
-                    }
-                } else {
-                    None
-                },
+                code: map_http_status(status),
+                message,
+                contract_code,
             },
             on_event,
         );

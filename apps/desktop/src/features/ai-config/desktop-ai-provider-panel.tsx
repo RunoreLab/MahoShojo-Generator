@@ -130,7 +130,10 @@ export const DesktopAiProviderPanel = ({ controlsSlot, management = false, onDir
   const scope = preset?.id ?? (isSystem ? DESKTOP_SYSTEM_OVERRIDES_SCOPE : profile?.id);
   const capabilities = scope && target.modelId ? getDesktopGenerationCapabilities(scope, target.modelId, target.location === 'client' ? profile?.adapter : undefined) : undefined;
   const status = presetId ? state.presetSecretStatus[presetId] : profile ? state.secretStatus[profile.id] : undefined;
-  const statusLabel = status === 'present' ? '已配置 API Key' : status === 'error' ? '凭据状态读取失败' : status === 'absent' ? '尚未配置 API Key' : '正在确认凭据状态';
+  const statusLabel = status === 'present' ? '已配置 API Key'
+    : status === 'error' ? '系统凭据读取失败'
+    : status === 'absent' ? (profile?.apiKeyRef ? '已保存的 API Key 凭据缺失' : '尚未配置 API Key')
+    : '正在确认凭据状态';
   const asyncAct = (fn: () => Promise<void>) => { if (disabled) return; void fn().then(() => setError(null)).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : '凭据操作失败')); };
 
   return <fieldset disabled={disabled} className="min-w-0 border-0 p-0">
