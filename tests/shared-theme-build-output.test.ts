@@ -92,6 +92,13 @@ const expectSharedOutput = (css: string, artifact: string): void => {
   // 宽屏 Arena 结果不能落回通用 .card 的 500px；规则必须随共享闭包进入两个真实产物。
   expect(declarationsFor('.arena-page-shell .card')['max-width'], artifact).toBe('none');
   expect(declarationsFor('.battle-lite-shell .card')['max-width'], artifact).toBe('none');
+  // Both hosts render the member proposal workspace, including its preview/sync buttons.
+  expect(declarationsFor('.arena-cta-button')).toMatchObject({ width: '100%', cursor: 'pointer' });
+  expect(declarationsFor('.arena-cta-button--preview').background, artifact).toContain('linear-gradient');
+  expect(declarationsFor('.arena-cta-button--sync').background, artifact).toContain('linear-gradient');
+  expect(declarationsFor('.arena-cta-button:disabled').cursor, artifact).toBe('not-allowed');
+  expect(declarationsFor('.arena-cta-button:focus-visible').outline, artifact).toContain('var(--app-accent)');
+  expect(declarationsFor('.arena-cta-button:focus-visible')['outline-offset'], artifact).toBe('3px');
   const sans = 'Arial,MicrosoftYaHei,PingFangSC,NotoSansCJKSC,NotoSansSC,sans-serif';
   const mono = 'ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,LiberationMono,CourierNew,MicrosoftYaHei,PingFangSC,NotoSansCJKSC,NotoSansSC,monospace';
   expect(family(declarationsFor(':root')['--app-font-sans']), artifact).toBe(sans);

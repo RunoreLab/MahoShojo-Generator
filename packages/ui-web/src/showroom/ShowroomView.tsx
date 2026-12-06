@@ -265,6 +265,12 @@ function ControlsSection() {
       <Button variant="neutral"><LogIn size={16} aria-hidden="true" />Continue with ChatGPT</Button>
       <Button variant="neutral" disabled><LogIn size={16} aria-hidden="true" />Continue with ChatGPT</Button>
     </div>
+    <section className={`${PANEL_CLASS} max-w-md`} aria-label="房间提案按钮样板">
+      <h3 className="mb-3 text-sm font-medium text-(--app-text-muted)">多人房间提案与同步</h3>
+      <button type="button" className="arena-cta-button arena-cta-button--preview">🖆 预览提案</button>
+      <button type="button" className="arena-cta-button arena-cta-button--sync">↻‌ 同步配置</button>
+      <button type="button" className="arena-cta-button arena-cta-button--sync mt-3" disabled>↻‌ 同步配置（禁用）</button>
+    </section>
     <QuestionnaireNavigationSample />
     <PageJumpSample />
   </div>;

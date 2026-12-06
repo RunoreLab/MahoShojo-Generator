@@ -89,8 +89,8 @@ const FILE_BASELINE: Record<string, { literals: number; appTokenFallbacks: numbe
   // 2026-10-19 首次收割。产品壳闭包（顶栏/blue-theme/
   // 危险操作色系）、卡牌工坊宝石装饰常量均为已登记存量；styles.css 的兜底写法是问卷/结果
   // 共享类从 Web globals 上移时逐字保留的历史防御，随接触清理。
-  'apps/web/styles/globals.css': { literals: 8, appTokenFallbacks: 0, offGridSpacing: 1 },
-  'packages/ui-web/src/arena/styles.css': { literals: 2, appTokenFallbacks: 0, offGridSpacing: 0 },
+  // 房间提案按钮由 Web globals 上移；焦点改用共享 token，15px padding 改用刻度。
+  'packages/ui-web/src/arena/styles.css': { literals: 8, appTokenFallbacks: 0, offGridSpacing: 0 },
   'packages/ui-web/src/card-forge/styles.css': { literals: 85, appTokenFallbacks: 0, offGridSpacing: 22 },
   'packages/ui-web/src/product-shell.css': { literals: 130, appTokenFallbacks: 0, offGridSpacing: 11 },
   'packages/ui-web/src/styles.css': { literals: 89, appTokenFallbacks: 11, offGridSpacing: 6 },
