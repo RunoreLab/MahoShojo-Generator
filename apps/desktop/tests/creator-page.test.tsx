@@ -735,6 +735,9 @@ describe('Desktop /creator workbench (native adapter mock)', () => {
     await mount();
     expect(button('清除草稿')).toBeUndefined();
     expect(button('清空存档')).toBeUndefined();
+    const questionnairePanelId = button('问卷与作答')?.getAttribute('aria-controls');
+    const questionnairePanel = [...container.querySelectorAll('[id]')].find((item) => item.id === questionnairePanelId);
+    expect(questionnairePanel?.textContent).toContain('一键填充答案');
     await clickText('一键填充答案');
     await click('清空存档');
     expect(JSON.parse(window.localStorage.getItem(CREATOR_DRAFT_KEY)!).answers).toEqual(original.answers);

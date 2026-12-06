@@ -324,6 +324,9 @@ describe('Web CreatorPage 高级语言与预设加载', () => {
     await startQuestionnaire();
     await clickButton('问卷设置');
     await pickPreset('preset-a');
+    const questionnairePanelId = findButton('问卷与作答')?.getAttribute('aria-controls');
+    const questionnairePanel = [...container.querySelectorAll('[id]')].find((item) => item.id === questionnairePanelId);
+    expect(questionnairePanel?.contains(findButton('一键填充答案') ?? null)).toBe(true);
     await clickButton('一键填充答案');
     await clickButton('清空存档');
     await act(async () => deferreds.get('a')!());

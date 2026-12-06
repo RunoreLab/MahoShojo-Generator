@@ -21,7 +21,7 @@ import { quickCheck } from '@/lib/sensitive-word-filter';
 import Link from 'next/link';
 import SaveToCloudButton from '@/components/SaveToCloudButton';
 import QuestionNavigator from '@/components/QuestionNavigator';
-import { isMobileFormFactor, recommendedSaveModes, SaveJsonButton as SharedSaveJsonButton } from '@mahoshojo/ui-web/details-controls';
+import { BulkAnswerTools, isMobileFormFactor, recommendedSaveModes, SaveJsonButton as SharedSaveJsonButton } from '@mahoshojo/ui-web/details-controls';
 import { ImagePreviewModal } from '@mahoshojo/ui-web/modal';
 import { useAppRouterAdapter } from '@/lib/app-router-adapter';
 import { DETAILS_PREFERENCES_STORAGE_KEY } from '@/lib/settings/page-preferences';
@@ -44,7 +44,6 @@ import {
 import { persistArrestedBackup, type ArrestedBackupDraftItem, type ArrestedBackupTriggerSource } from '@/lib/arrested-backup';
 import { type UserAIProviderConfig } from '@/components/AiProviderSelector';
 import AiReasoningPanel from '@/components/ai/AiReasoningPanel';
-import { matchBulkQuestionnaireAnswers, parseBulkQuestionnaireAnswers } from '@/lib/questionnaire-bulk-parser';
 import { ErrorMessage } from '@/components/ErrorMessage';
 import { EncyclopediaLinks } from '@/components/encyclopedia/EncyclopediaLinks';
 import { type GenerationMode } from '@/components/shared/GenerationModeSwitcher';
@@ -311,7 +310,6 @@ export const CreatorPage: React.FC = () => {
     systemDurationMs: 60000,
     customDurationMs: 3000,
   });
-  const [bulkAnswers, setBulkAnswers] = useState(''); // 用于"一键填充"的textarea
   const [showLanguageSection, setShowLanguageSection] = useState(false); // 控制生成语言区域的折叠状态
   const [showBulkFillSection, setShowBulkFillSection] = useState(false); // 控制一键填充区域的折叠状态
   const [autoSaveTimestamp, setAutoSaveTimestamp] = useState<number | null>(null);
@@ -477,6 +475,11 @@ export const CreatorPage: React.FC = () => {
     flow: mergedQuestions,
     indexByKey: mergedQuestionIndexByKey,
   } = useMemo(() => getQuestionnaireFlow(answersByKey), [answersByKey, getQuestionnaireFlow]);
+
+  const visibleQuestionTargets = useMemo(
+    () => mergedQuestions.map((item) => questionAnswerLookup.byKey.get(item.key)!),
+    [mergedQuestions, questionAnswerLookup],
+  );
 
   const answerItems = useMemo<QuestionnaireAnswerItem[]>(() => {
     const items: QuestionnaireAnswerItem[] = [];
@@ -1595,48 +1598,11 @@ export const CreatorPage: React.FC = () => {
     if (!draftStorageBlocked.current) alert('存档已清空！');
   };
 
-  const handleBulkFill = () => {
-    if (allQuestionTargets.length === 0) {
-      setError('⚠️ 当前没有可填充的题目，请先选择问卷。');
-      return;
-    }
-    const visibleTargets = mergedQuestions.map((item) => questionAnswerLookup.byKey.get(item.key)!);
-    const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, {
-      targets: allQuestionTargets,
-      expectedCount: visibleTargets.length,
-    });
-    if (parsed.numberingChoices) {
-      setError('⚠️ 数字键 JSON 的编号起点不明确，请使用题目 ID 或明确的编号列表。');
-      return;
-    }
-
-    if (parsed.entries.length === 0) {
-      setError('⚠️ 未识别到可填充的答案。支持逐行答案、Q/A 格式、编号列表，以及 JSON（数组/含 userAnswers/问卷回答）。');
-      return;
-    }
-
-    const { matches, unmatchedEntries, duplicateTargets, emptyCount } =
-      matchBulkQuestionnaireAnswers(parsed.entries, questionAnswerLookup, visibleTargets);
-    if (matches.length === 0 || duplicateTargets.length > 0) {
-      setError(duplicateTargets.length ? '⚠️ 同一题匹配到多条答案，请检查重复项。' : '⚠️ 未识别到可填充的答案。');
-      return;
-    }
-    const nextAnswers = { ...answersByKey, ...Object.fromEntries(matches.map(({ target, value }) => [target.key, value])) };
-    const appliedCount = matches.length;
-    const ignoredCount = emptyCount + unmatchedEntries.length;
+  const applyImportedAnswers = (nextAnswers: Record<string, string>) => {
     setAnswersByKey(nextAnswers);
     const currentKey = mergedQuestions[currentQuestionIndex]?.key;
     setCurrentAnswer(currentKey ? nextAnswers[currentKey] || '' : '');
     setError(null);
-    const formatLabel = parsed.format === 'qa'
-      ? 'Q/A'
-      : parsed.format === 'json'
-        ? 'JSON'
-        : parsed.format === 'paragraphs'
-          ? '段落'
-          : '逐行';
-    alert(`成功填充了 ${appliedCount} 个答案（识别格式：${formatLabel}${ignoredCount > 0 ? `，忽略了 ${ignoredCount} 条无效或超出范围的内容` : ''}）！`);
-    setBulkAnswers('');
   };
 
   const buildAnswerExportText = useCallback(() => {
@@ -2317,7 +2283,35 @@ export const CreatorPage: React.FC = () => {
         />
       )}
       settings={questionnaireSettingsPanel}
-      answerReview={answerReviewPanel}
+      answerTools={(
+        <BulkAnswerTools
+          variant="app"
+          targets={allQuestionTargets}
+          indexFallbackTargets={visibleQuestionTargets}
+          answersByKey={answersByKey}
+          onApplyAnswers={applyImportedAnswers}
+          onInfo={(message) => alert(message)}
+          onError={(message) => setError('⚠️ ' + message)}
+          onClearDraft={handleClearDraft}
+          open={showBulkFillSection}
+          onOpenChange={setShowBulkFillSection}
+          disabled={submitting || isTransitioning}
+          disabledReason={loading ? '问卷正在加载。' : !draftRestoreReady && allQuestionTargets.length > 0 ? '正在检查本地草稿。' : undefined}
+        />
+      )}
+      answerReview={(
+        <>
+          {answerReviewPanel}
+          <QuestionnaireAnswerExportPanel
+            variant="app"
+            title="生成前备份问卷答案"
+            filenameBase="创作问卷_答案备份"
+            hasContent={answerItems.length > 0}
+            buildContent={buildAnswerExportText}
+            disabled={submitting || isTransitioning || isCooldown}
+          />
+        </>
+      )}
     />
   );
 
@@ -2355,20 +2349,6 @@ export const CreatorPage: React.FC = () => {
         providerCooldownMode={providerCooldownMode}
         isCooldown={isCooldown}
         otherRemainingTime={otherRemainingTime}
-        showBulkFillSection={showBulkFillSection}
-        onToggleBulkFillSection={() => setShowBulkFillSection(!showBulkFillSection)}
-        bulkAnswers={bulkAnswers}
-        onChangeBulkAnswers={setBulkAnswers}
-        onBulkFill={handleBulkFill}
-        onClearDraft={handleClearDraft}
-      />
-      <QuestionnaireAnswerExportPanel
-        variant="light"
-        title="生成前备份问卷答案"
-        filenameBase="创作问卷_答案备份"
-        hasContent={answerItems.length > 0}
-        buildContent={buildAnswerExportText}
-        disabled={submitting || isTransitioning || isCooldown}
       />
       {streamNotice ? <div className="text-center text-sm text-amber-700">{streamNotice}</div> : null}
       {submitting && generationMode === 'stream' ? (

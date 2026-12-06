@@ -14,6 +14,7 @@ import { ArenaWebResultView, ArenaWebDisplayModeSelectorView, ArenaWebReportActi
 import { BattleStoryBranchChainModal, BattleStoryChapterReader, BattleStorySessionDirectory } from '../arena-story-session';
 import { COLOR_MODE_OPTIONS, useColorModePreference } from '../color-mode';
 import { ResultJsonCopyButton } from '../details-controls/ResultJsonCopyButton';
+import { BulkAnswerTools } from '../details-controls/BulkAnswerTools';
 import { ErrorMessageBox } from '../details-controls/ErrorMessageBox';
 import { ArenaFeedbackView, resolveArenaFeedbackTone } from '../arena/ArenaFeedbackView';
 import { AdvancedArenaPageView } from '../arena/AdvancedArenaPageView';
@@ -276,6 +277,26 @@ function ControlsSection() {
   </div>;
 }
 
+const SAMPLE_BULK_TARGETS = [
+  { key: 'showroom::name', questionId: 'name', index: 0, question: '你的名字是什么？' },
+  { key: 'showroom::magic', questionId: 'magic', index: 1, question: '你的魔法是什么？' },
+];
+
+function BulkAnswerToolsSample() {
+  const [answers, setAnswers] = useState<Record<string, string>>({ 'showroom::name': '蔷薇' });
+  const [notice, setNotice] = useState('');
+  const [open, setOpen] = useState(true);
+  return (
+    <div aria-label="问卷批量填写样板" role="group">
+      <BulkAnswerTools variant="app" targets={SAMPLE_BULK_TARGETS} answersByKey={answers} onApplyAnswers={setAnswers}
+        open={open} onOpenChange={setOpen} onInfo={setNotice} onError={setNotice} />
+      {notice && <p role="status" className="text-sm text-(--app-text)">{notice}</p>}
+      <BulkAnswerTools variant="app" targets={SAMPLE_BULK_TARGETS} answersByKey={{}} onApplyAnswers={() => {}}
+        disabledReason="处理待恢复草稿后即可填写。" />
+    </div>
+  );
+}
+
 function FormsSection() {
   const [forgeSource, setForgeSource] = useState('{"name":"蔷薇"}');
   const [forgeInstructions, setForgeInstructions] = useState('');
@@ -305,6 +326,7 @@ function FormsSection() {
       <NovelAISettingsSample />
       <ModelScopeSettingsSample />
       <AiSelectScrollSample />
+      <BulkAnswerToolsSample />
       <div className="flex flex-col gap-2 border-t border-(--app-border) pt-4">
         <h3 className="text-sm font-medium text-(--app-text-muted)">battle-lite 共享类</h3>
         <p className="battle-lite-strong-text">.battle-lite-strong-text —— 主文本</p>

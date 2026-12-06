@@ -1,7 +1,6 @@
 import AiProviderSelector, { type UserAIProviderConfig } from '@/components/AiProviderSelector';
 import { ProviderCooldownNotice } from '@/components/ai/ProviderCooldownNotice';
 import {
-  CREATOR_INPUT_CLASS,
   CREATOR_SUBPANEL_SURFACE_CLASS,
   joinCreatorClassNames,
 } from '@mahoshojo/ui-web/creator';
@@ -25,12 +24,6 @@ type CreatorAdvancedSidebarPanelProps = {
   providerCooldownMode: ProviderCooldownMode;
   isCooldown: boolean;
   otherRemainingTime: number;
-  showBulkFillSection: boolean;
-  onToggleBulkFillSection: () => void;
-  bulkAnswers: string;
-  onChangeBulkAnswers: (value: string) => void;
-  onBulkFill: () => void;
-  onClearDraft: () => void;
 };
 
 export function CreatorAdvancedSidebarPanel({
@@ -48,12 +41,6 @@ export function CreatorAdvancedSidebarPanel({
   providerCooldownMode,
   isCooldown,
   otherRemainingTime,
-  showBulkFillSection,
-  onToggleBulkFillSection,
-  bulkAnswers,
-  onChangeBulkAnswers,
-  onBulkFill,
-  onClearDraft,
 }: CreatorAdvancedSidebarPanelProps) {
   return (
     <div className="space-y-4">
@@ -102,42 +89,6 @@ export function CreatorAdvancedSidebarPanel({
           otherRemainingTime={otherRemainingTime}
           className="mt-2 text-xs text-[color:var(--app-text-subtle)]"
         />
-      </div>
-
-      <div
-        data-creator-advanced-card="bulk-fill"
-        data-creator-surface="subpanel"
-        className={joinCreatorClassNames(CREATOR_SUBPANEL_SURFACE_CLASS, 'p-3')}
-      >
-        <button
-          type="button"
-          onClick={onToggleBulkFillSection}
-          className="flex w-full items-center justify-between text-left font-medium text-[color:var(--app-text)] hover:text-sky-500"
-        >
-          <span>一键填充答案</span>
-          <span className="ml-2">{showBulkFillSection ? '▼' : '▶'}</span>
-        </button>
-        {showBulkFillSection ? (
-          <div className="mt-3">
-            <textarea
-              id="bulk-answers"
-              data-creator-control="textarea"
-              value={bulkAnswers}
-              onChange={(event) => onChangeBulkAnswers(event.target.value)}
-              placeholder="在此处粘贴所有答案：支持每行一个、Q/A 复制内容、编号列表、JSON。"
-              className={joinCreatorClassNames(CREATOR_INPUT_CLASS, 'h-20')}
-              rows={4}
-            />
-            <div className="mt-2 flex items-center justify-between">
-              <button type="button" onClick={onBulkFill} className="text-sm text-sky-600 hover:underline">
-                填充
-              </button>
-              <button type="button" onClick={onClearDraft} className="text-sm text-rose-600 hover:underline">
-                清空存档
-              </button>
-            </div>
-          </div>
-        ) : null}
       </div>
     </div>
   );

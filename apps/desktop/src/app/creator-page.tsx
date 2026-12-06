@@ -93,7 +93,9 @@ import {
   BuildRulePanel,
   BuildRulePicker,
   BuildSummaryPanel,
+  CollapsibleSection,
   CREATOR_PAGE_COPY,
+  CreatorQuestionnaireSidebarPanel,
   CreatorResultStageContent,
   CreatorResultPreferences,
   CreatorResultFollowUp,
@@ -1080,8 +1082,7 @@ function CreatorForm({ session, restored }: { session: CreatorSession; restored:
     </fieldset>
   );
 
-  const questionnaireTopPanel = (
-    <>
+  const questionnaireSettings = (
       <QuestionnaireSelectionPanel
         theme={APP_SELECTION_THEME}
         expanded={showQuestionnaireSettings}
@@ -1118,14 +1119,10 @@ function CreatorForm({ session, restored }: { session: CreatorSession; restored:
         error={presetError}
         disabled={busy || blockedDraft}
       />
-      {flow.length > 0 && <QuestionNavigator
-        theme="app"
-        items={flow.map((item) => ({ id: item.key, label: item.question.question }))}
-        currentIndex={currentIndex}
-        onNavigate={navigateToQuestion}
-        isAnswered={(index) => Boolean(answersByKey[flow[index]!.key]?.trim())}
-      />}
-      {!blockedDraft && flow.length > 0 && <BulkAnswerTools
+  );
+
+  const bulkAnswerTools = (
+      <BulkAnswerTools
         variant="app"
         targets={allQuestionTargets}
         indexFallbackTargets={visibleQuestionTargets}
@@ -1142,27 +1139,53 @@ function CreatorForm({ session, restored }: { session: CreatorSession; restored:
         onInfo={setActionInfo}
         onError={(message) => setActionError(`⚠️ ${message}`)}
         disabled={busy}
-      />}
-      {!blockedDraft && flow.length > 0 && <AnswerReviewList
-        variant="app"
-        items={visibleQuestionTargets.map((item) => ({
-          key: item.key,
-          index: item.index,
-          question: item.question,
-          questionnaireTitle: item.questionnaireTitle,
-          answer: answersByKey[item.key] ?? '',
-        }))}
-        onEdit={navigateToQuestion}
-      />}
-      <QuestionnaireAnswerExportPanel
-        variant="app"
-        title="生成前备份问卷答案"
-        filenameBase="创作工房_答案备份"
-        hasContent={visibleQuestionTargets.some((item) => Boolean(answersByKey[item.key]?.trim()))}
-        buildContent={buildAnswerExportText}
-        disabled={busy}
+        disabledReason={blockedDraft
+          ? '处理待恢复草稿后即可填写。'
+          : questionnaireLoading ? '问卷正在加载。' : undefined}
       />
-    </>
+  );
+
+  const questionnaireTopPanel = (
+    <CollapsibleSection title="问卷与作答" defaultOpen keepMounted>
+      <CreatorQuestionnaireSidebarPanel
+        settings={questionnaireSettings}
+        navigator={flow.length > 0 && (
+          <QuestionNavigator
+            theme="app"
+            items={flow.map((item) => ({ id: item.key, label: item.question.question }))}
+            currentIndex={currentIndex}
+            onNavigate={navigateToQuestion}
+            isAnswered={(index) => Boolean(answersByKey[flow[index]!.key]?.trim())}
+          />
+        )}
+        answerTools={bulkAnswerTools}
+        answerReview={(
+          <>
+            {!blockedDraft && flow.length > 0 && (
+              <AnswerReviewList
+                variant="app"
+                items={visibleQuestionTargets.map((item) => ({
+                  key: item.key,
+                  index: item.index,
+                  question: item.question,
+                  questionnaireTitle: item.questionnaireTitle,
+                  answer: answersByKey[item.key] ?? '',
+                }))}
+                onEdit={navigateToQuestion}
+              />
+            )}
+            <QuestionnaireAnswerExportPanel
+              variant="app"
+              title="生成前备份问卷答案"
+              filenameBase="创作工房_答案备份"
+              hasContent={visibleQuestionTargets.some((item) => Boolean(answersByKey[item.key]?.trim()))}
+              buildContent={buildAnswerExportText}
+              disabled={busy}
+            />
+          </>
+        )}
+      />
+    </CollapsibleSection>
   );
 
   const questionnaireEditorMainContent = (

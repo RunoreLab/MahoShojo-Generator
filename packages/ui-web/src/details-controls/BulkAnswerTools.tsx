@@ -1,18 +1,24 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, ClipboardPaste } from 'lucide-react';
 import {
   buildQuestionnaireAnswerLookup,
+  type QuestionnaireAnswerLookup,
   type QuestionnaireAnswerMatchTarget,
 } from '@mahoshojo/domain/questionnaire';
 import {
   matchBulkQuestionnaireAnswers,
   parseBulkQuestionnaireAnswers,
+  type BulkInputFormat,
+  type BulkNumberingBase,
   type BulkParseFormat,
+  type BulkParseResult,
 } from '@mahoshojo/domain/questionnaire-bulk-parser';
 import {
   applyQuestionnaireAnswerImportEntries,
   extractQuestionnaireAnswersFromCharacterCard,
   type QuestionnaireAnswerMergeMode,
 } from '@mahoshojo/domain/questionnaire-answer-import';
+import { Button } from '../card-library/Button';
 
 export type BulkAnswerToolsVariant = 'light' | 'dark' | 'contrast' | 'app';
 
@@ -36,6 +42,7 @@ export interface BulkAnswerToolsProps<T extends QuestionnaireAnswerMatchTarget =
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
+  disabledReason?: string;
   variant?: BulkAnswerToolsVariant;
 }
 
@@ -43,7 +50,6 @@ type ThemeClasses = {
   container: string;
   toggle: string;
   textarea: string;
-  fillButton: string;
   clearButton: string;
   importBox: string;
   importTitle: string;
@@ -57,7 +63,6 @@ const THEMES: Record<BulkAnswerToolsVariant, ThemeClasses> = {
     container: 'my-4 bg-gray-100 rounded-lg p-3',
     toggle: 'flex items-center justify-between w-full text-left font-medium text-gray-700 hover:text-blue-600',
     textarea: 'input-field h-20',
-    fillButton: 'text-sm text-blue-600 hover:underline',
     clearButton: 'text-sm text-red-600 hover:underline',
     importBox: 'mt-4 rounded-lg border border-blue-100 bg-white p-3',
     importTitle: 'text-sm font-medium text-gray-700',
@@ -69,7 +74,6 @@ const THEMES: Record<BulkAnswerToolsVariant, ThemeClasses> = {
     container: 'my-4 rounded-lg border border-slate-700 bg-slate-900/60 p-3',
     toggle: 'flex items-center justify-between w-full text-left font-medium text-slate-200 hover:text-emerald-300',
     textarea: 'h-20 w-full rounded-lg border border-slate-700 bg-slate-950/40 px-3 py-2 text-sm text-slate-100',
-    fillButton: 'text-sm text-emerald-300 hover:underline',
     clearButton: 'text-sm text-rose-300 hover:underline',
     importBox: 'mt-4 rounded-lg border border-slate-700 bg-slate-950/40 p-3',
     importTitle: 'text-sm font-medium text-slate-200',
@@ -82,7 +86,6 @@ const THEMES: Record<BulkAnswerToolsVariant, ThemeClasses> = {
     container: 'my-4 bg-gray-100 rounded-lg p-3',
     toggle: 'flex items-center justify-between w-full text-left font-medium text-gray-700 hover:text-blue-600',
     textarea: 'input-field h-20',
-    fillButton: 'text-sm text-blue-600 hover:underline',
     clearButton: 'text-sm text-red-600 hover:underline',
     importBox: 'mt-4 rounded-lg border border-slate-700 bg-slate-950/40 p-3',
     importTitle: 'text-sm font-medium text-slate-100',
@@ -94,7 +97,6 @@ const THEMES: Record<BulkAnswerToolsVariant, ThemeClasses> = {
     container: 'my-4 rounded-lg border border-(--app-border) bg-(--app-surface) p-3',
     toggle: 'flex items-center justify-between w-full text-left font-medium text-(--app-text) hover:opacity-80',
     textarea: 'h-20 w-full rounded border border-(--app-border) bg-(--app-surface) px-3 py-2 text-sm text-(--app-text)',
-    fillButton: 'text-sm text-(--app-text) underline',
     clearButton: 'text-sm text-red-500 hover:underline',
     importBox: 'mt-4 rounded-lg border border-(--app-border) p-3',
     importTitle: 'text-sm font-medium text-(--app-text)',
@@ -112,11 +114,112 @@ const FORMAT_LABELS: Record<BulkParseFormat, string> = {
   unknown: '未知',
 };
 
+const INPUT_FORMAT_LABELS: Record<BulkInputFormat, string> = {
+  auto: '自动识别',
+  qa: '带题问答',
+  lines: '逐行答案',
+  paragraphs: '每段一题',
+  json: 'JSON',
+};
+
+const PARSE_MESSAGES: Record<string, string> = {
+  empty: '请先粘贴答案。',
+  'invalid-json': 'JSON 格式有误，请检查括号、引号和逗号。',
+  'duplicate-json-keys': 'JSON 中有重复的键，请确认各题保留哪条答案。',
+  'unsupported-json': '请选择包含答案数组或按题号、题目 ID 编排的 JSON。',
+  'incomplete-qa': '有题目缺少答案，核对后可只填写已匹配的内容。',
+  'unrecognized-format': '当前格式未识别到答案，请检查文本或切换输入格式。',
+};
+
+type PasteReview<T extends QuestionnaireAnswerMatchTarget> = ReturnType<typeof matchBulkQuestionnaireAnswers<T>> & {
+  parsed: BulkParseResult;
+  choices?: readonly BulkNumberingBase[];
+  base?: BulkNumberingBase;
+  answers: Record<string, string>;
+  lookup: QuestionnaireAnswerLookup<T>;
+  visible: readonly T[];
+};
+
+const hasSavedAnswer = (value: string | undefined) => typeof value === 'string' && Boolean(value.trim());
+
+const describeTarget = (target: QuestionnaireAnswerMatchTarget) =>
+  target.questionnaireTitle ? target.questionnaireTitle + ' · ' + target.question : target.question;
+
+function PasteReviewPanel<T extends QuestionnaireAnswerMatchTarget>({
+  review,
+  mergeMode,
+  disabled,
+  onChooseBase,
+  onConfirm,
+  onCancel,
+}: {
+  review: PasteReview<T>;
+  mergeMode: QuestionnaireAnswerMergeMode;
+  disabled: boolean;
+  onChooseBase: (base: BulkNumberingBase | undefined) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const baseId = useId();
+  const canApply = !review.parsed.numberingChoices && review.matches.some(({ target, value }) =>
+    value !== review.answers[target.key] && (mergeMode === 'overwrite' || !hasSavedAnswer(review.answers[target.key])));
+  return (
+    <div className="space-y-3 rounded-lg border border-(--app-border) bg-(--app-surface) p-3 text-sm text-(--app-text)">
+      <p className="font-medium" role="status">核对填充内容</p>
+      {review.choices && (
+        <div className="input-group">
+          <label className="input-label" htmlFor={baseId}>数字键 JSON 编号起点</label>
+          <select
+            id={baseId}
+            className="input-field"
+            disabled={disabled}
+            value={review.base ?? ''}
+            onChange={(event) => onChooseBase(event.target.value === '' ? undefined : Number(event.target.value) as BulkNumberingBase)}
+          >
+            <option value="">选择后查看对应的题目</option>
+            <option value={1}>从 1 起算</option>
+            <option value={0}>从 0 起算</option>
+          </select>
+        </div>
+      )}
+      {review.parsed.warnings.map((code) => <p key={code}>{PARSE_MESSAGES[code]}</p>)}
+      {review.unmatchedEntries.length > 0 && (
+        <p>未匹配 {review.unmatchedEntries.length} 条：{review.unmatchedEntries.map((entry) =>
+          entry.question || entry.key || entry.questionId || '第 ' + (entry.index + 1) + ' 项').join('、')}。</p>
+      )}
+      {review.duplicateTargets.length > 0 && (
+        <p>同一题有多条答案，已跳过：{review.duplicateTargets.map(describeTarget).join('、')}。</p>
+      )}
+      {review.matches.length > 0 && (
+        <ul className="max-h-56 space-y-2 overflow-y-auto" aria-label="预览题目和答案">
+          {review.matches.map(({ target, value, hidden }) => {
+            const previous = review.answers[target.key];
+            const action = previous === value ? '答案相同'
+              : hasSavedAnswer(previous) ? (mergeMode === 'overwrite' ? '覆盖已有答案' : '保留已有答案') : null;
+            return (
+              <li key={target.key} className="border-t border-(--app-border) pt-2">
+                <p className="break-words font-medium">{describeTarget(target)}</p>
+                {(hidden || action) && (
+                  <p className="text-(--app-text-muted)">{[hidden && '当前隐藏', action].filter(Boolean).join(' · ')}</p>
+                )}
+                <p className="whitespace-pre-wrap break-words">{value}</p>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="neutral" size="sm" disabled={disabled || !canApply} onClick={onConfirm}>确认填充</Button>
+        <Button size="sm" onClick={onCancel}>返回编辑</Button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * 「一键填充答案」+「角色卡 JSON 导入」共享区段。
  *
- * 处理逻辑与 Web `/details` 的 handleBulkFill/handleCharacterCardAnswerImport
- * 同一语义，全部走 domain 纯函数；区别只在成功/失败消息经回调交给宿主呈现。
+ * 两端共用解析、对位和反馈。宿主接管草稿持久化、当前题输入和消息展示。
  */
 export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
   targets,
@@ -129,6 +232,7 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
   open: openProp,
   onOpenChange,
   disabled = false,
+  disabledReason,
   variant = 'light',
 }: BulkAnswerToolsProps<T>) {
   const classes = THEMES[variant];
@@ -140,43 +244,97 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
   };
   const [bulkAnswers, setBulkAnswers] = useState('');
   const [mergeMode, setMergeMode] = useState<QuestionnaireAnswerMergeMode>('fill-empty');
+  const [pasteMergeMode, setPasteMergeMode] = useState<QuestionnaireAnswerMergeMode>('fill-empty');
+  const [format, setFormat] = useState<BulkInputFormat>('auto');
+  const [review, setReview] = useState<PasteReview<T> | null>(null);
   const lookup = useMemo(() => buildQuestionnaireAnswerLookup(targets), [targets]);
+  const panelId = useId();
+  const visible = indexFallbackTargets ?? targets;
+  const reason = disabledReason ?? (visible.length === 0 ? '当前没有可填充的题目，请先选择问卷。' : undefined);
+  const unavailable = disabled || Boolean(reason);
+
+  const readPaste = (base?: BulkNumberingBase, choices?: readonly BulkNumberingBase[]): PasteReview<T> => {
+    const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, {
+      targets,
+      expectedCount: visible.length,
+      format,
+      numberingBase: base,
+    });
+    return {
+      ...matchBulkQuestionnaireAnswers(parsed.entries, lookup, visible),
+      parsed,
+      choices: parsed.numberingChoices ?? choices,
+      base,
+      answers: answersByKey,
+      lookup,
+      visible,
+    };
+  };
+
+  const applyPaste = (stage: PasteReview<T>) => {
+    const { parsed, matches, unmatchedEntries, duplicateTargets, emptyCount } = stage;
+    const updates: [string, string][] = [];
+    let keptCount = 0;
+    for (const { target, value } of matches) {
+      const previous = stage.answers[target.key];
+      if (previous === value || (pasteMergeMode === 'fill-empty' && hasSavedAnswer(previous))) {
+        keptCount += 1;
+        continue;
+      }
+      updates.push([target.key, value]);
+    }
+    const appliedCount = updates.length;
+    if (appliedCount > 0) onApplyAnswers({ ...stage.answers, ...Object.fromEntries(updates) });
+    const ignoredCount = emptyCount + unmatchedEntries.length + duplicateTargets.length;
+    const summary = appliedCount > 0 ? '成功填充了 ' + appliedCount + ' 个答案' : '没有需要修改的答案';
+    const details = ['识别格式 ' + FORMAT_LABELS[parsed.format]];
+    if (keptCount) details.push('保留已有 ' + keptCount + ' 条');
+    if (ignoredCount) details.push('跳过 ' + ignoredCount + ' 项');
+    onInfo?.(summary + '（' + details.join('，') + '）。');
+    if (appliedCount > 0 && !unmatchedEntries.length && !duplicateTargets.length && !parsed.warnings.length) {
+      setBulkAnswers('');
+    }
+    setReview(null);
+  };
 
   const handleBulkFill = () => {
-    if (targets.length === 0) {
-      onError?.('当前没有可填充的题目，请先选择问卷。');
+    if (unavailable) return;
+    const stage = readPaste();
+    if (stage.parsed.numberingChoices || stage.duplicateTargets.length) {
+      setReview(stage);
       return;
     }
-    const visible = indexFallbackTargets ?? targets;
-    const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, { targets, expectedCount: visible.length });
-    if (parsed.numberingChoices) {
-      onError?.('数字键 JSON 的编号起点不明确，请使用题目 ID 或明确的编号列表。');
+    if (!stage.matches.length) {
+      const message = PARSE_MESSAGES[stage.parsed.warnings[0] ?? ''];
+      if (stage.unmatchedEntries.length) setReview(stage);
+      onError?.(message ? '未识别到可填充的答案。' + message : '未识别到可填充的答案，请核对当前问卷和输入。');
       return;
     }
-    if (parsed.entries.length === 0) {
-      onError?.('未识别到可填充的答案。支持逐行答案、Q/A 格式、编号列表，以及 JSON（数组/含 userAnswers/问卷回答）。');
+    if (stage.parsed.warnings.length || stage.unmatchedEntries.length
+      || stage.matches.some(({ target, hidden, value }) => hidden
+        || (pasteMergeMode === 'overwrite' && hasSavedAnswer(stage.answers[target.key]) && stage.answers[target.key] !== value))) {
+      setReview(stage);
       return;
     }
+    applyPaste(stage);
+  };
 
-    const { matches, unmatchedEntries, duplicateTargets, emptyCount } =
-      matchBulkQuestionnaireAnswers(parsed.entries, lookup, visible);
-    if (matches.length === 0 || duplicateTargets.length > 0) {
-      onError?.(duplicateTargets.length ? '同一题匹配到多条答案，请检查重复项。' : '未识别到可填充的答案。');
+  const confirmReview = () => {
+    if (!review || unavailable || review.parsed.numberingChoices) return;
+    const sameOrder = review.visible.length === visible.length && review.visible.every((item, index) => item.key === visible[index]?.key);
+    if (review.answers !== answersByKey || review.lookup !== lookup || !sameOrder) {
+      setReview(readPaste());
+      onError?.('问卷或已有答案已变化，请重新核对填充内容。');
       return;
     }
-    const nextAnswers = { ...answersByKey, ...Object.fromEntries(matches.map(({ target, value }) => [target.key, value])) };
-    const appliedCount = matches.length;
-    const ignoredCount = emptyCount + unmatchedEntries.length;
-    onApplyAnswers(nextAnswers);
-    onInfo?.(`成功填充了 ${appliedCount} 个答案（识别格式：${FORMAT_LABELS[parsed.format]}${ignoredCount > 0 ? `，忽略了 ${ignoredCount} 条无效或超出范围的内容` : ''}）！`);
-    setBulkAnswers('');
+    applyPaste(review);
   };
 
   const handleCharacterCardAnswerImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    if (targets.length === 0) {
+    if (unavailable) {
       onError?.('当前没有可填充的题目，请先选择问卷。');
       return;
     }
@@ -220,26 +378,54 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
         type="button"
         onClick={() => setOpen(!open)}
         className={classes.toggle}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-describedby={reason ? panelId + '-reason' : undefined}
       >
-        <span>一键填充答案</span>
-        <span className="ml-2">{open ? '▼' : '▶'}</span>
+        <span className="inline-flex items-center gap-2"><ClipboardPaste size={16} aria-hidden="true" />一键填充答案</span>
+        {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
       </button>
+      {reason && <p id={panelId + '-reason'} className="mt-2 text-sm text-(--app-text-muted)">{reason}</p>}
       {open && (
-        <div className="mt-3">
+        <div className="mt-3 space-y-3" id={panelId}>
           <textarea
+            aria-label="粘贴问卷答案"
             value={bulkAnswers}
-            onChange={(event) => setBulkAnswers(event.target.value)}
+            onChange={(event) => {
+              setBulkAnswers(event.target.value);
+              setReview(null);
+            }}
             placeholder="在此处粘贴所有答案：支持每行一个、Q/A 复制内容、编号列表、JSON。"
             className={classes.textarea}
             rows={4}
-            disabled={disabled}
+            disabled={unavailable}
           />
-          <div className="flex justify-between items-center mt-2">
-            <button type="button" onClick={handleBulkFill} disabled={disabled} className={classes.fillButton}>填充</button>
-            {onClearDraft && (
-              <button type="button" onClick={onClearDraft} disabled={disabled} className={classes.clearButton}>清空存档</button>
-            )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="input-group">
+              <label className="input-label" htmlFor={panelId + '-format'}>输入格式</label>
+              <select id={panelId + '-format'} value={format} className="input-field" disabled={unavailable}
+                onChange={(event) => { setFormat(event.target.value as BulkInputFormat); setReview(null); }}>
+                {Object.entries(INPUT_FORMAT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </div>
+            <div className="input-group">
+              <label className="input-label" htmlFor={panelId + '-merge'}>填充方式</label>
+              <select id={panelId + '-merge'} value={pasteMergeMode} className="input-field" disabled={unavailable}
+                onChange={(event) => { setPasteMergeMode(event.target.value as QuestionnaireAnswerMergeMode); setReview(null); }}>
+                <option value="fill-empty">只填空题</option>
+                <option value="overwrite">覆盖匹配题</option>
+              </select>
+            </div>
           </div>
+          {!review && <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button variant="neutral" size="sm" onClick={handleBulkFill} disabled={unavailable}>填充</Button>
+            {onClearDraft && (
+              <button type="button" onClick={onClearDraft} disabled={disabled || Boolean(disabledReason)} className={classes.clearButton}>清空存档</button>
+            )}
+          </div>}
+          {review && <PasteReviewPanel review={review} mergeMode={pasteMergeMode} disabled={unavailable}
+            onChooseBase={(base) => setReview(readPaste(base, review.choices))}
+            onConfirm={confirmReview} onCancel={() => setReview(null)} />}
           <div className={classes.importBox}>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -251,7 +437,7 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
                 value={mergeMode}
                 onChange={(event) => setMergeMode(event.target.value as QuestionnaireAnswerMergeMode)}
                 className={classes.mergeSelect}
-                disabled={disabled}
+                disabled={unavailable}
               >
                 <option value="fill-empty">只填空题</option>
                 <option value="overwrite">覆盖匹配题</option>
@@ -263,7 +449,8 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
                 type="file"
                 accept="application/json,.json"
                 className="sr-only"
-                disabled={disabled}
+                aria-label="选择角色卡 JSON"
+                disabled={unavailable}
                 onChange={(event) => { void handleCharacterCardAnswerImport(event); }}
               />
             </label>

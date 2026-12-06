@@ -289,12 +289,6 @@ test.each(['一段示例输入', null])('CreatorAdvancedSidebarPanel 使用统�
       providerCooldownMode="system"
       isCooldown={false}
       otherRemainingTime={0}
-      showBulkFillSection
-      onToggleBulkFillSection={() => {}}
-      bulkAnswers=""
-      onChangeBulkAnswers={() => {}}
-      onBulkFill={() => {}}
-      onClearDraft={() => {}}
     />
   );
 
@@ -309,7 +303,7 @@ test.each(['一段示例输入', null])('CreatorAdvancedSidebarPanel 使用统�
   expect(html).toContain('data-creator-advanced-card="language"');
   expect(html).toContain('data-creator-advanced-card="generation-mode"');
   expect(html).toContain('data-creator-advanced-card="provider"');
-  expect(html).toContain('data-creator-advanced-card="bulk-fill"');
+  expect(html).not.toContain('一键填充答案');
   expect(html).toContain('data-creator-surface="subpanel"');
 });
 
