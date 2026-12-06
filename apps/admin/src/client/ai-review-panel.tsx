@@ -118,7 +118,7 @@ export function AiReviewResult({ jobId, actions, principalId }: { jobId: string;
     finally { sending.current = false; setPending(false); }
   }
   return <section className="detail" aria-label="AI 审核建议"><div className="section-title"><h2>审核建议与人工决定</h2><button className="quiet" disabled={loading || pending} onClick={() => void load()}>查询进度／刷新当前内容</button></div>
-    <p>作业 {jobId} · {statusLabels[status] ?? status} · <a href={'/?view=jobs&jobId=' + encodeURIComponent(jobId)}>在作业页查看</a></p>
+    <p>作业 {jobId} · {statusLabels[status] ?? status} · <a className="admin-text-link" href={'/?view=jobs&jobId=' + encodeURIComponent(jobId)}>在作业页查看</a></p>
     {status === 'uncertain' && <p className="notice warning">请求可能已产生费用，结果不确定；不会自动重试。</p>}{loading && <p role="status">正在读取结果与当前版本…</p>}
     {error && <p role="alert" className="notice error">{error}</p>}
     {result && <><p>渠道：{result.provider ?? '历史记录未保存'} · 模型：{result.model} · 用量：{textValue(result.usage)}</p>

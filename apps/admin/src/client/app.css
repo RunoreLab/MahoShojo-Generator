@@ -4,3 +4,10 @@
 .json-data,.notice{white-space:pre-wrap;overflow-wrap:anywhere;max-height:600px;overflow:auto}.toolbar form{flex-wrap:wrap}article{padding:16px 0;border-top:1px solid #ddd}article .button{margin:4px}
 .warning{background:#fff1d2;color:#71500f}.confirmation{border:2px solid #527662;border-radius:6px;padding:20px;margin-top:24px}.confirmation button{margin:6px 8px 0 0}.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px}.summary-grid article{padding:20px;background:white;border:1px solid #dce4da;border-radius:6px}.summary-grid strong{font-size:30px}.text-value{white-space:pre-wrap;overflow-wrap:anywhere}td .text-value{white-space:pre-wrap;max-height:200px;overflow:auto}fieldset{border:1px solid #dce4da;padding:16px;display:grid;gap:12px;min-width:0}code{overflow-wrap:anywhere;white-space:normal}.download{display:inline-flex;flex-wrap:wrap}tr[aria-selected=true] td{background:#edf4e8}input[type=checkbox]{accent-color:#244d3c;width:16px;height:16px;cursor:pointer}.action-form textarea{min-height:110px}.action-form textarea[readonly]{background:#f3f5f1}.empty-inline{margin:0}dd .table-wrap{max-height:440px}aside{overflow-wrap:anywhere}.section-title .actions{margin:0}.pagination{flex-wrap:wrap}@media(max-width:800px){.toolbar form{align-items:end}label{max-width:100%}.section-title{flex-wrap:wrap}.summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{padding:16px}}
 aside,nav{min-width:0}@media(max-width:800px){.workspace{grid-template-columns:minmax(0,1fr)}nav{max-width:100%}.toolbar form{min-width:0}.actions button{white-space:normal;text-align:left}}
+
+.admin-text-link{color:#244d3c;text-decoration:underline;text-underline-offset:2px}
+.admin-text-link:hover{color:#18382e}
+.admin-text-link:focus-visible{outline:2px solid #619c7d;outline-offset:2px;border-radius:2px}
+.admin-sidebar-link{color:#e3ece5;text-decoration:underline;text-underline-offset:3px;border-radius:2px}
+.admin-sidebar-link:hover{color:#fff;text-decoration-thickness:2px}
+.admin-sidebar-link:focus-visible{outline:2px solid #e3ece5;outline-offset:3px}
