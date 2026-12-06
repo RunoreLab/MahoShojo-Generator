@@ -363,6 +363,16 @@
     ]
   },
   {
+    "id": "teleai",
+    "baseUrl": "https://api-maas.teleai.com.cn/v1",
+    "type": "openai",
+    "models": [
+      "Xing4.1-Preview",
+      "Xing4.0-29B-A4B",
+      "TeleChat3-438B-A24B"
+    ]
+  },
+  {
     "id": "siliconflow",
     "baseUrl": "https://api.siliconflow.cn/v1",
     "type": "openai",

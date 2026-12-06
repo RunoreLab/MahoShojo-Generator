@@ -1660,6 +1660,40 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
         ]
     },
     {
+        id: 'teleai',
+        name: '中国电信天翼 AI',
+        description: '天翼 AI 星辰模型官方通道；请使用已开通所选模型的 API Key，实际价格以官方为准。',
+        docsUrl: 'https://www.teleai.com.cn/doc/cQo5DXMRNoHECdaPasOv/hjQ3zhABy0YZFlT3o42b',
+        baseUrl: 'https://api-maas.teleai.com.cn/v1',
+        type: 'openai',
+        mode: 'auto',
+        // 29B 会忽略 json_schema；整个预设统一使用提示词 JSON 和本地校验。
+        structuredOutput: 'text-json',
+        endpointKind: 'provider-public',
+        direct: {
+            adapter: 'openai-compatible',
+            sourceUrl: 'https://www.teleai.com.cn/doc/cQo5DXMRNoHECdaPasOv/hjQ3zhABy0YZFlT3o42b',
+            reviewedAt: '2026-12-06',
+        },
+        models: [
+            {
+                value: 'Xing4.1-Preview',
+                label: 'Xing4.1-Preview',
+                description: '285B/17B MoE，适合代码和长程任务；限时优惠输入参考价 0.0003 元/千 Tokens。',
+            },
+            {
+                value: 'Xing4.0-29B-A4B',
+                label: 'Xing4.0-29B-A4B',
+                description: '29B/4B MoE，原生 256K 上下文，适合代码与工具调用；输入参考价 0.0015 元/千 Tokens。',
+            },
+            {
+                value: 'TeleChat3-438B-A24B',
+                label: 'TeleChat3-438B-A24B',
+                description: '438B/24B MoE，原生 256K 上下文，适合复杂工程和长程规划；输入参考价 0.002 元/千 Tokens。',
+            },
+        ],
+    },
+    {
         id: 'siliconflow',
         name: '硅基流动 SiliconFlow',
         description: '硅基流动官方 OpenAI 兼容通道，覆盖 DeepSeek/GLM/Qwen/Kimi 等主流模型。',

@@ -1976,6 +1976,9 @@ async fn prompt_json_presets_reject_json_before_secrets_or_dispatch() {
         ("intern-discovery", "custom-model"),
         ("sta1n", "[次][抗截断]gemini-3.8-flash-thinking"),
         ("sta1n", "custom-model"),
+        ("teleai", "Xing4.1-Preview"),
+        ("teleai", "Xing4.0-29B-A4B"),
+        ("teleai", "TeleChat3-438B-A24B"),
     ] {
         let sink = CollectingSink::default();
         let mut req = request("intern-explicit-json");
@@ -2011,6 +2014,8 @@ async fn prompt_json_presets_text_and_legacy_json_reach_existing_secret_gate() {
         ("intern-discovery", Some("text")),
         ("sta1n", None),
         ("sta1n", Some("text")),
+        ("teleai", None),
+        ("teleai", Some("text")),
         ("deepseek", Some("json")),
     ] {
         let store = LocalStore::open_in_memory().unwrap();

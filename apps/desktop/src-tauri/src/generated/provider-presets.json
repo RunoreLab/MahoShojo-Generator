@@ -1154,6 +1154,30 @@
     ]
   },
   {
+    "id": "teleai",
+    "name": "中国电信天翼 AI",
+    "baseUrl": "https://api-maas.teleai.com.cn/v1",
+    "providerType": "openai",
+    "modelAliases": {},
+    "endpointKind": "provider-public",
+    "structuredOutput": "text-json",
+    "adapter": "openai-compatible",
+    "models": [
+      {
+        "id": "Xing4.1-Preview",
+        "adapter": null
+      },
+      {
+        "id": "Xing4.0-29B-A4B",
+        "adapter": null
+      },
+      {
+        "id": "TeleChat3-438B-A24B",
+        "adapter": null
+      }
+    ]
+  },
+  {
     "id": "siliconflow",
     "name": "硅基流动 SiliconFlow",
     "baseUrl": "https://api.siliconflow.cn/v1",

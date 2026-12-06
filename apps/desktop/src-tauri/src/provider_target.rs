@@ -432,6 +432,22 @@ mod tests {
         assert_eq!(profile.max_redirects(), 0);
     }
     #[test]
+    fn teleai_preserves_model_ids_and_uses_the_trusted_endpoint() {
+        for model in ["Xing4.1-Preview", "Xing4.0-29B-A4B", "TeleChat3-438B-A24B"] {
+            let preset = resolve_hosted_preset("teleai", model).unwrap();
+            assert_eq!(preset.structured_output.as_deref(), Some("text-json"));
+            let profile = resolve_direct_preset("teleai", model).unwrap();
+            assert_eq!(profile.model_id, model);
+            assert_eq!(profile.base_url, "https://api-maas.teleai.com.cn/v1");
+            assert_eq!(profile.adapter, ProviderAdapter::OpenaiCompatible);
+            assert_eq!(
+                profile.api_key_ref.as_deref(),
+                Some("preset:teleai:api-key")
+            );
+            assert_eq!(profile.max_redirects(), 0);
+        }
+    }
+    #[test]
     fn unknown_and_unverified_models_fail_closed() {
         assert!(resolve_direct_preset("not-in-catalog", "model").is_err());
         // `mystery` is a project-forward endpoint: never a Direct preset.

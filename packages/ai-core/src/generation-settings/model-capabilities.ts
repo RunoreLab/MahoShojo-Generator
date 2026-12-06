@@ -468,6 +468,22 @@ const CAPABILITIES = new Map<string, ModelGenerationCapabilities>([
     maxOutputTokens: buildMaxOutputTokens(512_000),
   })],
 
+  // 天翼 AI：输出上限与上下文窗口不同；思考开关使用 chat_template_kwargs，
+  // 现有 adapter 不支持该字段，暂不声明可控。
+  // https://www.teleai.com.cn/doc/efishKT14hYeEVR1FvYN/KoM0ZAIbiP6UkC0y1LHA
+  [buildKey('teleai', 'Xing4.1-Preview'), buildCapabilities({
+    temperature: SUPPORTED_TEMPERATURE,
+    maxOutputTokens: buildMaxOutputTokens(128_000),
+  })],
+  [buildKey('teleai', 'Xing4.0-29B-A4B'), buildCapabilities({
+    temperature: SUPPORTED_TEMPERATURE,
+    maxOutputTokens: buildMaxOutputTokens(64_000),
+  })],
+  [buildKey('teleai', 'TeleChat3-438B-A24B'), buildCapabilities({
+    temperature: SUPPORTED_TEMPERATURE,
+    maxOutputTokens: buildMaxOutputTokens(64_000),
+  })],
+
 ]);
 
 /**

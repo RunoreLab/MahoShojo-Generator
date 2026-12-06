@@ -11,11 +11,16 @@ const config = {
   taskName: '预设文本 JSON 兼容测试',
 };
 
-describe.each(['intern-discovery', 'sta1n'])('%s 显式能力与真实 SDK 出站', (providerId) => {
+describe.each(['intern-discovery', 'sta1n', 'teleai'])('%s 显式能力与真实 SDK 出站', (providerId) => {
   const preset = findAiProviderPreset(providerId)!;
+  const maxOutputTokens: Record<string, number> = providerId === 'teleai' ? {
+    'Xing4.1-Preview': 128_000,
+    'Xing4.0-29B-A4B': 64_000,
+    'TeleChat3-438B-A24B': 64_000,
+  } : {};
   it.each([...preset.models.map((model) => model.value), 'custom-model'])(
-    '%s 不继承同名官方模型的 thinking wire 或上下文上限', (modelId) => {
-      expect(getModelGenerationCapabilities(preset.id, modelId).maxOutputTokens.max).toBeUndefined();
+    '%s 不继承其他渠道的 thinking wire 或输出上限', (modelId) => {
+      expect(getModelGenerationCapabilities(preset.id, modelId).maxOutputTokens.max).toBe(maxOutputTokens[modelId]);
       for (const thinking of [{ mode: 'default' }, { mode: 'disabled' }, { mode: 'enabled', effort: 'high' }] as const) {
         const resolved = resolveGenerationSettings({ providerId: preset.id, modelId, userOverrides: { thinking } });
         expect(resolved.providerOptions).toBeUndefined();
@@ -24,7 +29,7 @@ describe.each(['intern-discovery', 'sta1n'])('%s 显式能力与真实 SDK 出�
     },
   );
 
-  it.each([preset.models[0].value, 'custom-model'])(
+  it.each([...(providerId === 'teleai' ? preset.models.map((model) => model.value) : [preset.models[0].value]), 'custom-model'])(
     '%s 首次请求即文本 JSON，不发送 schema/tools/思考字段，仍本地校验', async (modelId) => {
       const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
         id: 'chatcmpl-test', object: 'chat.completion', created: 1, model: modelId,

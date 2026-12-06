@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import type { DirectProviderAdapter } from '@mahoshojo/contracts';
+import { getModelGenerationCapabilities } from '@mahoshojo/ai-core/generation-settings';
 import {
   AI_PROVIDER_CATALOG,
   AI_PROVIDER_PRESETS,
@@ -366,6 +367,39 @@ describe('ModelScope 推理模型目录', () => {
     for (const modelId of ['deepseek-ai/DeepSeek-V4-Flash-0731', 'moonshotai/Kimi-K2.5']) {
       expect(resolveAIProviderModel(preset, modelId)).toEqual({ modelId, isCustom: true });
     }
+  });
+});
+
+describe('天翼 AI 预设', () => {
+  const models = [
+    ['Xing4.1-Preview', 128_000],
+    ['Xing4.0-29B-A4B', 64_000],
+    ['TeleChat3-438B-A24B', 64_000],
+  ] as const;
+
+  it('固定官方端点、兼容协议和模型 ID，并使用文本 JSON 策略', () => {
+    const preset = findAiProviderPreset('teleai')!;
+    expect(preset).toMatchObject({
+      baseUrl: 'https://api-maas.teleai.com.cn/v1',
+      type: 'openai',
+      endpointKind: 'provider-public',
+      structuredOutput: 'text-json',
+    });
+    expect(preset.models.map((model) => model.value)).toEqual(models.map(([id]) => id));
+    for (const [modelId] of models) {
+      expect(resolveAIProviderModel(preset, modelId)).toEqual({ modelId, isCustom: false });
+      expect(describeAiPresetModelDirectSupport(preset, modelId, OPENAI_COMPATIBLE_ONLY))
+        .toEqual({ supported: true, adapter: 'openai-compatible' });
+      expect(resolveAiPresetModelDirectBaseUrl(preset, modelId)).toBe(preset.baseUrl);
+    }
+  });
+
+  it.each(models)('%s 的输出上限与参数支持按该渠道声明', (modelId, maxOutputTokens) => {
+    expect(getModelGenerationCapabilities('teleai', modelId)).toEqual({
+      temperature: { support: 'supported', min: 0, max: 2 },
+      maxOutputTokens: { support: 'supported', max: maxOutputTokens },
+      thinking: { support: 'unknown', adapter: 'unknown' },
+    });
   });
 });
 
