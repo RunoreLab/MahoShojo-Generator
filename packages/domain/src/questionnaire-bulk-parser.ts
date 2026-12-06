@@ -1,4 +1,13 @@
+import {
+  normalizeQuestionnaireMatchText,
+  resolveQuestionnaireAnswerTarget,
+  type QuestionnaireAnswerLookup,
+  type QuestionnaireAnswerMatchTarget,
+} from './questionnaire';
+
 export type BulkParseFormat = 'json' | 'qa' | 'paragraphs' | 'lines' | 'unknown';
+export type BulkInputFormat = Exclude<BulkParseFormat, 'unknown'> | 'auto';
+export type BulkNumberingBase = 0 | 1;
 
 export type BulkParseEntry = {
   index: number;
@@ -14,73 +23,34 @@ export type BulkParseOptions = {
   expectedCount?: number;
   orderedQuestionIds?: string[];
   orderedQuestionKeys?: string[];
+  targets?: readonly QuestionnaireAnswerMatchTarget[];
+  format?: BulkInputFormat;
+  numberingBase?: BulkNumberingBase;
 };
 
 export type BulkParseResult = {
   entries: BulkParseEntry[];
   format: BulkParseFormat;
   warnings: string[];
+  numberingChoices?: readonly BulkNumberingBase[];
 };
 
-const normalizeNewlines = (input: string) => input.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+const parsedResult = (format: BulkParseFormat, entries: BulkParseEntry[], ...warnings: string[]): BulkParseResult =>
+  ({ format, entries, warnings });
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const coerceToString = (value: unknown) => {
+const coerceToString = (value: unknown): string => {
   if (value === null || value === undefined) return '';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
+  return typeof value === 'string' ? value : JSON.stringify(value) ?? '';
 };
 
-const stripListPrefix = (line: string) => {
-  let result = line.trim();
-  result = result.replace(/^\s*(?:[-*•]+)\s+/, '');
-  result = result.replace(/^\s*(?:\(?\s*)?(?:\d+|[一二三四五六七八九十]+)\s*(?:[.)、】【】、:：-])\s*/, '');
-  result = result.replace(/^\s*(?:A|答|答案|回答)\s*(?:\d+)?\s*[:：]\s*/i, '');
-  return result.trim();
-};
-
-const matchQuestionLine = (line: string) => {
-  const trimmed = line.trim();
-  const match = trimmed.match(
-    /^(?:Q|问题|问)\s*(\d+)?\s*(?:[（(【\[]\s*([^）)】\]]*)\s*[）)】\]])?\s*[:：]\s*(.*)$/i
-  );
-  if (!match) return null;
-  const rawIndex = match[1]?.trim();
-  const questionnaireTitle = match[2]?.trim() || undefined;
-  const question = match[3]?.trim() || undefined;
-  if (rawIndex) {
-    const parsedIndex = Number(rawIndex);
-    if (Number.isFinite(parsedIndex) && parsedIndex > 0) {
-      return { index: parsedIndex - 1, questionnaireTitle, question };
-    }
-  }
-  return { index: null as number | null, questionnaireTitle, question };
-};
-
-const looksLikeQuestionLine = (line: string) => Boolean(matchQuestionLine(line));
-
-const matchAnswerLine = (line: string) => {
-  const trimmed = line.trim();
-  const startMatch = trimmed.match(/^(?:A|答|答案|回答)\s*(?:\d+)?\s*[:：]\s*(.*)$/i);
-  if (startMatch) return { value: startMatch[1] ?? '', type: 'start' as const };
-
-  const inlineMatch = line.match(/(?:^|\s)(?:A|答|答案|回答)\s*(?:\d+)?\s*[:：]\s*(.*)$/i);
-  if (inlineMatch) return { value: inlineMatch[1] ?? '', type: 'inline' as const };
-
-  return null;
-};
-
-const toObjectBulkEntry = (value: Record<string, unknown>, index: number): BulkParseEntry => {
+const readJsonEntry = (value: unknown, index: number): BulkParseEntry => {
+  if (!isRecord(value)) return { index, value: coerceToString(value).trim() };
   return {
     index,
-    value: coerceToString(value.answer ?? value.value ?? '').trim(),
+    value: coerceToString(value.answer ?? value.value),
     key: typeof value.key === 'string' ? value.key : undefined,
     question: typeof value.question === 'string' ? value.question : undefined,
     questionId: typeof value.questionId === 'string' ? value.questionId : undefined,
@@ -89,199 +59,331 @@ const toObjectBulkEntry = (value: Record<string, unknown>, index: number): BulkP
   };
 };
 
-const parseFromJson = (raw: string, options: BulkParseOptions): BulkParseResult | null => {
+// JSON.parse accepts duplicate member names and retains only the last value.
+// Scan the already validated JSON so duplicate keys cannot silently replace an answer.
+const hasDuplicateJsonKeys = (raw: string): boolean => {
+  const scopes: (Set<string> | null)[] = [];
+  let quoted: string | undefined;
+  for (const [token] of raw.matchAll(/"(?:[^"\\]|\\.)*"|[{}\[\]:,]/gs)) {
+    switch (token) {
+      case '{': scopes.push(new Set()); break;
+      case '[': scopes.push(null); break;
+      case '}':
+      case ']': scopes.pop(); break;
+      case ':': {
+        const object = scopes.at(-1);
+        if (object && quoted !== undefined) {
+          const key = JSON.parse(quoted) as string;
+          if (object.has(key)) return true;
+          object.add(key);
+        }
+        break;
+      }
+    }
+    quoted = token.startsWith('"') ? token : undefined;
+  }
+  return false;
+};
+
+const parseFromJson = (raw: string, options: BulkParseOptions): BulkParseResult => {
+  let input: unknown;
   try {
-    const parsed = JSON.parse(raw) as unknown;
-
-    if (Array.isArray(parsed)) {
-      const entries = parsed.map((value, index) => {
-        if (value && typeof value === 'object') {
-          return toObjectBulkEntry(value as Record<string, unknown>, index);
-        }
-        return { index, value: coerceToString(value).trim() };
-      });
-      return { entries, format: 'json', warnings: [] };
-    }
-
-    if (isPlainObject(parsed)) {
-      const directUserAnswers = parsed.answerEntries ?? parsed.userAnswers ?? parsed.answers ?? parsed.answerItems;
-      if (Array.isArray(directUserAnswers)) {
-        const entries = directUserAnswers.map((value, index) => {
-          if (value && typeof value === 'object') {
-            return toObjectBulkEntry(value as Record<string, unknown>, index);
-          }
-          return { index, value: coerceToString(value).trim() };
-        });
-        return { entries, format: 'json', warnings: [] };
-      }
-
-      const directAnswerMap = parsed.answersByKey;
-      if (isPlainObject(directAnswerMap)) {
-        const orderedKeys = options.orderedQuestionKeys ?? [];
-        if (orderedKeys.length > 0) {
-          const entries: BulkParseEntry[] = [];
-          orderedKeys.forEach((key, index) => {
-            if (Object.prototype.hasOwnProperty.call(directAnswerMap, key)) {
-              const value = coerceToString((directAnswerMap as Record<string, unknown>)[key]).trim();
-              if (value.length > 0 || (directAnswerMap as Record<string, unknown>)[key] === '') {
-                entries.push({ index, value });
-              }
-            }
-          });
-          if (entries.length > 0) return { entries, format: 'json', warnings: [] };
-        }
-      }
-
-      const orderedIds = options.orderedQuestionIds ?? [];
-      if (orderedIds.length > 0) {
-        const entries: BulkParseEntry[] = [];
-        orderedIds.forEach((questionId, index) => {
-          const candidates = [
-            questionId,
-            String(index),
-            String(index + 1),
-            `MG-${index + 1}`,
-            `CS-${index + 1}`,
-          ];
-          for (const key of candidates) {
-            if (Object.prototype.hasOwnProperty.call(parsed, key)) {
-              const value = coerceToString(parsed[key]).trim();
-              if (value.length > 0 || parsed[key] === '') {
-                entries.push({ index, value });
-              }
-              return;
-            }
-          }
-        });
-
-        if (entries.length > 0) return { entries, format: 'json', warnings: [] };
-      }
-
-      const numericKeys = Object.keys(parsed)
-        .filter(key => /^\d+$/.test(key))
-        .map(key => Number(key))
-        .sort((a, b) => a - b);
-
-      if (numericKeys.length > 0) {
-        const entries = numericKeys.map(key => ({ index: key, value: coerceToString(parsed[String(key)]).trim() }));
-        if (entries.length > 0) return { entries, format: 'json', warnings: [] };
-      }
-    }
+    input = JSON.parse(raw) as unknown;
   } catch {
+    return parsedResult('json', [], 'invalid-json');
+  }
+  if (hasDuplicateJsonKeys(raw)) return parsedResult('json', [], 'duplicate-json-keys');
+  if (Array.isArray(input)) return parsedResult('json', input.map(readJsonEntry));
+  if (!isRecord(input)) return parsedResult('json', [], 'unsupported-json');
+
+  const array = input.answerEntries ?? input.userAnswers ?? input.answers ?? input.answerItems;
+  if (Array.isArray(array)) return parsedResult('json', array.map(readJsonEntry));
+
+  if (isRecord(input.answersByKey)) {
+    return parsedResult('json', Object.entries(input.answersByKey).map(([key, value], index) =>
+      ({ key, index, value: coerceToString(value) })));
+  }
+
+  const orderedIds = options.orderedQuestionIds ?? [];
+  const knownKeys = new Set(options.targets?.map(({ key }) => key) ?? options.orderedQuestionKeys);
+  const entries: BulkParseEntry[] = [];
+  const numbered: BulkParseEntry[] = [];
+  for (const [key, value] of Object.entries(input)) {
+    const answer = coerceToString(value);
+    if (/^\d+$/.test(key) && Number.isSafeInteger(Number(key))) {
+      numbered.push({ index: Number(key), value: answer });
+    } else if (knownKeys.has(key) || key.includes('::')) {
+      entries.push({ index: entries.length, key, value: answer });
+    } else {
+      const position = orderedIds.indexOf(key);
+      entries.push({ index: position === -1 ? entries.length : position, questionId: key, value: answer });
+    }
+  }
+  if (numbered.length === 0) return parsedResult('json', entries);
+
+  const count = options.expectedCount ?? options.targets?.length ?? options.orderedQuestionKeys?.length ?? orderedIds.length;
+  const hasZero = numbered.some(({ index }) => index === 0);
+  const canBeZeroBased = count > 0 && numbered.every(({ index }) => index < count);
+  if (!hasZero && canBeZeroBased && options.numberingBase === undefined) {
+    return { ...parsedResult('json', entries), numberingChoices: [1, 0] };
+  }
+  const base = hasZero ? 0 : options.numberingBase ?? 1;
+  return parsedResult('json', [...entries, ...numbered.map((entry) => ({ ...entry, index: entry.index - base }))]);
+};
+
+const NUMERAL = String.raw`[0-9０-９]+|[〇零一二两三四五六七八九十百]+`;
+const NUMBERED_LINE = new RegExp(String.raw`^(?:[（(【]\s*)?(${NUMERAL})\s*[.．)）、】:：-](?![0-9０-９])\s*(.*)$`, 'u');
+const QUESTION_LINE = new RegExp(
+  String.raw`^(?:Q(?:uestion)?|问题|问|第)\s*(${NUMERAL})?\s*(?:题\s*)?(?:[（(【\[]\s*([^）)】\]]*)\s*[）)】\]]\s*)?(?:\*\*|__)?[:：](.*)$`,
+  'iu',
+);
+const ANSWER_MARKER = String.raw`(\*\*|__)?(?:Answer|回答|答案|答|A)\s*(${NUMERAL})?\s*(?:\*\*|__)?[:：]`;
+const ANSWER_LINE = new RegExp(String.raw`^${ANSWER_MARKER}(.*)$`, 'iu');
+const INLINE_ANSWER = new RegExp(String.raw`(?:\s+|(?<=[?？]))${ANSWER_MARKER}(.*)$`, 'iu');
+const CHINESE_DIGITS: Readonly<Record<string, number>> = {
+  〇: 0, 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+};
+
+const readQuestionIndex = (number: string | undefined): number | undefined => {
+  if (!number) return undefined;
+  const normalized = number.normalize('NFKC');
+  let value = Number(normalized);
+  if (Number.isNaN(value)) {
+    if (!/^(?:[一二两三四五六七八九]百[零〇]?)?(?:[一二两三四五六七八九]?十)?[一二两三四五六七八九]?$/.test(normalized)) {
+      return undefined;
+    }
+    value = 0;
+    let digit: number | undefined;
+    for (const character of normalized) {
+      if (character === '十' || character === '百') {
+        value += (digit ?? 1) * (character === '十' ? 10 : 100);
+        digit = undefined;
+      } else {
+        digit = CHINESE_DIGITS[character];
+      }
+    }
+    value += digit ?? 0;
+  }
+  return Number.isSafeInteger(value) && value > 0 ? value - 1 : undefined;
+};
+
+const stripMarkdownPrefix = (raw: string): string =>
+  raw.trim().replace(/^(?:>\s*)+/, '').replace(/^#{1,6}\s+/, '').replace(/^[-+*•]\s+/, '');
+
+const unwrapEmphasis = (text: string): string => text.trim().replace(/^(\*\*|__)(.*?)\1$/u, '$2').trim();
+
+const readNumberedLine = (raw: string): { index: number; text: string } | undefined => {
+  const match = unwrapEmphasis(stripMarkdownPrefix(raw)).match(NUMBERED_LINE);
+  const index = readQuestionIndex(match?.[1]);
+  if (!match || index === undefined) return undefined;
+  return { index, text: match[2]!.trim() };
+};
+
+const readMarkedAnswer = (match: RegExpMatchArray): string => {
+  const [wrapper, , content = ''] = match.slice(1);
+  let value = content.trim();
+  if (wrapper && value.startsWith(wrapper)) value = value.slice(wrapper.length);
+  else if (wrapper && value.endsWith(wrapper)) value = value.slice(0, -wrapper.length);
+  return value.trim();
+};
+
+type QuestionHeader = {
+  index?: number;
+  question?: string;
+  questionnaireTitle?: string;
+  answer?: string;
+};
+
+const readQuestionHeader = (
+  raw: string,
+  knownQuestions: ReadonlySet<string>,
+  nextLine: string,
+  insideMarkedAnswer: boolean,
+): QuestionHeader | null => {
+  const line = stripMarkdownPrefix(raw);
+  const explicit = line.replace(/^(\*\*|__)/, '').match(QUESTION_LINE);
+  const numbered = explicit ? undefined : readNumberedLine(raw);
+  if (!explicit && !numbered) return null;
+
+  const text = (explicit?.[3] ?? numbered?.text ?? '').trim();
+  const inline = text.match(INLINE_ANSWER);
+  const prompt = (inline ? text.slice(0, inline.index) : text).trim();
+  // Question-only Markdown may close just after the colon or at the end of the prompt.
+  const question = unwrapEmphasis(prompt).replace(/^(\*\*|__)|(\*\*|__)$/g, '').trim();
+  const known = knownQuestions.has(normalizeQuestionnaireMatchText(question));
+  const nextIsMarked = ANSWER_LINE.test(stripMarkdownPrefix(nextLine));
+  if (!explicit && !known && !inline && !nextIsMarked && (insideMarkedAnswer || !/[?？]$/.test(question))) {
     return null;
   }
-  return null;
+  return {
+    index: explicit ? readQuestionIndex(explicit[1]) : numbered?.index,
+    question: question || undefined,
+    questionnaireTitle: explicit?.[2]?.trim() || undefined,
+    answer: inline ? readMarkedAnswer(inline) : undefined,
+  };
 };
 
-const parseFromQaText = (raw: string): BulkParseResult | null => {
-  if (!/(^|\n)\s*(?:A|答|答案|回答)\s*(?:\d+)?\s*[:：]/im.test(raw)) return null;
-
-  const lines = normalizeNewlines(raw).split('\n');
+const parseFromQaText = (raw: string, targets: BulkParseOptions['targets']): BulkParseResult | null => {
+  const knownQuestions = new Set(targets?.map(({ question }) => normalizeQuestionnaireMatchText(question)));
+  const lines = raw.split('\n');
   const entries: BulkParseEntry[] = [];
-  let currentLines: string[] | null = null;
-  let currentIndex: number | null = null;
-  let pendingQuestionIndex: number | null = null;
-  let pendingQuestionText: string | undefined;
-  let pendingQuestionnaireTitle: string | undefined;
-  let currentQuestionText: string | undefined;
-  let currentQuestionnaireTitle: string | undefined;
+  let current: QuestionHeader | null = null;
+  let body: string[] = [];
+  let sawAnswerMarker = false;
+  let incomplete = false;
+  let fence: string | undefined;
 
   const flush = () => {
-    if (!currentLines) return;
-    const joined = currentLines.join('\n').replace(/\s+$/g, '').trim();
-    entries.push({
-      index: currentIndex ?? entries.length,
-      value: joined,
-      question: currentQuestionText,
-      questionnaireTitle: currentQuestionnaireTitle,
-    });
-    currentLines = null;
-    currentIndex = null;
-    currentQuestionText = undefined;
-    currentQuestionnaireTitle = undefined;
+    if (current === null) return;
+    const { index, question, questionnaireTitle } = current;
+    const value = body.join('\n').trim();
+    if (!value && !sawAnswerMarker) incomplete = true;
+    entries.push({ index: index ?? entries.length, question, questionnaireTitle, value });
   };
 
-  for (const line of lines) {
-    const questionMatch = matchQuestionLine(line);
-    if (questionMatch) {
-      flush();
-      pendingQuestionIndex = questionMatch.index;
-      pendingQuestionText = questionMatch.question;
-      pendingQuestionnaireTitle = questionMatch.questionnaireTitle;
+  for (const [index, line] of lines.entries()) {
+    const fenceLine = line.trim().match(/^(\x60{3,}|~{3,})/u)?.[1];
+    if (fence || fenceLine) {
+      if (current !== null) body.push(line);
+      if (!fence) fence = fenceLine;
+      else if (fenceLine?.startsWith(fence)) fence = undefined;
       continue;
     }
-
-    const answerMatch = matchAnswerLine(line);
-    if (answerMatch) {
+    let following = index + 1;
+    if (line.trim()) {
+      while (following < lines.length && !lines[following]!.trim()) following += 1;
+    }
+    const heading = readQuestionHeader(line, knownQuestions, lines[following] ?? '', sawAnswerMarker);
+    if (heading) {
       flush();
-      currentLines = [answerMatch.value];
-      currentIndex = pendingQuestionIndex ?? entries.length;
-      currentQuestionText = pendingQuestionText;
-      currentQuestionnaireTitle = pendingQuestionnaireTitle;
-      pendingQuestionIndex = null;
-      pendingQuestionText = undefined;
-      pendingQuestionnaireTitle = undefined;
+      current = heading;
+      body = heading.answer === undefined ? [] : [heading.answer];
+      sawAnswerMarker = heading.answer !== undefined;
       continue;
     }
-
-    if (currentLines) currentLines.push(line);
+    if (current === null) continue;
+    const answer = ANSWER_LINE.exec(stripMarkdownPrefix(line));
+    if (answer && !sawAnswerMarker && !body.some((part) => part.trim())) {
+      body = [readMarkedAnswer(answer)];
+      sawAnswerMarker = true;
+    } else {
+      body.push(line);
+    }
   }
-
   flush();
   if (entries.length === 0) return null;
-  return { entries, format: 'qa', warnings: [] };
+  return incomplete ? parsedResult('qa', entries, 'incomplete-qa') : parsedResult('qa', entries);
 };
 
-const parseFromParagraphs = (raw: string): BulkParseResult | null => {
-  const normalized = normalizeNewlines(raw).trim();
-  const paragraphs = normalized.split(/\n\s*\n+/).map(chunk => chunk.trim()).filter(Boolean);
-  if (paragraphs.length < 2) return null;
-
-  const entries: BulkParseEntry[] = [];
-  for (const paragraph of paragraphs) {
-    const lines = paragraph.split('\n');
-    let candidate = paragraph;
-    if (lines.length >= 2 && looksLikeQuestionLine(lines[0])) {
-      candidate = lines.slice(1).join('\n').trim();
-    }
-    candidate = candidate.trim();
-    if (candidate.length > 0) entries.push({ index: entries.length, value: candidate });
-  }
-  if (entries.length === 0) return null;
-  return { entries, format: 'paragraphs', warnings: [] };
-};
-
-const parseFromLines = (raw: string): BulkParseResult | null => {
-  const normalized = normalizeNewlines(raw);
-  const lines = normalized.split('\n').map(line => line.trim()).filter(Boolean);
-  if (lines.length === 0) return null;
-
+const parseAnswerBlocks = (
+  raw: string,
+  format: 'lines' | 'qa',
+  readHeader: (line: string) => { index?: number; text: string } | undefined,
+): BulkParseResult | null => {
+  const lines = raw.split('\n');
+  if (!readHeader(lines[0] ?? '')) return null;
   const entries: BulkParseEntry[] = [];
   for (const line of lines) {
-    const cleaned = stripListPrefix(line);
-    if (cleaned.length > 0) entries.push({ index: entries.length, value: cleaned });
+    const answer = readHeader(line);
+    if (answer) {
+      entries.push({ index: answer.index ?? entries.length, value: answer.text });
+    } else {
+      const previous = entries.at(-1);
+      if (previous) previous.value += '\n' + line;
+    }
   }
-  if (entries.length === 0) return null;
-  return { entries, format: 'lines', warnings: [] };
+  return parsedResult(format, entries.map((entry) => ({ ...entry, value: entry.value.trim() })));
+};
+
+const parseLines = (raw: string): BulkParseResult => {
+  const entries: BulkParseEntry[] = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    const answer = ANSWER_LINE.exec(stripMarkdownPrefix(line));
+    const numbered = readNumberedLine(line);
+    entries.push({
+      index: numbered?.index ?? readQuestionIndex(answer?.[2]) ?? entries.length,
+      value: numbered?.text ?? (answer ? readMarkedAnswer(answer) : line.trim().replace(/^[-*•]+\s+/, '')),
+    });
+  }
+  return parsedResult('lines', entries);
 };
 
 export const parseBulkQuestionnaireAnswers = (rawInput: string, options: BulkParseOptions = {}): BulkParseResult => {
-  const warnings: string[] = [];
-  const trimmed = normalizeNewlines(rawInput ?? '').trim();
-  if (!trimmed) return { entries: [], format: 'unknown', warnings: ['empty'] };
+  const trimmed = (rawInput ?? '').replace(/\r\n?/g, '\n').trim();
+  if (!trimmed) return parsedResult('unknown', [], 'empty');
+  const fenced = /^\x60{3}(json|markdown|md|text|txt)?[ \t]*\n([\s\S]*?)\n\x60{3}$/iu.exec(trimmed);
+  const raw = fenced?.[2]?.trim() ?? trimmed;
+  const format = options.format ?? 'auto';
+  const looksLikeJson = fenced?.[1]?.toLowerCase() === 'json' || /^(?:\{|\[\s*(?:[\]"{[\d-]|true\b|false\b|null\b|$))/u.test(raw);
+  if (format === 'json' || (format === 'auto' && looksLikeJson)) return parseFromJson(raw, options);
 
-  const jsonResult = parseFromJson(trimmed, options);
-  if (jsonResult) return jsonResult;
+  if (format === 'auto' || format === 'qa') {
+    const qa = parseFromQaText(raw, options.targets);
+    if (qa) return qa;
+    const marked = parseAnswerBlocks(raw, 'qa', (line) => {
+      const answer = ANSWER_LINE.exec(stripMarkdownPrefix(line));
+      return answer ? { index: readQuestionIndex(answer[2]), text: readMarkedAnswer(answer) } : undefined;
+    });
+    if (marked) return marked;
+    if (format === 'qa') return parsedResult('qa', [], 'unrecognized-format');
+  }
+  if (format === 'lines') return parseLines(raw);
+  const numbered = format === 'auto' ? parseAnswerBlocks(raw, 'lines', readNumberedLine) : null;
+  if (numbered) return numbered;
+  const paragraphs = raw.split(/\n\s*\n+/u).map((text) => text.trim()).filter(Boolean);
+  if (format === 'paragraphs' || paragraphs.length > 1) {
+    return parsedResult('paragraphs', paragraphs.map((value, index) => ({ index, value })));
+  }
+  return parseLines(raw);
+};
 
-  const qaResult = parseFromQaText(trimmed);
-  if (qaResult) return qaResult;
+export type BulkAnswerMatch<T extends QuestionnaireAnswerMatchTarget> = {
+  target: T;
+  value: string;
+  hidden: boolean;
+};
 
-  const paragraphsResult = parseFromParagraphs(trimmed);
-  if (paragraphsResult) return paragraphsResult;
+export const matchBulkQuestionnaireAnswers = <T extends QuestionnaireAnswerMatchTarget>(
+  entries: readonly BulkParseEntry[],
+  lookup: QuestionnaireAnswerLookup<T>,
+  visibleTargets: readonly T[] = lookup.ordered,
+) => {
+  const visibleKeys = new Set(visibleTargets.map(({ key }) => key));
+  const matches = new Map<string, BulkAnswerMatch<T>>();
+  const duplicateTargets = new Map<string, T>();
+  const unmatchedEntries: BulkParseEntry[] = [];
+  let emptyCount = 0;
 
-  const linesResult = parseFromLines(trimmed);
-  if (linesResult) return linesResult;
-
-  warnings.push('unrecognized-format');
-  return { entries: [], format: 'unknown', warnings };
+  for (const entry of entries) {
+    if (!entry.value.trim()) {
+      emptyCount += 1;
+      continue;
+    }
+    const questionnaireId = entry.questionnaireId?.trim();
+    const questionId = entry.questionId?.trim();
+    const keyMatches = entry.key && lookup.byKey.has(entry.key.trim());
+    const repeatedForm = !keyMatches && questionnaireId && questionId
+      && (lookup.byQuestionId.get(questionId)?.filter((item) => item.questionnaireId === questionnaireId).length ?? 0) > 1;
+    const hasIdentity = Boolean(entry.key || entry.questionId);
+    const hasMetadata = hasIdentity || Boolean(entry.question || entry.questionnaireId || entry.questionnaireTitle);
+    const input = entry.key || (questionnaireId && questionId) ? { ...entry, question: undefined } : entry;
+    const target = !hasMetadata ? visibleTargets[entry.index]
+      : repeatedForm ? null : resolveQuestionnaireAnswerTarget(lookup, input);
+    if (!target
+      || (questionnaireId && questionnaireId !== target.questionnaireId)
+      || (questionId && questionId !== target.questionId)
+      || (!hasIdentity && entry.questionnaireTitle
+        && normalizeQuestionnaireMatchText(entry.questionnaireTitle) !== normalizeQuestionnaireMatchText(target.questionnaireTitle))) {
+      unmatchedEntries.push(entry);
+      continue;
+    }
+    if (matches.has(target.key) || duplicateTargets.has(target.key)) {
+      matches.delete(target.key);
+      duplicateTargets.set(target.key, target);
+      continue;
+    }
+    matches.set(target.key, { target, value: entry.value, hidden: !visibleKeys.has(target.key) });
+  }
+  return { matches: [...matches.values()], unmatchedEntries, duplicateTargets: [...duplicateTargets.values()], emptyCount };
 };

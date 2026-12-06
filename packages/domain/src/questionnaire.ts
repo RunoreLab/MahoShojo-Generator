@@ -34,7 +34,7 @@ export type QuestionnaireAnswerLookup<T extends QuestionnaireAnswerMatchTarget> 
   ordered: T[];
 };
 
-const normalizeQuestionnaireMatchText = (value: string | undefined): string => {
+export const normalizeQuestionnaireMatchText = (value: string | undefined): string => {
   if (typeof value !== 'string') return '';
   return value
     .normalize('NFKC')

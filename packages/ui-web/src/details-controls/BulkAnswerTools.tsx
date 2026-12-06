@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   buildQuestionnaireAnswerLookup,
-  resolveQuestionnaireAnswerTarget,
   type QuestionnaireAnswerMatchTarget,
 } from '@mahoshojo/domain/questionnaire';
-import { parseBulkQuestionnaireAnswers, type BulkParseFormat } from '@mahoshojo/domain/questionnaire-bulk-parser';
+import {
+  matchBulkQuestionnaireAnswers,
+  parseBulkQuestionnaireAnswers,
+  type BulkParseFormat,
+} from '@mahoshojo/domain/questionnaire-bulk-parser';
 import {
   applyQuestionnaireAnswerImportEntries,
   extractQuestionnaireAnswersFromCharacterCard,
@@ -14,10 +17,7 @@ import {
 export type BulkAnswerToolsVariant = 'light' | 'dark' | 'contrast' | 'app';
 
 export interface BulkAnswerToolsProps<T extends QuestionnaireAnswerMatchTarget = QuestionnaireAnswerMatchTarget> {
-  /**
-   * 全部题目的匹配目标（含 displayIf/jump 隐藏的题）：批量解析的
-   * expectedCount/有序键与元数据键解析都以全集为准。
-   */
+  /** 全部题目的匹配目标，含 displayIf/jump 隐藏的题。 */
   targets: T[];
   /**
    * 无元数据条目的序号回落目标——可见流序（求值后的 mergedQuestions）。
@@ -147,37 +147,26 @@ export function BulkAnswerTools<T extends QuestionnaireAnswerMatchTarget>({
       onError?.('当前没有可填充的题目，请先选择问卷。');
       return;
     }
-    const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, {
-      expectedCount: targets.length,
-      orderedQuestionIds: targets.map((item) => item.questionId ?? ''),
-      orderedQuestionKeys: targets.map((item) => item.key),
-    });
+    const visible = indexFallbackTargets ?? targets;
+    const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, { targets, expectedCount: visible.length });
+    if (parsed.numberingChoices) {
+      onError?.('数字键 JSON 的编号起点不明确，请使用题目 ID 或明确的编号列表。');
+      return;
+    }
     if (parsed.entries.length === 0) {
       onError?.('未识别到可填充的答案。支持逐行答案、Q/A 格式、编号列表，以及 JSON（数组/含 userAnswers/问卷回答）。');
       return;
     }
 
-    const nextAnswers = { ...answersByKey };
-    let appliedCount = 0;
-    let ignoredCount = 0;
-    for (const entry of parsed.entries) {
-      const hasMetadata = Boolean(
-        entry.key || entry.question || entry.questionId || entry.questionnaireId || entry.questionnaireTitle,
-      );
-      const target = hasMetadata
-        ? resolveQuestionnaireAnswerTarget(lookup, entry, { allowIndexFallback: false })
-        : (indexFallbackTargets ?? targets)[entry.index] ?? null;
-      if (!target) {
-        ignoredCount += 1;
-        continue;
-      }
-      if (!entry.value.trim()) {
-        ignoredCount += 1;
-        continue;
-      }
-      nextAnswers[target.key] = entry.value;
-      appliedCount += 1;
+    const { matches, unmatchedEntries, duplicateTargets, emptyCount } =
+      matchBulkQuestionnaireAnswers(parsed.entries, lookup, visible);
+    if (matches.length === 0 || duplicateTargets.length > 0) {
+      onError?.(duplicateTargets.length ? '同一题匹配到多条答案，请检查重复项。' : '未识别到可填充的答案。');
+      return;
     }
+    const nextAnswers = { ...answersByKey, ...Object.fromEntries(matches.map(({ target, value }) => [target.key, value])) };
+    const appliedCount = matches.length;
+    const ignoredCount = emptyCount + unmatchedEntries.length;
     onApplyAnswers(nextAnswers);
     onInfo?.(`成功填充了 ${appliedCount} 个答案（识别格式：${FORMAT_LABELS[parsed.format]}${ignoredCount > 0 ? `，忽略了 ${ignoredCount} 条无效或超出范围的内容` : ''}）！`);
     setBulkAnswers('');

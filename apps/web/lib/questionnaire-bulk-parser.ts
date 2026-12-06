@@ -1,4 +1,5 @@
 export {
+  matchBulkQuestionnaireAnswers,
   parseBulkQuestionnaireAnswers,
   type BulkParseEntry,
   type BulkParseFormat,

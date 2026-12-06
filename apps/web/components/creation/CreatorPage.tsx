@@ -44,7 +44,7 @@ import {
 import { persistArrestedBackup, type ArrestedBackupDraftItem, type ArrestedBackupTriggerSource } from '@/lib/arrested-backup';
 import { type UserAIProviderConfig } from '@/components/AiProviderSelector';
 import AiReasoningPanel from '@/components/ai/AiReasoningPanel';
-import { parseBulkQuestionnaireAnswers } from '@/lib/questionnaire-bulk-parser';
+import { matchBulkQuestionnaireAnswers, parseBulkQuestionnaireAnswers } from '@/lib/questionnaire-bulk-parser';
 import { ErrorMessage } from '@/components/ErrorMessage';
 import { EncyclopediaLinks } from '@/components/encyclopedia/EncyclopediaLinks';
 import { type GenerationMode } from '@/components/shared/GenerationModeSwitcher';
@@ -1600,39 +1600,30 @@ export const CreatorPage: React.FC = () => {
       setError('⚠️ 当前没有可填充的题目，请先选择问卷。');
       return;
     }
+    const visibleTargets = mergedQuestions.map((item) => questionAnswerLookup.byKey.get(item.key)!);
     const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, {
-      expectedCount: allQuestionTargets.length,
-      orderedQuestionIds: allQuestionTargets.map((item) => item.questionId ?? ''),
-      orderedQuestionKeys: allQuestionTargets.map((item) => item.key),
+      targets: allQuestionTargets,
+      expectedCount: visibleTargets.length,
     });
+    if (parsed.numberingChoices) {
+      setError('⚠️ 数字键 JSON 的编号起点不明确，请使用题目 ID 或明确的编号列表。');
+      return;
+    }
 
     if (parsed.entries.length === 0) {
       setError('⚠️ 未识别到可填充的答案。支持逐行答案、Q/A 格式、编号列表，以及 JSON（数组/含 userAnswers/问卷回答）。');
       return;
     }
 
-    const nextAnswers = { ...answersByKey };
-    let appliedCount = 0;
-    let ignoredCount = 0;
-    parsed.entries.forEach(entry => {
-      const hasMetadata = Boolean(
-        entry.key || entry.question || entry.questionId || entry.questionnaireId || entry.questionnaireTitle
-      );
-      const target = hasMetadata
-        ? resolveQuestionnaireAnswerTarget(questionAnswerLookup, entry, { allowIndexFallback: false })
-        : mergedQuestions[entry.index] ?? null;
-      if (!target) {
-        ignoredCount += 1;
-        return;
-      }
-      const trimmed = entry.value.trim();
-      if (!trimmed) {
-        ignoredCount += 1;
-        return;
-      }
-      nextAnswers[target.key] = entry.value;
-      appliedCount += 1;
-    });
+    const { matches, unmatchedEntries, duplicateTargets, emptyCount } =
+      matchBulkQuestionnaireAnswers(parsed.entries, questionAnswerLookup, visibleTargets);
+    if (matches.length === 0 || duplicateTargets.length > 0) {
+      setError(duplicateTargets.length ? '⚠️ 同一题匹配到多条答案，请检查重复项。' : '⚠️ 未识别到可填充的答案。');
+      return;
+    }
+    const nextAnswers = { ...answersByKey, ...Object.fromEntries(matches.map(({ target, value }) => [target.key, value])) };
+    const appliedCount = matches.length;
+    const ignoredCount = emptyCount + unmatchedEntries.length;
     setAnswersByKey(nextAnswers);
     const currentKey = mergedQuestions[currentQuestionIndex]?.key;
     setCurrentAnswer(currentKey ? nextAnswers[currentKey] || '' : '');
