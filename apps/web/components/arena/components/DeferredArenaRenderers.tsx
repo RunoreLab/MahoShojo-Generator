@@ -37,7 +37,7 @@ export const BattleReportCard = createDeferredRenderer<BattleReportCardProps>(
     fallback: ({ report, liveBody, isStreaming, onStopGeneration }) => (
       <PlainReport content={[report.headline, liveBody ?? report.article?.body, report.article?.analysis,
         report.officialReport?.winner, report.officialReport?.conclusion].filter(Boolean).join('\n\n')}>
-        {isStreaming && onStopGeneration ? <button type="button" onClick={onStopGeneration}>停止生成</button> : null}
+        {isStreaming && onStopGeneration ? <button type="button" className="rounded border px-3 py-1" onClick={onStopGeneration}>停止生成</button> : null}
       </PlainReport>
     ),
   },
