@@ -342,10 +342,10 @@ export const encyclopediaEntries: EncyclopediaEntry[] = [
   {
     slug: 'local-library',
     title: '本地库：属于你自己这台设备的数据',
-    summary: '数据卡与 Web 包的本机存储：三个填充入口、去重规则、存储状态、删除导出，以及尚未实现的整库备份。',
+    summary: '数据卡、Web 包与图片的本机存储、回收站、归档，以及桌面端备份与恢复。',
     contentFile: 'local-library.md',
     categoryId: 'guide',
-    keywords: ['本地库', '本地存储', 'IndexedDB', '离线', '设备数据', '不跨设备', '持久化存储', '配额', '存到本地库'],
+    keywords: ['本地库', '本地存储', 'IndexedDB', '离线', '设备数据', '不跨设备', '持久化存储', '配额', '存到本地库', '图片', '回收站', '归档', '桌面备份'],
   },
   {
     slug: 'arena',
