@@ -72,6 +72,36 @@ it('uses shared visible actions across session states and preserves native disab
   expect(probe.textContent).toBe('检查在线服务');
 });
 
+it('shows independent project and credential results and removes the previous Ray ID on retry', async () => {
+  mocks.state = { ...mocks.state, bootstrapped: true, verification: 'unreachable' };
+  mocks.invoke.mockResolvedValueOnce({
+    reachable: false,
+    compatible: null,
+    diagnostics: { network: 'http', credentials: 'unavailable', httpStatus: 503, cfRay: '0123456789abcdef-TST' },
+  }).mockResolvedValueOnce({
+    reachable: true,
+    contractVersion: 'g25e1-v1',
+    compatible: true,
+    diagnostics: { network: 'ok', credentials: 'unavailable', httpStatus: 200 },
+  });
+  await render();
+  await act(async () => button('检查在线服务').click());
+  const result = container.querySelector('[aria-live="polite"]');
+  const field = (label: string) => [...(result?.querySelectorAll('dt') ?? [])]
+    .find((name) => name.textContent === label)?.nextElementSibling?.textContent;
+  expect(field('项目服务探测')).toBe('HTTP 状态异常（HTTP 503）');
+  expect(field('本机账号凭据')).toBe('读取失败');
+  expect(field('CF-Ray')).toBe('0123456789abcdef-TST');
+
+  await act(async () => button('检查在线服务').click());
+  expect(field('项目服务探测')).toBe('连接正常（HTTP 200）');
+  expect(field('本机账号凭据')).toBe('读取失败');
+  expect(field('CF-Ray')).toBeUndefined();
+  expect(mocks.invoke).toHaveBeenNthCalledWith(1, 'cloud_online_status');
+  expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'cloud_online_status');
+  expect(mocks.requestAuth).not.toHaveBeenCalled();
+});
+
 it.each(['idle', 'checking', 'unreachable'])('still revalidates a %s session with a prior read error on entry', async (verification) => {
   mocks.state = { ...mocks.state, verification, lastError: '会话状态读取失败' };
   await render();

@@ -1888,7 +1888,7 @@ async fn cloud_online_status(
     cloud: State<'_, cloud::CloudState>,
     secrets: State<'_, SharedSecretStore>,
 ) -> Result<cloud::CloudOnlineStatus, cloud::CloudError> {
-    cloud::cloud_online_status(&cloud, secrets.inner().as_ref()).await
+    Ok(cloud::cloud_online_status(&cloud, secrets.inner().as_ref()).await)
 }
 
 /// hosted 生成流：固定 origin + 路由白名单的项目生成通路，当前只开放系统默认

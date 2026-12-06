@@ -28,6 +28,26 @@ import { useDesktopCloudSession } from './use-desktop-cloud-session';
 const describeProbeError = (cause: unknown): string =>
   cause instanceof DesktopCloudError ? `${cause.code}：${cause.message}` : 'unknown bridge failure';
 
+type OnlineDiagnostics = NonNullable<DesktopCloudOnlineStatus['diagnostics']>;
+
+const credentialCheckLabel = {
+  present: '可读取',
+  absent: '本机未保存',
+  invalid: '记录无效',
+  unavailable: '读取失败',
+} satisfies Record<OnlineDiagnostics['credentials'], string>;
+
+const networkCheckLabel = {
+  ok: '连接正常',
+  dns: '域名解析失败',
+  connection: '无法建立连接',
+  tls: 'TLS 握手失败',
+  timeout: '请求超时',
+  http: 'HTTP 状态异常',
+  'invalid-response': '服务响应格式无效',
+  transport: '网络传输失败',
+} satisfies Record<OnlineDiagnostics['network'], string>;
+
 const StatusChip = ({ label, className }: { label: string; className: string }) => (
   <span className={`rounded-full border px-2 py-0.5 text-xs ${className}`}>{label}</span>
 );
@@ -89,11 +109,11 @@ export const AccountPanel = () => {
     setProbeBusy(true);
     setError(null);
     setNotice(null);
+    setProbe(null);
     try {
       const result = await probeCloudOnlineStatus(invoke);
       setProbe(result);
     } catch (cause) {
-      setProbe(null);
       setError(`在线探针失败：${describeProbeError(cause)}`);
     } finally {
       setProbeBusy(false);
@@ -112,6 +132,7 @@ export const AccountPanel = () => {
   };
 
   const panelError = error ?? sessionState.lastError;
+  const diagnostics = probe?.diagnostics;
 
   return (
     <section
@@ -224,18 +245,38 @@ export const AccountPanel = () => {
         </div>
       )}
 
-      {probe && (
-        <dl className="mt-3 grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 text-sm">
-          <dt className="text-(--app-text-muted)">服务可达</dt>
-          <dd>{probe.reachable ? '是' : '否'}</dd>
-          <dt className="text-(--app-text-muted)">服务端契约</dt>
-          <dd>{probe.contractVersion ?? '未声明'}</dd>
-          <dt className="text-(--app-text-muted)">版本兼容</dt>
-          <dd>
-            {probe.compatible === null ? '无法判定' : probe.compatible ? '兼容' : '不兼容'}
-          </dd>
-        </dl>
-      )}
+      <div aria-live="polite">
+        {probe && (
+          <dl className="mt-3 grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 text-sm">
+            {diagnostics ? (
+              <>
+                <dt className="text-(--app-text-muted)">项目服务探测</dt>
+                <dd>
+                  {networkCheckLabel[diagnostics.network]}
+                  {diagnostics.httpStatus !== undefined && `（HTTP ${diagnostics.httpStatus}）`}
+                </dd>
+                <dt className="text-(--app-text-muted)">本机账号凭据</dt>
+                <dd>{credentialCheckLabel[diagnostics.credentials]}</dd>
+                {diagnostics.cfRay && (
+                  <>
+                    <dt className="text-(--app-text-muted)">CF-Ray</dt>
+                    <dd className="font-mono">{diagnostics.cfRay}</dd>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                <dt className="text-(--app-text-muted)">服务可达</dt>
+                <dd>{probe.reachable ? '是' : '否'}</dd>
+              </>
+            )}
+            <dt className="text-(--app-text-muted)">服务端契约</dt>
+            <dd>{probe.contractVersion ?? '未声明'}</dd>
+            <dt className="text-(--app-text-muted)">版本兼容</dt>
+            <dd>{probe.compatible === null ? '无法判定' : probe.compatible ? '兼容' : '不兼容'}</dd>
+          </dl>
+        )}
+      </div>
 
       {notice && notice.epoch === sessionStore.getCredentialEpoch() && account === null && (
         <p className="mt-3 text-sm text-(--app-text-muted)">{notice.text}</p>

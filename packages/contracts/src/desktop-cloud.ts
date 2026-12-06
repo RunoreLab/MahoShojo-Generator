@@ -340,12 +340,21 @@ export const DesktopCloudSignOutResultSchema = z.object({
 }).strict();
 export type DesktopCloudSignOutResult = z.infer<typeof DesktopCloudSignOutResultSchema>;
 
+/** 主动诊断只回传分类和有界的 HTTP 元数据。 */
+const DesktopCloudOnlineDiagnosticsSchema = z.object({
+  credentials: z.enum(['present', 'absent', 'invalid', 'unavailable']),
+  network: z.enum(['ok', 'dns', 'connection', 'tls', 'timeout', 'http', 'invalid-response', 'transport']),
+  httpStatus: z.number().int().min(100).max(599).optional(),
+  cfRay: z.string().regex(/^[0-9a-fA-F]{16}(?:-[A-Z]{3})?$/).optional(),
+}).strict();
+
 /** 在线能力探测结果（只覆盖本次主动使用的操作，DESK-ONLINE-013）。 */
 export const DesktopCloudOnlineStatusSchema = z.object({
   reachable: z.boolean(),
   contractVersion: z.string().max(64).optional(),
   /** 客户端与服务端契约是否兼容；不可达或未声明时为 null。 */
   compatible: z.boolean().nullable(),
+  diagnostics: DesktopCloudOnlineDiagnosticsSchema.optional(),
 }).strict();
 export type DesktopCloudOnlineStatus = z.infer<typeof DesktopCloudOnlineStatusSchema>;
 

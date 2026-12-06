@@ -545,6 +545,25 @@ describe('renderer IPC 投影', () => {
       compatible: null,
     }).success).toBe(true);
   });
+
+  it('在线诊断仅接受固定分类和有界的 HTTP 元数据', () => {
+    const result = {
+      reachable: false,
+      compatible: null,
+      diagnostics: {
+        credentials: 'unavailable', network: 'http', httpStatus: 503, cfRay: '0123456789abcdef-TST',
+      },
+    };
+    expect(DesktopCloudOnlineStatusSchema.parse(result)).toEqual(result);
+    for (const forbidden of [
+      { network: 'unknown' }, { credentials: 'token' }, { httpStatus: 700 },
+      { cfRay: 'arbitrary header content' }, { responseBody: 'upstream response' },
+    ]) {
+      expect(DesktopCloudOnlineStatusSchema.safeParse({
+        ...result, diagnostics: { ...result.diagnostics, ...forbidden },
+      }).success).toBe(false);
+    }
+  });
 });
 
 describe('公开库持久缓存投影（D5.1-K1）', () => {

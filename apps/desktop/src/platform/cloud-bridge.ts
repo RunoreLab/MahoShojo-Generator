@@ -311,7 +311,7 @@ export const signOutCloud = async (
   return parseResult(CLOUD_SIGN_OUT_COMMAND, DesktopCloudSignOutResultSchema, raw);
 };
 
-/** 主动使用在线能力时的探测：服务可达性 + hosted 契约版本兼容性。 */
+/** 主动检查项目连接、hosted 契约版本和本机凭据读取状态。 */
 export const probeCloudOnlineStatus = async (
   invoke: InvokeFn,
 ): Promise<DesktopCloudOnlineStatus> => {

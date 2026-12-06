@@ -16,6 +16,8 @@
 
 #[path = "cloud/battle_reports.rs"]
 pub(crate) mod battle_reports;
+#[path = "cloud/online_diagnostics.rs"]
+mod online_diagnostics;
 #[path = "cloud/public_ranking.rs"]
 pub(crate) mod public_ranking;
 #[path = "cloud/strict_preflight.rs"]
@@ -40,6 +42,7 @@ use tokio_util::sync::CancellationToken;
 use crate::hosted_preset::de_optional_non_null;
 pub use crate::hosted_preset::HostedPresetConfig as CloudHostedPresetConfig;
 use crate::secret::{SecretStore, SecretStoreError};
+pub use online_diagnostics::{cloud_online_status, CloudOnlineStatus};
 
 /// 项目服务的固定生产 origin。renderer 与本模块内任何命令都不能改写它。
 const CLOUD_ORIGIN_PRODUCTION: &str = "https://mahoshojo.colanns.me";
@@ -316,15 +319,6 @@ pub enum CloudSessionStatus {
 #[serde(rename_all = "camelCase")]
 pub struct CloudSignOutResult {
     pub revoked: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CloudOnlineStatus {
-    pub reachable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub contract_version: Option<String>,
-    pub compatible: Option<bool>,
 }
 
 /* ── 存储在 keyring 里的会话记录 ───────────────────────────────────────── */
@@ -2047,10 +2041,10 @@ enum HostedCompatibility {
     VersionUnknown,
 }
 
-async fn probe_hosted_compatibility(
+async fn send_hosted_readiness(
     state: &CloudState,
     session: Option<&StoredSession>,
-) -> Result<HostedCompatibility, CloudError> {
+) -> Result<reqwest::Response, reqwest::Error> {
     let request = match session {
         Some(session) => authed_request(
             &state.http,
@@ -2067,19 +2061,13 @@ async fn probe_hosted_compatibility(
         ),
     };
 
-    let response = match request.timeout(SHORT_REQUEST_TIMEOUT).send().await {
-        Ok(response) => response,
-        Err(_) => return Ok(HostedCompatibility::Unreachable),
-    };
+    request.timeout(SHORT_REQUEST_TIMEOUT).send().await
+}
 
-    if !response.status().is_success() {
-        return Ok(HostedCompatibility::Unreachable);
-    }
-
-    let payload = response
-        .json::<serde_json::Value>()
-        .await
-        .map_err(|_| CloudError::invalid_response("在线状态探测"))?;
+async fn read_hosted_compatibility(
+    response: reqwest::Response,
+) -> Result<HostedCompatibility, reqwest::Error> {
+    let payload = response.json::<serde_json::Value>().await?;
 
     let contract_version = payload
         .get("contractVersion")
@@ -2099,37 +2087,16 @@ async fn probe_hosted_compatibility(
     })
 }
 
-/// `cloud_online_status`：主动使用在线能力时的最小探测（`/api/hosted/dr-readiness`）。
-/// 只是 `probe_hosted_compatibility` 的 UI 投影——探测本身不改变任何本地数据。
-pub async fn cloud_online_status(
+async fn probe_hosted_compatibility(
     state: &CloudState,
-    secrets: &dyn SecretStore,
-) -> Result<CloudOnlineStatus, CloudError> {
-    let session = load_session_for(state, secrets)?;
-    Ok(
-        match probe_hosted_compatibility(state, session.as_ref()).await? {
-            HostedCompatibility::Unreachable => CloudOnlineStatus {
-                reachable: false,
-                contract_version: None,
-                compatible: None,
-            },
-            HostedCompatibility::VersionUnknown => CloudOnlineStatus {
-                reachable: true,
-                contract_version: None,
-                compatible: None,
-            },
-            HostedCompatibility::Ready { contract_version } => CloudOnlineStatus {
-                reachable: true,
-                contract_version: Some(contract_version),
-                compatible: Some(true),
-            },
-            HostedCompatibility::Incompatible { contract_version } => CloudOnlineStatus {
-                reachable: true,
-                contract_version: Some(contract_version),
-                compatible: Some(false),
-            },
-        },
-    )
+    session: Option<&StoredSession>,
+) -> Result<HostedCompatibility, CloudError> {
+    match send_hosted_readiness(state, session).await {
+        Ok(response) if response.status().is_success() => read_hosted_compatibility(response)
+            .await
+            .map_err(|_| CloudError::invalid_response("在线状态探测")),
+        _ => Ok(HostedCompatibility::Unreachable),
+    }
 }
 
 /* ── hosted 生成适配（系统默认 + 受信任预设 BYOK） ─────────────────
@@ -4748,6 +4715,8 @@ mod tests {
         hosted_sse_body: Mutex<Option<String>>,
         /// `Some((status, body))` 时 readiness 路由返回覆盖响应（测门禁分支）。
         readiness_override: Mutex<Option<(u16, String)>>,
+        last_readiness_head: Mutex<Option<String>>,
+        readiness_extra_headers: Mutex<Vec<(String, String)>>,
         readiness_count: std::sync::atomic::AtomicUsize,
         readiness_reply_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
         readiness_seen: Mutex<Option<oneshot::Sender<()>>>,
@@ -4793,6 +4762,8 @@ mod tests {
             sign_out_reply_gate: Mutex::new(None),
             hosted_sse_body: Mutex::new(None),
             readiness_override: Mutex::new(None),
+            last_readiness_head: Mutex::new(None),
+            readiness_extra_headers: Mutex::new(Vec::new()),
             readiness_count: std::sync::atomic::AtomicUsize::new(0),
             readiness_reply_gate: Mutex::new(None),
             readiness_seen: Mutex::new(None),
@@ -5064,6 +5035,7 @@ mod tests {
                     response
                 }
                 DR_READINESS_PATH => {
+                    *self.last_readiness_head.lock().unwrap() = Some(head.to_string());
                     self.readiness_count.fetch_add(1, Ordering::SeqCst);
                     if let Some(seen) = self.readiness_seen.lock().unwrap().take() {
                         let _ = seen.send(());
@@ -5073,7 +5045,7 @@ mod tests {
                             .expect("release readiness");
                     }
                     let override_response = self.readiness_override.lock().unwrap().clone();
-                    match override_response {
+                    let mut response = match override_response {
                         Some((status, body)) => MockResponse {
                             status,
                             headers: vec![(
@@ -5086,7 +5058,11 @@ mod tests {
                             "ok": true,
                             "contractVersion": "g25e1-v1"
                         })),
-                    }
+                    };
+                    response
+                        .headers
+                        .extend(self.readiness_extra_headers.lock().unwrap().iter().cloned());
+                    response
                 }
                 path if HOSTED_STREAM_ROUTES
                     .iter()
@@ -5519,7 +5495,7 @@ mod tests {
             assert!(!secrets.exists(ACCOUNT_SESSION_REF).unwrap());
 
             // 在线探测：reachable + compatible。
-            let online = cloud_online_status(&state, &secrets).await.unwrap();
+            let online = cloud_online_status(&state, &secrets).await;
             assert!(online.reachable);
             assert_eq!(online.contract_version.as_deref(), Some("g25e1-v1"));
             assert_eq!(online.compatible, Some(true));
@@ -5604,7 +5580,7 @@ mod tests {
             // 不可达绝不等于已注销：凭据必须保留。
             assert!(secrets.exists(ACCOUNT_SESSION_REF).unwrap());
 
-            let online = cloud_online_status(&state, &secrets).await.unwrap();
+            let online = cloud_online_status(&state, &secrets).await;
             assert!(!online.reachable);
             assert_eq!(online.compatible, None);
         });
@@ -7722,7 +7698,7 @@ mod tests {
             assert_eq!(error.code, CloudErrorCode::ProtocolMismatch);
             assert!(server.last_generate_body.lock().unwrap().is_none());
             // UI 投影同样如实表达「无法确认」而不是「兼容」。
-            let online = cloud_online_status(&state, &secrets).await.unwrap();
+            let online = cloud_online_status(&state, &secrets).await;
             assert!(online.reachable);
             assert_eq!(online.contract_version, None);
             assert_eq!(online.compatible, None);
@@ -10088,6 +10064,11 @@ mod tests {
     include!("cloud_profile_avatar_tests.rs");
     include!("cloud_session_cleanup_tests.rs");
     include!("cloud_session_status_tests.rs");
+
+    mod online_diagnostics_tests {
+        use super::*;
+        include!("cloud/online_diagnostics_tests.rs");
+    }
 }
 
 #[cfg(test)]
