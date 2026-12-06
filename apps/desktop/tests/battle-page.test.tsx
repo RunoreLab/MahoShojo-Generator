@@ -1619,13 +1619,16 @@ describe('Desktop Strict preparation and real dispatch boundary', () => {
   });
   it('blocks a newly authenticating account during Key preparation even before its viewer changes', async () => {
     await prepare('battle', true); await click('检查服务器计分条件');
-    const gate = deferred<boolean>(), base = mocks.invoke.getMockImplementation()!;
-    mocks.invoke.mockImplementation((command, args, options) => command === 'has_provider_secret' ? gate.promise : base(command, args, options));
-    release = () => gate.resolve(true); await click('生成战报');
+    const gate = deferred<void>(), base = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (command, args, options) => {
+      if (command === 'set_provider_secret') await gate.promise;
+      return base(command, args, options);
+    });
+    release = gate.resolve; await click('生成战报');
     expect(getDesktopAiConfigStore().isPreparingGeneration()).toBe(true);
     const cloud = getDesktopCloudSessionStore(), previous = cloud.getSnapshot();
     vi.spyOn(cloud, 'getSnapshot').mockReturnValue({ ...previous, authFlow: { kind: 'authenticating', flowId: 'new-login', authorizeUrl: 'https://example.invalid' } });
-    await act(async () => gate.resolve(true)); await settle();
+    await act(async () => gate.resolve()); await settle();
     expect(creates()).toHaveLength(0); expect(calls()).toHaveLength(0);
   });
   it('ignores a preflight result after account change and leaves the next account unchecked', async () => {

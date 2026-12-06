@@ -395,6 +395,8 @@ describe('Web CanshouPage 页面级行为契约（真实共享控件）', () => 
       findButtonExact('填充')!.click();
     });
     await settle();
+    expect(container.querySelector('[aria-label="预览题目和答案"]')?.textContent).toContain('当前隐藏');
+    await clickButton('确认填充');
     expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('成功填充了 2 个答案'));
 
     // 隐藏题答案写入草稿 answersByKey（持久化保留），但答案概览只列可见题。

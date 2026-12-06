@@ -34,7 +34,7 @@ describe('repository CI workflow', () => {
       'pnpm run check:desktop-web-execution-policies', 'pnpm run check:workspace:boundaries',
       'pnpm run check:admin-boundary', 'pnpm run check:arena-room-origins',
       'pnpm run check:arena-room-presets', 'pnpm run check:web-package-presets',
-      'pnpm run check:encyclopedia-content',
+      'pnpm run check:encyclopedia-content', 'pnpm run check:control-styles',
     ]);
   });
 

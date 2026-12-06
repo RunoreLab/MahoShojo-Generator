@@ -182,10 +182,10 @@ describe('Desktop Tavern actual Direct journey', () => {
     await act(async () => store.setPresetKeyDraft(entry.preset.id, 'synthetic-key'));
     mocks.invoke.mockRejectedValue(new Error('secure storage unavailable')); await click('开始转换');
     expect(mocks.execute).not.toHaveBeenCalled(); expect(JSON.stringify(localStorage)).not.toContain('synthetic-key');
-    let finish!: (value: boolean) => void;
-    mocks.invoke.mockImplementation(async (command: string) => command === 'has_provider_secret' ? new Promise<boolean>(resolve => { finish = resolve; }) : true);
+    let finish!: () => void;
+    mocks.invoke.mockImplementation(async (command: string) => command === 'set_provider_secret' ? new Promise<void>(resolve => { finish = resolve; }) : true);
     await click('开始转换'); expect(store.isPreparingGeneration()).toBe(true); await click('取消转换');
-    await act(async () => finish(true)); await settle(); expect(mocks.execute).not.toHaveBeenCalled();
+    await act(async () => finish()); await settle(); expect(mocks.execute).not.toHaveBeenCalled();
   });
   it.each(['general', 'magical-girl'])('protects unsaved connection edits when switching %s to rules', async kind => {
     await mount(); await upload(); await template(kind); if (kind !== 'magical-girl') await chooseAi(); await click('更新凭据');

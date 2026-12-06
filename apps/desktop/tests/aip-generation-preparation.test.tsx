@@ -27,7 +27,7 @@ const routes = ['details', 'canshou', 'creator', 'free', 'scenario'] as const;
 type Page = typeof routes[number];
 let root: Root | undefined;
 let container: HTMLDivElement;
-let releaseSave: () => void;
+let releaseSave: (verified: boolean) => void;
 let presence = false;
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
 const button = (name: string) => [...container.querySelectorAll('button')].find((item) => item.textContent === name);
@@ -50,7 +50,11 @@ beforeEach(() => {
   mocks.profiles.mockResolvedValue({ version: 1, id: 'legacy', name: '旧连接', adapter: 'openai-compatible', baseUrl: 'http://127.0.0.1:11434/v1', modelId: 'm'.repeat(256), createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z' });
   mocks.execute.mockResolvedValue({ status: 'cancelled', mode: 'direct-local' });
   mocks.invoke.mockImplementation(async (command: string) => {
-    if (command === 'set_provider_secret') await new Promise<void>((resolve) => { releaseSave = resolve; });
+    if (command === 'set_provider_secret') {
+      const verified = await new Promise<boolean>((resolve) => { releaseSave = resolve; });
+      if (!verified) throw { code: 'secret-store-unavailable', message: '凭据写入后无法确认' };
+      presence = true;
+    }
     if (command === 'has_provider_secret') return presence;
     return undefined;
   });
@@ -76,9 +80,9 @@ async function mount(page: Page, target: 'preset' | 'system' | 'legacy' = 'prese
     if (target === 'preset') { store.selectProviderTarget({ kind: 'preset', providerId: 'deepseek' }); store.setPresetKeyDraft('deepseek', 'synthetic-test-value'); }
   }); await settle(); return store;
 }
-async function finishSave(readable = true) { presence = readable; await act(async () => releaseSave()); await settle(); }
+async function finishSave(verified = true) { await act(async () => releaseSave(verified)); await settle(); }
 describe('five real routes prepare provider credentials before dispatch', () => {
-  it.each(routes)('%s waits for set + has and dispatches a stable preset only once', async (page) => {
+  it.each(routes)('%s waits for the verified Key save and dispatches a stable preset only once', async (page) => {
     await mount(page); const generate = button(generateLabel(page))!; expect(generate?.disabled).toBe(false);
     await act(async () => { generate.click(); generate.click(); }); await settle();
     expect(mocks.execute).not.toHaveBeenCalled();
@@ -89,7 +93,7 @@ describe('five real routes prepare provider credentials before dispatch', () => 
   });
   it.each(routes)('%s blocks dispatch after saved Key readback fails', async (page) => {
     await mount(page); await click(generateLabel(page)); await finishSave(false);
-    expect(mocks.execute).not.toHaveBeenCalled(); expect(container.textContent).toContain('凭据保存后无法确认');
+    expect(mocks.execute).not.toHaveBeenCalled(); expect(container.textContent).toContain('凭据写入后无法确认');
   });
   it.each(routes)('%s cancels pending preparation on unmount', async (page) => {
     await mount(page); await click(generateLabel(page)); act(() => root!.unmount()); root = undefined;

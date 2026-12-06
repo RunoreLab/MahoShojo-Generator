@@ -26,9 +26,10 @@ const create = async (options: { failWrite?: boolean; failReadback?: boolean; ho
     if (command === 'set_provider_secret') {
       if (options.holdWrite) await options.holdWrite;
       if (options.failWrite) throw { code: 'secret-store-failure', message: 'credential unavailable' };
+      if (options.failReadback) throw { code: 'secret-store-unavailable', message: '凭据写入后无法确认' };
       secrets.set(key, String(args?.value));
     }
-    if (command === 'has_provider_secret') return options.failReadback ? false : secrets.has(key);
+    if (command === 'has_provider_secret') return secrets.has(key);
     if (command === 'delete_provider_secret') secrets.delete(key);
   });
   const store = new DesktopAiConfigStore({ invoke, storage: { getItem: (key) => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value); }, removeItem: (key) => { data.delete(key); } } });
