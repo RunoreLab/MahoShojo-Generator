@@ -116,6 +116,14 @@ export const encyclopediaEntries: EncyclopediaEntry[] = [
     keywords: ['账号迁移', '旧密钥', '密码登录', '/me', 'settings', 'auth migration'],
   },
   {
+    slug: 'account-security',
+    title: '账号登录与安全',
+    summary: '密码与通行密钥登录、凭据管理、邮箱找回和桌面端浏览器授权。',
+    contentFile: 'account-security.md',
+    categoryId: 'management',
+    keywords: ['账号', '登录', '密码', '通行密钥', 'Passkey', '邮箱', '桌面授权', '/settings'],
+  },
+  {
     slug: 'magic-tea-party',
     title: '魔法茶会（功能与快速开始）',
     summary: '长期剧情对话页：角色/情景自由组合，支持选项、摘要、角色更新与导入导出。',
