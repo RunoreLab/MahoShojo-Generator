@@ -1,10 +1,18 @@
 [
   {
+    "id": "20261207-desktop-v020",
+    "date": "2026-12-07",
+    "title": "🖥️ 桌面版 v0.2.0：订阅连接与问卷备份",
+    "publisher": "MahoShojo Generator 管理组",
+    "pinned": true,
+    "content": "桌面版 v0.2.0 已正式发布。\n\n### 本次更新\n\n- Windows 桌面端可连接符合条件的 ChatGPT 订阅进行文本生成；茶会自动摘要会额外消耗用量，开启时需单独确认。\n- 问卷答案支持 JSON 备份与回导，批量填写和覆盖确认更清晰；桌面账号页分别诊断项目连接与本机凭据。\n- 网页支持通行密钥登录，桌面登录可通过浏览器使用。新增「魔法少女日麻回放」和「黑烬黎明：零号协议」Web 包，并更新模型目录与操作按钮。\n\n### 如何更新\n\n0.1.0–0.1.4 用户可在「设置 → 高级 → 应用更新」检查，或从[官方下载页](https://mahoshojo.colanns.me/download)下载 Windows x64 安装包覆盖安装。请先保存内容、备份重要作品和应用设置并结束在途操作。\n\n选择 ChatGPT 订阅后，旧版可能无法读取新版 AI 偏好；回退前请保留原始应用及 WebView 数据，不要重置受保护的偏好。\n\n[完整发布说明与安装包](https://github.com/RunoreLab/MahoShojo-Generator/releases/tag/desktop-v0.2.0)"
+  },
+  {
     "id": "20261119-desktop-v014",
     "date": "2026-11-19",
     "title": "🖥️ 桌面版 v0.1.4 · 日常模式与战报稳定性",
     "publisher": "MahoShojo Generator 管理组",
-    "pinned": true,
+    "pinned": false,
     "content": "桌面版 v0.1.4 已正式发布。\n\n### 本次更新\n\n- 双端竞技场的日常模式更注重生活互动与前情连续性，也能承接战前出游和赛后休整等背景。\n- 修复线上可恢复战报等待模型首段内容时过早超时的问题，适用于系统渠道和自带 Key。\n- 网页版停止生成后可立即返回操作。服务器仍在确认旧任务时，重新生成前会显示提示。\n\n### 如何更新\n\n0.1.0–0.1.3 用户可在“设置 → 高级 → 应用更新”检查更新，或从[官方下载页](https://mahoshojo.colanns.me/download)下载 Windows x64 安装包覆盖安装。升级前请保存作品、备份重要数据并结束在途操作。\n\n[完整发布说明与安装包](https://github.com/RunoreLab/MahoShojo-Generator/releases/tag/desktop-v0.1.4)"
   },
   {
