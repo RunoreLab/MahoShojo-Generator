@@ -42,6 +42,41 @@ test.each([false, true])('公开摘要默认与赞数排序使用迁移索引（
   }
 });
 
+test('软删除时间高度分散时公开摘要仍使用排序索引，缺少索引时保持查询结果', async () => {
+  const insert = fixture.sqlite.prepare(`INSERT INTO data_cards
+    (id, user_id, type, name, data, is_public, review_status, deleted_at, created_at, updated_at)
+    VALUES (?, 1, 'character', 'synthetic deleted', '{}', 0, 'approved', ?, '2026-01-01', '2026-01-01')`);
+  fixture.sqlite.transaction(() => {
+    for (let i = 0; i < 2000; i++) {
+      insert.run(`deleted-${i}`, new Date(Date.UTC(2026, 1, 1, 0, 0, i)).toISOString());
+    }
+  })();
+  fixture.sqlite.exec(publicSummaryIndexMigration);
+  fixture.sqlite.exec('ANALYZE');
+
+  const cases = [
+    { sortBy: 'created_at', types: undefined, index: publicSummaryIndexNames[0] },
+    { sortBy: 'likes', types: undefined, index: publicSummaryIndexNames[1] },
+    { sortBy: 'created_at', types: ['character'], index: publicSummaryIndexNames[2] },
+    { sortBy: 'likes', types: ['character'], index: publicSummaryIndexNames[3] },
+  ];
+  const indexed = [];
+  for (const { sortBy, types, index } of cases) {
+    fixture.queries.length = 0;
+    indexed.push(await summary({ sortBy, types }));
+    const page = fixture.queries.find((query) => query.sql.includes('public_summary_page'))!;
+    const plan = queryPlan(fixture.sqlite, page);
+    const pageNode = plan.find((row) => row.detail.includes('CO-ROUTINE public_summary_page'))!;
+    expect(plan.some((row) => row.detail.includes(index))).toBe(true);
+    expect(sorts(plan).some((row) => row.parent === pageNode.id)).toBe(false);
+  }
+
+  fixture.sqlite.exec(publicSummaryIndexNames.map((name) => `DROP INDEX ${name}`).join(';'));
+  for (const [index, { sortBy, types }] of cases.entries()) {
+    expect(await summary({ sortBy, types })).toEqual(indexed[index]);
+  }
+});
+
 test('迁移幂等，fresh schema 与共享 Drizzle 声明保持同名；回退可安全移除新索引', () => {
   fixture.sqlite.exec(publicSummaryIndexMigration);
   fixture.sqlite.exec(publicSummaryIndexMigration);

@@ -29,7 +29,9 @@ export async function listDataCardSummaries(
   source: 'my' | 'favorites' | 'public',
   query: DataCardSummaryQuery,
 ) {
-  const conditions: SQL[] = [isNull(dataCards.deletedAt)];
+  const notDeleted = isNull(dataCards.deletedAt);
+  // 删除时间的全局统计可能低估 NULL 大簇；公开查询提示 SQLite 未删除通常为真。
+  const conditions: SQL[] = [source === 'public' ? sql`likely(${notDeleted})` : notDeleted];
   if (source === 'my') conditions.push(eq(dataCards.userId, userId!));
   else if (source === 'favorites') conditions.push(eq(favorites.userId, userId!), eq(dataCards.isPublic, true), eq(dataCards.reviewStatus, 'approved'));
   else conditions.push(eq(dataCards.isPublic, true), eq(dataCards.reviewStatus, 'approved'));
