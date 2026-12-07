@@ -74,6 +74,7 @@ describe('Desktop 活动历史使用 Web 共源编辑器', () => {
     await click('导出 JSON');
     expect(JSON.parse(mocks.download.mock.calls[0][1]).entries).toEqual([entry]);
     await click('另存完整历史');
+    await act(async () => { await vi.waitFor(() => expect(session.getSnapshot().saveStatus).toBe('saved')); });
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ cardType: 'history', provenance: { kind: 'unsigned' }, data: { entries: [entry] } });
     expect(records[0].provenance).not.toHaveProperty('execution');
