@@ -936,7 +936,11 @@ async fn credential_read_failure_and_invalid_key_are_distinguished_before_dispat
         let mut server = spawn_sse_server(Scenario::Complete).await;
         let store = LocalStore::open_in_memory().unwrap();
         store
-            .put("local", &stored_profile("local", &server.base_url, true), "t")
+            .put(
+                "local",
+                &stored_profile("local", &server.base_url, true),
+                "t",
+            )
             .unwrap();
         let secrets = TestSecretStore {
             deny_reads,
@@ -983,7 +987,11 @@ async fn loopback_provider_auth_rejections_have_distinct_codes_and_send_only_onc
         let server = spawn_sse_server(Scenario::AuthFailure(status)).await;
         let store = LocalStore::open_in_memory().unwrap();
         store
-            .put("local", &stored_profile("local", &server.base_url, true), "t")
+            .put(
+                "local",
+                &stored_profile("local", &server.base_url, true),
+                "t",
+            )
             .unwrap();
         let secrets = TestSecretStore::default();
         secrets

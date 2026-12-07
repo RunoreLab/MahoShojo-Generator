@@ -253,8 +253,8 @@ pub fn default_secret_store() -> SharedSecretStore {
 mod tests {
     use super::{
         classify, set_verified_provider_secret, validate_secret_ref, validate_secret_value,
-        CredentialStore, SecretStore, SecretStoreError, SecretStoreErrorCode, MAX_SECRET_REF_LENGTH,
-        MAX_SECRET_VALUE_BYTES,
+        CredentialStore, SecretStore, SecretStoreError, SecretStoreErrorCode,
+        MAX_SECRET_REF_LENGTH, MAX_SECRET_VALUE_BYTES,
     };
     use std::collections::BTreeMap;
     use std::sync::Mutex;

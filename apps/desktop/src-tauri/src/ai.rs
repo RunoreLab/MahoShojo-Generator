@@ -2187,7 +2187,9 @@ async fn stream_direct_ai_inner(
                     }
                     (
                         429,
-                        ProviderAdapter::OpenaiResponses | ProviderAdapter::Anthropic | ProviderAdapter::Google,
+                        ProviderAdapter::OpenaiResponses
+                        | ProviderAdapter::Anthropic
+                        | ProviderAdapter::Google,
                     ) => Some("rate-limited".into()),
                     _ => None,
                 },
