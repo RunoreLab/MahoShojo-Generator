@@ -1,6 +1,6 @@
 /** Fixed public target for the currently supported stable Desktop release. */
 export const DESKTOP_RELEASE = {
-  version: '0.1.4',
+  version: '0.2.0',
   repository: 'RunoreLab/MahoShojo-Generator',
 } as const;
 
