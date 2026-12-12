@@ -63,7 +63,7 @@ it('Google 官方预设直连走 OpenAI-compat 面而非 Gemini 原生 baseUrl',
   const [url, init] = fetchMock.mock.calls[0];
   expect(String(url)).toBe('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
   const body = JSON.parse(init.body);
-  expect(body).toMatchObject({ model: 'gemini-2.5-flash', max_completion_tokens: 4096 });
+  expect(body).toMatchObject({ model: 'gemini-3.5-flash-lite', max_completion_tokens: 4096 });
   expect(body).not.toHaveProperty('max_tokens');
 });
 
