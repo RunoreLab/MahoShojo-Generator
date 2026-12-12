@@ -133,7 +133,7 @@ describe('raw stream empty-output terminal', () => {
         ...provider,
         type: 'google',
         providerId: 'google-cloudflare',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-2.5-flash-lite',
       }],
       recordAiChannelOutcome: (input) => { availability.push(input); },
     });
@@ -148,7 +148,7 @@ describe('raw stream empty-output terminal', () => {
       },
       {
         loadBalanceStrategy: LoadBalanceStrategy.SEQUENTIAL,
-        channelContext: { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash' },
+        channelContext: { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash-lite' },
         telemetry,
         onReasoningEvent: (event) => { reasoningEvents.push(event); },
       },
@@ -175,7 +175,7 @@ describe('raw stream empty-output terminal', () => {
     });
     expect(availability).toEqual([{
       providerId: 'google-cloudflare',
-      modelId: 'gemini-2.5-flash',
+      modelId: 'gemini-2.5-flash-lite',
       outcome: 'failure',
       errorClass: 'reasoning_only',
     }]);
@@ -193,7 +193,7 @@ describe('raw stream empty-output terminal', () => {
         ...provider,
         type: 'google',
         providerId: 'google-cloudflare',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-2.5-flash-lite',
       }],
     });
 
