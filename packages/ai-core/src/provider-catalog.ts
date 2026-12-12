@@ -2192,15 +2192,15 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
         id: 'sta1n',
         name: 'STA1N',
         description: 'STA1N 模型中转，提供 Gemini、Claude 等模型。名称中的渠道、公益、抗截断等标签沿用供应商原名，价格与行为以平台实际服务为准。',
-        docsUrl: 'https://cdn.sta1n.cn',
-        baseUrl: 'https://cdn.sta1n.cn/v1',
+        docsUrl: 'https://sta1n.ai',
+        baseUrl: 'https://sta1n.ai/v1',
         type: 'openai',
         mode: 'auto',
         structuredOutput: 'text-json',
         endpointKind: 'provider-public',
-        // 2026-10-11 用户提供服务目录与 /v1/chat/completions 接入说明；未进行带 Key 实测。
-        // 本项目仅使用 Chat adapter，不宣称实现其 Responses/Messages，也不从名称推导 thinking。
-        direct: { adapter: 'openai-compatible', reviewedAt: '2026-10-11' },
+        // 新旧站点 /api/status 均公布此直连地址。仅核验 Bearer + Chat Completions SSE，
+        // 不从模型名称推导 thinking 参数，也不在生成失败后向旧域名重发。
+        direct: { adapter: 'openai-compatible', sourceUrl: 'https://sta1n.ai/api/status', reviewedAt: '2026-12-12' },
         models: [
             { value: '[次][抗截断]gemini-3.1-pro-thinking', label: '[次][抗截断]gemini-3.1-pro-thinking', description: '供应商原始模型 ID；渠道标签不代表本项目对价格、协议或输出行为的保证。' },
             { value: '[次][抗截断]gemini-3.6-flash-thinking', label: '[次][抗截断]gemini-3.6-flash-thinking', description: '供应商原始模型 ID；渠道标签不代表本项目对价格、协议或输出行为的保证。' },

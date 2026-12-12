@@ -587,7 +587,7 @@
   },
   {
     "id": "sta1n",
-    "baseUrl": "https://cdn.sta1n.cn/v1",
+    "baseUrl": "https://sta1n.ai/v1",
     "type": "openai",
     "models": [
       "[次][抗截断]gemini-3.1-pro-thinking",

@@ -588,11 +588,13 @@ it('STA1N 保留完整 23 个 served IDs，不归一化前缀或大小写', () =
     '[Cloud]Minimax-M3',
     'mimo-v2.6-flash',
   ];
-  expect(preset.baseUrl).toBe('https://cdn.sta1n.cn/v1');
+  expect(preset.baseUrl).toBe('https://sta1n.ai/v1');
+  expect(resolveAiPresetModelDirectBaseUrl(preset, 'custom-model')).toBe(preset.baseUrl);
   expect(preset.models.map((model) => model.value)).toEqual(models);
   expect(preset.structuredOutput).toBe('text-json');
   for (const modelId of models) {
     expect(resolveAIProviderModel(preset, modelId)).toEqual({ modelId, isCustom: false });
     expect(describeAiPresetModelDirectWire(preset, modelId)).toMatchObject({ status: 'verified', adapter: 'openai-compatible' });
+    expect(resolveAiPresetModelDirectBaseUrl(preset, modelId)).toBe(preset.baseUrl);
   }
 });

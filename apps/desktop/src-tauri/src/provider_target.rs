@@ -432,6 +432,17 @@ mod tests {
         assert_eq!(profile.max_redirects(), 0);
     }
     #[test]
+    fn sta1n_keeps_the_preset_key_and_model_on_the_published_api_root() {
+        for model in ["[次][抗截断]gemini-4-neon-high", "custom-model"] {
+            let profile = resolve_direct_preset("sta1n", model).unwrap();
+            assert_eq!(profile.base_url, "https://sta1n.ai/v1");
+            assert_eq!(profile.model_id, model);
+            assert_eq!(profile.adapter, ProviderAdapter::OpenaiCompatible);
+            assert_eq!(profile.api_key_ref.as_deref(), Some("preset:sta1n:api-key"));
+            assert_eq!(profile.max_redirects(), 0);
+        }
+    }
+    #[test]
     fn teleai_preserves_model_ids_and_uses_the_trusted_endpoint() {
         for model in ["Xing4.1-Preview", "Xing4.0-29B-A4B", "TeleChat3-438B-A24B"] {
             let preset = resolve_hosted_preset("teleai", model).unwrap();

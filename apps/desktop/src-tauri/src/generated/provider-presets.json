@@ -1953,7 +1953,7 @@
   {
     "id": "sta1n",
     "name": "STA1N",
-    "baseUrl": "https://cdn.sta1n.cn/v1",
+    "baseUrl": "https://sta1n.ai/v1",
     "providerType": "openai",
     "modelAliases": {},
     "endpointKind": "provider-public",
