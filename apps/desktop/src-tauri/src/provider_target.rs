@@ -470,7 +470,9 @@ mod tests {
             "https://generativelanguage.googleapis.com/v1beta/openai"
         );
         assert_eq!(profile.adapter, ProviderAdapter::OpenaiCompatible);
-        assert_eq!(profile.model_id, "gemini-2.5-flash");
+        assert_eq!(profile.model_id, "gemini-3.5-flash-lite");
+        let pro = resolve_direct_preset("google-cloudflare", "gemini-2.5-pro").unwrap();
+        assert_eq!(pro.model_id, "gemini-3.8-flash");
         assert_eq!(
             profile.api_key_ref.as_deref(),
             Some("preset:google-cloudflare:api-key")

@@ -184,10 +184,10 @@ describe('Direct wire 核验（端点证据层，fail-closed）', () => {
       ...zen,
       direct: { adapter: 'openai-compatible' as const, reviewedAt: '2026-10-04' },
       models: zen.models.map((model) =>
-        model.value === 'deepseek-v4-flash' ? { ...model, direct: 'none' as const } : model
+        model.value === 'deepseek-v4.1-flash' ? { ...model, direct: 'none' as const } : model
       ),
     };
-    expect(describeAiPresetModelDirectWire(blocked, 'deepseek-v4-flash')).toEqual({
+    expect(describeAiPresetModelDirectWire(blocked, 'deepseek-v4.1-flash')).toEqual({
       status: 'unavailable',
       reason: 'unsupported-model',
     });
@@ -277,7 +277,7 @@ describe('Direct 支持度判定（wire 核验 ∩ 宿主注入的已实现 adap
         reason: 'unverified',
       });
     }
-    expect(describeAiPresetModelDirectSupport(zen, 'deepseek-v4-flash', OPENAI_COMPATIBLE_ONLY)).toEqual({
+    expect(describeAiPresetModelDirectSupport(zen, 'deepseek-v4.1-flash', OPENAI_COMPATIBLE_ONLY)).toEqual({
       supported: true,
       adapter: 'openai-compatible',
     });
@@ -301,10 +301,10 @@ describe('Direct 支持度判定（wire 核验 ∩ 宿主注入的已实现 adap
       ...zen,
       direct: { adapter: 'openai-compatible' as const, reviewedAt: '2026-10-04' },
       models: zen.models.map((model) =>
-        model.value === 'deepseek-v4-flash' ? { ...model, direct: 'none' as const } : model
+        model.value === 'deepseek-v4.1-flash' ? { ...model, direct: 'none' as const } : model
       ),
     };
-    expect(describeAiPresetModelDirectSupport(blocked, 'deepseek-v4-flash', OPENAI_COMPATIBLE_ONLY)).toEqual({
+    expect(describeAiPresetModelDirectSupport(blocked, 'deepseek-v4.1-flash', OPENAI_COMPATIBLE_ONLY)).toEqual({
       supported: false,
       reason: 'unsupported-model',
     });
@@ -347,6 +347,60 @@ describe('2026-11 GPT 目录增量', () => {
     const preset = findAiProviderPreset(providerId)!;
     expect(preset.models.find((model) => model.value === modelId)).toMatchObject({ label, description: expect.any(String) });
     expect(resolveAIProviderModel(preset, modelId)).toEqual({ modelId, isCustom: false });
+  });
+});
+
+describe('2026-12 模型目录更新', () => {
+  it.each([
+    ['kourichat', 'glm-5.4'],
+    ['kourichat', 'glm-5.3-flash'],
+    ['tokendance', 'glm-5.4'],
+    ['qiniu-ai', 'z-ai/glm-5.4'],
+    ['openrouter', 'z-ai/glm-5.4'],
+    ['openrouter', 'z-ai/glm-5.3-flash'],
+    ['openrouter', 'openai/gpt-6.3-astra'],
+    ['agnes-ai', 'agnes-3.0-pro'],
+    ['google-cloudflare', 'gemini-3.7-flash'],
+    ['opencode-go', 'glm-5.4'],
+  ])('%s 保留渠道自己的模型 ID %s', (providerId, modelId) => {
+    const preset = findAiProviderPreset(providerId)!;
+    expect(resolveAIProviderModel(preset, modelId)).toEqual({ modelId, isCustom: false });
+  });
+
+  it('系统模型包括 GLM-5.4，Go 新模型不会未经旧端点核验就获得 Direct', () => {
+    expect(resolveAIProviderModel(SYSTEM_PROVIDER_OPTION, 'glm-5.4'))
+      .toEqual({ modelId: 'glm-5.4', isCustom: false });
+    expect(describeAiPresetModelDirectWire(findAiProviderPreset('opencode-go')!, 'glm-5.4'))
+      .toEqual({ status: 'unverified' });
+  });
+
+  it.each([
+    ['xiaomi-mimo', 'mimo-v2.5-pro'],
+    ['xiaomi-mimo', 'mimo-v2.5'],
+    ['openrouter', 'google/gemini-2.5-pro'],
+    ['opencode-zen', 'glm-5.2'],
+    ['opencode-zen', 'kimi-k2.7-code'],
+  ])('%s 的旧 ID %s 不再作为预设，但仍可按自定义 ID 解析', (providerId, modelId) => {
+    const preset = findAiProviderPreset(providerId)!;
+    expect(preset.models.some((model) => model.value === modelId)).toBe(false);
+    expect(resolveAIProviderModel(preset, modelId)).toEqual({ modelId, isCustom: true });
+  });
+
+  it.each([
+    ['gemini-2.5-pro', 'gemini-3.8-flash'],
+    ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+  ])('Google 官方预设把旧 ID %s 解析为实际重定向目标 %s', (legacyId, targetId) => {
+    const google = findAiProviderPreset('google-cloudflare')!;
+    expect(google.models.some((model) => model.value === legacyId)).toBe(false);
+    expect(resolveAIProviderModel(google, legacyId)).toEqual({ modelId: targetId, isCustom: true });
+  });
+
+  it.each([
+    ['gemini-2.5-pro', 'gemini-3.8-flash'],
+    ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+  ])('Google 旧 ID %s 使用重定向目标 %s 的参数能力', (legacyId, targetId) => {
+    expect(getModelGenerationCapabilities('google-cloudflare', legacyId))
+      .toEqual(getModelGenerationCapabilities('google-cloudflare', targetId));
   });
 });
 
@@ -408,9 +462,9 @@ describe('2026-10 已核验目录增量', () => {
     kourichat: ['gpt-6.1-sol', 'gpt-6-luna', 'gpt-6-sol'],
     openrouter: ['openai/gpt-6.1-sol', 'openai/gpt-6-luna', 'anthropic/claude-opus-5.5', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-haiku-5.5', 'x-ai/grok-4.7', 'deepseek/deepseek-v4.1-flash', 'qwen/qwen3.8-flash'],
     poe: ['GPT-6.1-Sol', 'GPT-6-Luna', 'GPT-6-Sol', 'Claude-Opus-5.5', 'Claude-Sonnet-5.5', 'Claude-Fable-5.1', 'Grok-4.7'],
-    'xiaomi-mimo': ['mimo-v2.6-pro', 'mimo-v2.6-flash', 'mimo-v2.5-pro', 'mimo-v2.5'],
+    'xiaomi-mimo': ['mimo-v2.6-pro', 'mimo-v2.6-flash'],
     'opencode-zen': ['deepseek-v4.1-flash', 'glm-5.3'],
-    'opencode-go': ['deepseek-v4.1-flash', 'mimo-v2.6-pro', 'mimo-v2.6-flash', 'hy4-preview'],
+    'opencode-go': ['deepseek-v4.1-flash', 'mimo-v2.6-pro', 'mimo-v2.6-flash'],
     nvidia: ['nvidia/nemotron-3-ultra-550b-a55b'],
     'intern-discovery': ['intern-s2', 'Atria-Dawn-Preview', 'Agents-A1', 'deepseek-v4-flash-0731', 'deepseek-v4-flash-vision', 'deepseek-v4-pro-0813', 'glm-5.3', 'kimi-k2.6', 'minimax-m3', 'qwen3.8-27b'],
   };
@@ -503,7 +557,7 @@ describe('Google 官方端点双面：原生 baseUrl 与 OpenAI-compat Direct �
     expect(resolveAiPresetModelDirectBaseUrl(mystery, 'gemini-2.5-flash')).toBeNull();
     const zen = findAiProviderPreset('opencode-zen')!;
     expect(resolveAiPresetModelDirectBaseUrl(zen, 'big-pickle')).toBeNull();
-    expect(resolveAiPresetModelDirectBaseUrl(zen, 'deepseek-v4-flash')).toBe(zen.baseUrl);
+    expect(resolveAiPresetModelDirectBaseUrl(zen, 'deepseek-v4.1-flash')).toBe(zen.baseUrl);
   });
 });
 

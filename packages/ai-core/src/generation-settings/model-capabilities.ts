@@ -89,8 +89,8 @@ const buildCapabilities = (capabilities: {
  * 能力注册表。键为 `${providerId}::${modelId}`。
  *
  * 登记（仅已验证，未列出的保持 unknown 不猜测）：
- * - Gemini 2.5：temperature 受支持；thinking 用 google-thinking-budget（thinkingBudget 控制）。
- *   Flash/Flash-Lite 可用 thinkingBudget=0 关闭；2.5 Pro 不能关闭 Thinking。
+ * - Gemini 2.5 Flash-Lite 使用 thinkingBudget；旧 Pro/Flash ID 在 Google 官方端点
+ *   已分别重定向到 3.8 Flash/3.5 Flash-Lite，按实际目标模型处理参数。
  * - Gemini 3.x：3.6/3.5 Flash-Lite 起移除 sampling 参数（temperature unsupported）；
  *   thinking 用 google-thinking-level，不能完全关闭；maxOutputTokens=65_536。
  * - Gemma 4（Gemini API 托管）：Thinking 严格二元控制；high=开启、minimal=关闭。
@@ -102,21 +102,21 @@ const buildCapabilities = (capabilities: {
  */
 const CAPABILITIES = new Map<string, ModelGenerationCapabilities>([
   // ---- Gemini 2.5（google-thinking-budget）----
-  // Flash：maxOutputTokens=65_536、thinkingBudget 0–24_576（0 关闭）。
+  // Google 自 2026-12-01 将旧 ID 重定向到新型号，旧 thinkingBudget 不能继续使用。
+  // https://ai.google.dev/gemini-api/docs/deprecations
   [buildKey('google-cloudflare', 'gemini-2.5-flash'), buildCapabilities({
-    temperature: SUPPORTED_TEMPERATURE,
+    temperature: { support: 'unsupported' },
     maxOutputTokens: buildMaxOutputTokens(65_536),
-    thinking: buildThinking('google-thinking-budget', GEMINI_2_5_BUDGET_EFFORTS),
+    thinking: buildThinking('google-thinking-level', GEMINI_3_FLASH_THINKING_LEVELS, false),
   })],
   [buildKey('system', 'gemini-2.5-flash'), buildCapabilities({
     temperature: SUPPORTED_TEMPERATURE,
     maxOutputTokens: buildMaxOutputTokens(65_536),
   })],
-  // Pro：thinkingBudget 范围 128–32_768，官方明确不支持 thinkingBudget=0。
   [buildKey('google-cloudflare', 'gemini-2.5-pro'), buildCapabilities({
-    temperature: SUPPORTED_TEMPERATURE,
+    temperature: { support: 'unsupported' },
     maxOutputTokens: buildMaxOutputTokens(65_536),
-    thinking: buildThinking('google-thinking-budget', GEMINI_2_5_BUDGET_EFFORTS, false),
+    thinking: buildThinking('google-thinking-level', GEMINI_3_8_FLASH_THINKING_LEVELS, false),
   })],
   [buildKey('system', 'gemini-2.5-pro'), buildCapabilities({
     temperature: SUPPORTED_TEMPERATURE,
@@ -281,6 +281,13 @@ const CAPABILITIES = new Map<string, ModelGenerationCapabilities>([
   [buildKey('openrouter', 'google/gemini-2.5-flash-lite'), buildCapabilities({
     temperature: SUPPORTED_TEMPERATURE,
     maxOutputTokens: buildMaxOutputTokens(65_535),
+  })],
+
+  // https://openrouter.ai/api/v1/models（2026-12-12）：未列 temperature，最大输出 128000。
+  // 推理档位未获明确证据，保持 unknown。
+  [buildKey('openrouter', 'openai/gpt-6.3-astra'), buildCapabilities({
+    temperature: { support: 'unsupported' },
+    maxOutputTokens: buildMaxOutputTokens(128_000),
   })],
 
   // https://openrouter.ai/api/v1/models（2026-11-25）：以下型号均未列 temperature，

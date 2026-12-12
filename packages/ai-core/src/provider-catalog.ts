@@ -50,6 +50,15 @@ const MINIMAX_M3_1_FLASH: AIModelOption = {
 const DEEPSEEK_V4_1_FLASH_1017: AIModelOption = {
     value: 'deepseek-v4.1-flash-1017', label: 'DeepSeek V4.1 Flash 1017', description: 'V4.1 Flash 的 1017 更新版，适合高频生成、多步推理与内容改写。',
 };
+const GLM_5_4: AIModelOption = {
+    value: 'glm-5.4', label: 'GLM-5.4', description: '智谱 GLM 系列模型，适合复杂指令、设定整理与长文本创作。',
+};
+const GLM_5_3_FLASHX: AIModelOption = {
+    value: 'glm-5.3-flashx', label: 'GLM-5.3 FlashX', description: 'GLM-5.3 Flash 系列模型，适合快速交互与日常内容生成。',
+};
+const GEMINI_3_7_FLASH: AIModelOption = {
+    value: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash', description: 'Google Flash 系列模型，适合快速交互与内容生成。',
+};
 
 export interface AIProviderOption {
     readonly id: string;
@@ -340,6 +349,12 @@ const normalizeCustomModelId = (modelId: string): string | null => {
 /** Case-insensitive legacy request aliases, shared with the generated native authority. */
 export const AI_PROVIDER_MODEL_ALIASES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     deepseek: { 'deepseek-v4-flash-0731': 'deepseek-v4-flash' },
+    // Google 于 2026-12-01 将旧型号自动重定向到以下型号；只作用于官方预设。
+    // https://ai.google.dev/gemini-api/docs/deprecations
+    'google-cloudflare': {
+        'gemini-2.5-pro': 'gemini-3.8-flash',
+        'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+    },
 };
 
 const normalizeResolvedModelId = (provider: AIProviderOption, modelId: string): string =>
@@ -363,20 +378,10 @@ export const resolveAIProviderModel = (
     return { modelId: normalizeResolvedModelId(provider, customModelId), isCustom: true };
 };
 
-// 官方型号与停服公告：https://mimo.mi.com/docs/en-US/quick-start/model（2026-10-11 核验）。
+// 官方型号与停服公告：https://mimo.mi.com/docs/en-US/updates/deprecate（2026-12-12 核验）。
 const XIAOMI_MIMO_MODELS: readonly AIModelOption[] = [
     { value: 'mimo-v2.6-pro', label: 'MiMo V2.6 Pro', description: '小米 MiMo 新版 Pro 模型，适合复杂指令与高质量生成。' },
     { value: 'mimo-v2.6-flash', label: 'MiMo V2.6 Flash', description: '小米 MiMo 新版 Flash 模型，适合快速交互与日常生成。' },
-    {
-        value: 'mimo-v2.5-pro',
-        label: 'MiMo V2.5 Pro',
-        description: '历史型号；官方公告将于北京时间 2026-10-21 10:00 停服，建议改选 MiMo V2.6 Pro。'
-    },
-    {
-        value: 'mimo-v2.5',
-        label: 'MiMo V2.5',
-        description: '历史型号；官方公告将于北京时间 2026-10-21 10:00 停服，建议改选 MiMo V2.6 Flash。'
-    }
 ];
 
 /**
@@ -398,12 +403,12 @@ export const SYSTEM_PROVIDER_OPTION: AIProviderOption = Object.freeze({
         {
             value: 'default',
             label: '默认策略',
-            description: '常规场景保持原有调用顺序，默认倾向使用 MiniMax M3；排位和降级场景使用各自专用策略。'
+            description: '常规场景保持原有调用顺序，排位和降级场景使用各自专用策略。'
         },
         {
             value: 'minimax-m3',
             label: 'MiniMax M3',
-            description: '【推荐】常规默认首选，适合创意写作、角色扮演与多轮聊天。由 Kouri AI 热情赞助。'
+            description: '【推荐】适合创意写作、角色扮演与多轮聊天。由 Kouri AI 热情赞助。'
         },
         {
             value: 'minimax-m2.7',
@@ -439,6 +444,10 @@ export const SYSTEM_PROVIDER_OPTION: AIProviderOption = Object.freeze({
             value: 'glm-5.3',
             label: 'GLM 5.3',
             description: '适合复杂角色、世界设定与高质量长文生成。由 Kouri AI 热情赞助。'
+        },
+        {
+            ...GLM_5_4,
+            description: '适合复杂指令、角色设定与长文本创作。由 Kouri AI 热情赞助。'
         },
         {
             value: 'qwen3.8-flash',
@@ -528,17 +537,10 @@ const OPENCODE_GO_CHAT_COMPLETIONS_WIRE: AiDirectWireEvidence = Object.freeze({
 
 const OPENCODE_ZEN_CHAT_COMPLETIONS_MODEL_IDS: ReadonlySet<string> = new Set([
     'deepseek-v4.1-flash',
-    'deepseek-v4-flash',
-    'deepseek-v4-flash-free',
     'deepseek-v4-pro',
-    'glm-5',
-    'glm-5.1',
-    'glm-5.2',
     'glm-5.3',
     'glm-5.3-flash',
-    'kimi-k2.5',
     'kimi-k2.6',
-    'kimi-k2.7-code',
     'kimi-k3',
     'minimax-m2.7',
     'minimax-m3',
@@ -546,19 +548,12 @@ const OPENCODE_ZEN_CHAT_COMPLETIONS_MODEL_IDS: ReadonlySet<string> = new Set([
 
 const OPENCODE_GO_CHAT_COMPLETIONS_MODEL_IDS: ReadonlySet<string> = new Set([
     'deepseek-v4.1-flash',
-    'deepseek-v4-flash',
     'deepseek-v4-pro',
     'glm-5.3',
     'glm-5.3-flash',
-    'hy4-preview',
-    'hy3',
-    'kimi-k2.6',
-    'kimi-k2.7-code',
     'kimi-k3',
     'mimo-v2.6-pro',
     'mimo-v2.6-flash',
-    'mimo-v2.5',
-    'mimo-v2.5-pro',
 ]);
 
 const markModelsWithDirectWire = (
@@ -639,6 +634,9 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 label: 'Claude Opus 4.8',
                 description: 'Anthropic 旗下旗舰模型，非常适合复杂的专业任务和高级代理。'
             },
+            // 2026-12-12：使用该渠道凭据实测两种模型的短文本生成。
+            GLM_5_4,
+            { value: 'glm-5.3-flash', label: 'GLM-5.3 Flash', description: '智谱 Flash 系列模型，适合快速交互与日常生成。' },
             {
                 value: 'glm-5.3',
                 label: 'GLM-5.3',
@@ -807,6 +805,9 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 label: 'MiniMax M2.5',
                 description: 'MiniMax 面向真实工作场景的模型，擅长办公文档生成与操作、智能体协同，适合多步骤创作任务。'
             },
+            // 2026-12-12：TokenDance /v1/models。
+            GLM_5_4,
+            GLM_5_3_FLASHX,
             {
                 value: 'glm-5.3-flash',
                 label: 'GLM-5.3 Flash',
@@ -1012,21 +1013,13 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 label: 'Agnes 3.0 Flash',
                 description: 'Agnes 新一代文本模型，面向 Agent 工具与高质量通用生成场景。'
             },
+            { value: 'agnes-3.0-pro', label: 'Agnes 3.0 Pro', description: 'Agnes 文本模型，适合复杂指令与内容生成。' },
             {
                 value: 'agnes-2.5-flash',
                 label: 'Agnes 2.5 Flash',
                 description: '由 Sapiens AI 开发的快速高效的语言模型，在代码理解、工程修复、多步骤任务执行，以及复杂推理能力上均有显著提升。'
             },
-            {
-                value: 'agnes-2.0-flash',
-                label: 'Agnes 2.0 Flash',
-                description: '由 Sapiens AI 开发的快速高效的语言模型，专为智能体工作流程、工具使用、编码任务、推理、多轮对话和高频生产应用而设计。'
-            },
-            {
-                value: 'agnes-1.5-flash',
-                label: 'Agnes 1.5 Flash',
-                description: '轻量级、高效的大型语言模型，针对低延迟、高并发和经济高效的部署进行了优化。'
-            },
+            { value: 'agnes-2.5-pro', label: 'Agnes 2.5 Pro', description: 'Agnes 通用文本模型，适合多轮交互与内容生成。' },
         ],
     },
     {
@@ -1046,6 +1039,7 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 description: 'DeepSeek V4 高速轻量模型，适合高频生成、剧情推进与草稿输出。'
             },
             { ...DEEPSEEK_V4_1_FLASH_1017, value: 'deepseek/deepseek-v4.1-flash-1017' },
+            { value: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', description: 'DeepSeek 高速模型，适合日常生成与交互。' },
             { ...KIMI_K3_1_PRO, value: 'moonshotai/kimi-k3.1-pro' },
             { ...QWEN_4_MAX, value: 'qwen/qwen4-max' },
             { ...MINIMAX_M3_1_FLASH, value: 'minimax/minimax-m3.1-flash' },
@@ -1069,6 +1063,9 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 label: 'Kimi K2.5',
                 description: 'Moonshot Kimi 系列模型，适合作为中文创作与长文本任务的备用选择。'
             },
+            // 2026-12-12：七牛 /v1/models 声明这些精确 ID 可用。
+            { ...GLM_5_4, value: 'z-ai/glm-5.4' },
+            { ...GLM_5_3_FLASHX, value: 'z-ai/glm-5.3-flashx' },
             {
                 value: 'z-ai/glm-5.3-flash',
                 label: 'GLM-5.3 Flash',
@@ -1110,7 +1107,7 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 description: '通义千问 3.7 Max，适合中文创作、复杂问答与长文本整理。'
             },
             {
-                value: 'MiniMax/MiniMax-M3',
+                value: 'minimax/minimax-m3',
                 label: 'MiniMax M3',
                 description: 'MiniMax 多模态旗舰模型，支持交错思维链与工具调用，适合复杂 Agent 工作流与长程任务。'
             },
@@ -1180,7 +1177,7 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
             {
                 value: 'gemini-2.5-flash-lite-preview-09-2025',
                 label: 'Gemini 2.5 Flash Lite',
-                description: 'Google 前代旗舰模型系列，性能略逊但速度很快，是魔法少女生成器默认使用的轻量模型。'
+                description: 'Google 前代轻量模型，适合快速响应与日常生成。'
             },
             openAiModelOption('gpt-6.2-astra'),
             openAiModelOption('gpt-6.2-sol'),
@@ -1353,6 +1350,9 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 label: 'Gemini 3.8 Flash（按次）',
                 description: '新一代 Gemini Flash 通道，速度、质量和价格较均衡，近期可用性较好。'
             },
+            openAiModelOption('gpt-6.3-astra', '[ruru2]gpt-6.3-astra'),
+            { value: '[ruru1]glm-5.3-flash', label: 'GLM-5.3 Flash（ruru1）', description: '鹿鹿 ruru1 渠道的 GLM-5.3 Flash。' },
+            { value: '[ruru1]glm-5.3', label: 'GLM-5.3（ruru1）', description: '鹿鹿 ruru1 渠道的 GLM-5.3。' },
             ...Object.values(GEMINI_4).map((model) => ({
                 ...model, value: `[ruru6]${model.value}`, label: `${model.label}（ruru6）`,
             })),
@@ -1490,6 +1490,8 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 label: 'DeepSeek V4.1 Flash 1017',
                 description: 'DeepSeek V4.1 Flash 的 1017 更新版，适合复杂指令、文本创作与分析。'
             },
+            { ...KIMI_K3_1_PRO, value: 'moonshotai/Kimi-K3.1-Pro' },
+            { value: 'Qwen/Qwen4-35B-A3B', label: 'Qwen 4 35B A3B', description: '通义千问轻量模型，适合日常生成与多轮交互。' },
             {
                 value: 'deepseek-ai/DeepSeek-V4-Pro-0813',
                 label: 'DeepSeek V4 Pro 0813',
@@ -1579,6 +1581,9 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 description: 'Gemini 3 系列 Flash 模型，适合日常创作与快速推理。'
             },
             ...Object.values(GEMINI_4),
+            GEMINI_3_7_FLASH,
+            { value: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', description: 'Google Flash 系列模型，适合日常生成与交互。' },
+            { value: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite', description: 'Google 轻量模型，适合快速响应与短文本生成。' },
             {
                 value: 'gemini-3.6-flash',
                 label: 'Gemini 3.6 Flash',
@@ -1595,19 +1600,9 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 description: 'Google 高速轻量模型，适合预算敏感与高并发生成场景。'
             },
             {
-                value: 'gemini-2.5-pro',
-                label: 'Gemini 2.5 Pro',
-                description: 'Google 旗下前代的最先进模型系列，性能很棒棒。'
-            },
-            {
-                value: 'gemini-2.5-flash',
-                label: 'Gemini 2.5 Flash',
-                description: 'Google 前代旗舰模型系列，在性能和价格上十分均衡，也是魔法少女生成器默认使用的模型。'
-            },
-            {
                 value: 'gemini-2.5-flash-lite',
                 label: 'Gemini 2.5 Flash Lite',
-                description: 'Google 前代旗舰模型系列，性能略逊但速度很快，是魔法少女生成器默认使用的轻量模型。'
+                description: 'Google 前代轻量模型；该官方型号目前仅对有既往 Gemini 2.5 用量的用户开放。'
             },
             {
                 value: 'gemma-4-31b-it',
@@ -1782,6 +1777,7 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 description: 'Gemini 3 系列 Flash 模型，适合日常创作与快速推理。'
             },
             ...Object.values(GEMINI_4).map((model) => ({ ...model, value: `google/${model.value}` })),
+            { ...GEMINI_3_7_FLASH, value: 'google/gemini-3.7-flash' },
             {
                 value: 'google/gemini-3.6-flash',
                 label: 'Gemini 3.6 Flash',
@@ -1789,11 +1785,10 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
             },
             { value: 'google/gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro', description: 'Google 的 Gemini 3.1 Pro 预览模型。' },
             { value: 'google/gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', description: 'Google 高速轻量模型，适合预算敏感与高并发生成场景。' },
-            { value: 'google/gemini-2.5-pro', label: 'Gemini 2.5 Pro', description: 'Google 前代旗舰模型系列，综合性能均衡，适合复杂创作与推理。' },
-            { value: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash', description: 'Google 前代旗舰模型系列，在性能和价格上十分均衡，也是魔法少女生成器默认使用的模型。' },
-            { value: 'google/gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite', description: 'Google 前代旗舰模型系列，性能略逊但速度很快，是魔法少女生成器默认使用的轻量模型。' },
+            { value: 'google/gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite', description: 'Google 前代轻量模型，渠道可用性以 OpenRouter 为准。' },
             ...([
-                'gpt-6.2-astra', 'gpt-6.2-astra-pro', 'gpt-6.2-sol', 'gpt-6.2-sol-pro',
+                'gpt-6.2-astra', 'gpt-6.2-astra-pro',
+                'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-sol-pro',
                 'gpt-6.1-sol', 'gpt-6.1-sol-pro', 'gpt-6.1-terra', 'gpt-6.1-terra-pro',
                 'gpt-6-astra', 'gpt-6-astra-pro', 'gpt-6-sol', 'gpt-6-sol-pro', 'gpt-6-luna', 'gpt-6-luna-pro',
                 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.4',
@@ -1807,6 +1802,12 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
             { value: 'anthropic/claude-sonnet-4.6', label: 'Claude Sonnet 4.6', description: 'Anthropic 旗下主力模型之一，写作、推理与长文本表现稳定。' },
             { value: 'x-ai/grok-4.7', label: 'Grok 4.7', description: 'xAI 通用模型，适合创作与问答。' },
             { value: 'x-ai/grok-4.5', label: 'Grok 4.5', description: 'xAI 通用模型，适合头脑风暴、创意发散与快速问答。' },
+            // 2026-12-12：OpenRouter /api/v1/models。
+            { ...GLM_5_4, value: 'z-ai/glm-5.4' },
+            { ...GLM_5_3_FLASHX, value: 'z-ai/glm-5.3-flashx' },
+            { value: 'z-ai/glm-5.3-prime', label: 'GLM-5.3 Prime', description: 'GLM-5.3 系列模型，适合复杂指令与创作任务。' },
+            { value: 'z-ai/glm-5.3-flash', label: 'GLM-5.3 Flash', description: '智谱 Flash 系列模型，适合快速交互与日常生成。' },
+            { value: 'z-ai/glm-5.3', label: 'GLM-5.3', description: '智谱 GLM 系列模型，适合复杂指令与内容生成。' },
             { ...DEEPSEEK_V4_1_FLASH_1017, value: 'deepseek/deepseek-v4.1-flash-1017' },
             { value: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', description: 'DeepSeek 新版 Flash 模型，适合日常生成与复杂指令。' },
             { value: 'deepseek/deepseek-v4-flash', label: 'DeepSeek V4 Flash Preview', description: 'DeepSeek V4 Flash 预览版，百万级上下文，兼顾质量与成本。' },
@@ -1814,7 +1815,7 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
             { value: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro', description: 'DeepSeek V4 的高性能版本，适合需要高精度和复杂推理的任务。' },
             { value: 'qwen/qwen3.8-flash', label: 'Qwen 3.8 Flash', description: '通义千问 Flash 模型，适合快速生成与交互。' },
             { ...QWEN_4_MAX, value: 'qwen/qwen4-max' },
-            { value: 'qwen/qwen3.8-max', label: 'Qwen 3.8 Max', description: '通义千问 3.8 旗舰模型，2.4 万亿参数 MoE，编程与办公能力全面跃升，原生视觉理解，适合长周期自主任务。' },
+            { value: 'qwen/qwen4-35b-a3b', label: 'Qwen 4 35B A3B', description: '通义千问轻量模型，适合日常生成与多轮交互。' },
             { value: 'qwen/qwen3.7-max', label: 'Qwen 3.7 Max', description: '通义千问 3.7 旗舰模型，面向智能体工作负载，编码与长周期自主任务能力强，支持提示缓存。' },
             { value: 'qwen/qwen3.6-plus', label: 'Qwen 3.6 Plus', description: '通义千问 3.6 Plus，混合架构结合线性注意力与 MoE，智能体编码与推理能力突出。' },
             { value: 'moonshotai/kimi-k2.7-code', label: 'Kimi K2.7 Code', description: 'Moonshot 面向编程场景的模型，长上下文指令遵循更可靠，支持文本、图片与视频输入。' },
@@ -1991,6 +1992,8 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 label: 'Gemma 4 31B IT',
                 description: 'Gemma 4 主力档位，在 NVIDIA 通道下可作为高质量开源创作模型。'
             },
+            { ...KIMI_K3_1_PRO, value: 'moonshotai/kimi-k3.1-pro' },
+            { ...MINIMAX_M3_1_FLASH, value: 'minimaxai/minimax-m3.1-flash' },
             {
                 value: 'google/gemma-3-27b-it',
                 label: 'Gemma 3 27B IT',
@@ -2097,11 +2100,9 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
         models: markModelsWithDirectWire(
             [
             { value: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', description: 'DeepSeek 新版 Flash 模型，适合日常生成与复杂指令。' },
-            {
-                value: 'deepseek-v4-flash',
-                label: 'DeepSeek V4 Flash',
-                description: 'DeepSeek V4 Flash，Agent 能力大幅增强，百万级上下文，兼顾质量与成本。'
-            },
+            { value: 'deepseek-v4.1-flash-free', label: 'DeepSeek V4.1 Flash（免费）', description: 'OpenCode Zen 的免费模型，额度与可用性以渠道为准。' },
+            KIMI_K3_1_PRO,
+            openAiModelOption('gpt-6.3-astra'),
             {
                 value: 'deepseek-v4-pro',
                 label: 'DeepSeek V4 Pro',
@@ -2114,39 +2115,14 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 description: '【推荐】智谱超强性价比模型，适用于高并发、低延迟的日常对话与文本生成。'
             },
             {
-                value: 'glm-5.2',
-                label: 'GLM-5.2',
-                description: '智谱开源旗舰模型，支持 1M 无损上下文，编程能力领先，适合复杂长程任务。'
-            },
-            {
-                value: 'glm-5.1',
-                label: 'GLM-5.1',
-                description: '智谱通用模型，综合能力均衡，适合复杂指令、多轮对话与高质量创作。'
-            },
-            {
-                value: 'glm-5',
-                label: 'GLM-5',
-                description: '智谱通用模型，适合中文对话、总结与结构化输出。'
-            },
-            {
                 value: 'kimi-k3',
                 label: 'Kimi K3',
                 description: 'Moonshot 旗舰模型，1M token 上下文，综合智能领先，适合长程编程与端到端知识工作。'
             },
             {
-                value: 'kimi-k2.7-code',
-                label: 'Kimi K2.7 Code',
-                description: 'Moonshot 面向编程场景的模型，长上下文指令遵循更可靠。'
-            },
-            {
                 value: 'kimi-k2.6',
                 label: 'Kimi K2.6',
                 description: 'Moonshot 通用模型，适合中文创作、角色设定、摘要与多轮指令跟随。'
-            },
-            {
-                value: 'kimi-k2.5',
-                label: 'Kimi K2.5',
-                description: 'Moonshot 原生多模态模型，适合中文创作、摘要与多轮指令跟随。'
             },
             {
                 value: 'minimax-m3',
@@ -2162,11 +2138,6 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 value: 'big-pickle',
                 label: 'Big Pickle（免费）',
                 description: 'OpenCode Zen 提供的免费实验模型，处于实验期，不建议发送敏感或私密数据。'
-            },
-            {
-                value: 'deepseek-v4-flash-free',
-                label: 'DeepSeek V4 Flash（免费）',
-                description: 'OpenCode Zen 限时免费的 DeepSeek V4 Flash，适合低成本尝试。'
             },
             ],
             OPENCODE_ZEN_CHAT_COMPLETIONS_MODEL_IDS,
@@ -2186,11 +2157,11 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
         models: markModelsWithDirectWire(
             [
             { value: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', description: 'DeepSeek 新版 Flash 模型，适合日常生成与复杂指令。' },
-            {
-                value: 'deepseek-v4-flash',
-                label: 'DeepSeek V4 Flash',
-                description: 'DeepSeek V4 Flash，Agent 能力大幅增强，百万级上下文，兼顾质量与成本。'
-            },
+            // 旧端点列出这些模型；新模型 Direct wire 仍待该端点核验。
+            GLM_5_4,
+            KIMI_K3_1_PRO,
+            MINIMAX_M3_1_FLASH,
+            QWEN_4_MAX,
             {
                 value: 'deepseek-v4-pro',
                 label: 'DeepSeek V4 Pro',
@@ -2211,23 +2182,7 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
                 label: 'Kimi K3',
                 description: 'Moonshot 旗舰模型，1M token 上下文，综合智能领先，适合长程编程与端到端知识工作。'
             },
-            {
-                value: 'kimi-k2.7-code',
-                label: 'Kimi K2.7 Code',
-                description: 'Moonshot 面向编程场景的模型，长上下文指令遵循更可靠。'
-            },
-            {
-                value: 'kimi-k2.6',
-                label: 'Kimi K2.6',
-                description: 'Moonshot 通用模型，适合中文创作、角色设定、摘要与多轮指令跟随。'
-            },
             ...XIAOMI_MIMO_MODELS,
-            { value: 'hy4-preview', label: '混元 Hy4 Preview', description: '腾讯混元预览模型，适合通用生成与复杂任务。' },
-            {
-                value: 'hy3',
-                label: '混元 Hy3',
-                description: '腾讯混元通用模型，提供多档思考模式，适合复杂任务执行。'
-            },
             ],
             OPENCODE_GO_CHAT_COMPLETIONS_MODEL_IDS,
             OPENCODE_GO_CHAT_COMPLETIONS_WIRE

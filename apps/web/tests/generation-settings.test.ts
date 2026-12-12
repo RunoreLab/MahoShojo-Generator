@@ -10,7 +10,7 @@ import type { UserGenerationOverrides } from '@/lib/ai/generation-settings/types
 const resolve = (overrides: UserGenerationOverrides = {}, opts: { providerId?: string; modelId?: string } = {}) =>
   resolveGenerationSettings({
     providerId: opts.providerId ?? 'google-cloudflare',
-    modelId: opts.modelId ?? 'gemini-2.5-flash',
+    modelId: opts.modelId ?? 'gemini-2.5-flash-lite',
     taskDefaults: { temperature: 0.8, maxOutputTokens: 2048 },
     providerDefaults: { defaultMaxOutputTokens: 4096 },
     userOverrides: overrides,
@@ -31,7 +31,7 @@ describe('resolveGenerationSettings - temperature', () => {
   it('Gemini 2.5 仍支持 temperature（不走 sampling 参数移除规则）', () => {
     const result = resolve(
       { temperature: 0.7 },
-      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash' },
+      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash-lite' },
     );
     expect(result.standardOptions.temperature).toBe(0.7);
     expect(result.diagnostics.omitted).toHaveLength(0);
@@ -76,7 +76,7 @@ describe('resolveGenerationSettings - thinking', () => {
   it('Gemini 2.5：enabled + effort high → thinkingBudget（非 thinkingLevel）', () => {
     const result = resolve(
       { thinking: { mode: 'enabled', effort: 'high' } },
-      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash' },
+      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash-lite' },
     );
     expect(result.providerOptions).toEqual({
       google: { thinkingConfig: { includeThoughts: true, thinkingBudget: 16384 } },
@@ -86,7 +86,7 @@ describe('resolveGenerationSettings - thinking', () => {
   it('Gemini 2.5：default（跟随模型默认）回流 reasoning', () => {
     const result = resolve(
       { thinking: { mode: 'default' } },
-      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash' },
+      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash-lite' },
     );
     expect(result.providerOptions).toEqual({
       google: { thinkingConfig: { includeThoughts: true } },
@@ -96,7 +96,7 @@ describe('resolveGenerationSettings - thinking', () => {
   it('Gemini 2.5：disabled 发送 thinkingBudget:0 真正关闭（而非不发送）', () => {
     const result = resolve(
       { thinking: { mode: 'disabled' } },
-      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash' },
+      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash-lite' },
     );
     expect(result.providerOptions).toEqual({
       google: { thinkingConfig: { thinkingBudget: 0 } },
@@ -157,19 +157,19 @@ describe('getModelGenerationCapabilities', () => {
   });
 
   it('key 必须区分 providerId + modelId（不因 modelId 相同而混用）', () => {
-    const google = getModelGenerationCapabilities('google-cloudflare', 'gemini-2.5-flash');
-    const elsewhere = getModelGenerationCapabilities('openai', 'gemini-2.5-flash');
+    const google = getModelGenerationCapabilities('google-cloudflare', 'gemini-2.5-flash-lite');
+    const elsewhere = getModelGenerationCapabilities('openai', 'gemini-2.5-flash-lite');
     expect(google.thinking.adapter).toBe('google-thinking-budget');
     expect(elsewhere.thinking.adapter).toBe('unknown');
   });
 
-  it('Gemini 2.5 Flash 的 maxOutputTokens 上限为 65536（而非 1_000_000）', () => {
-    const caps = getModelGenerationCapabilities('google-cloudflare', 'gemini-2.5-flash');
+  it('Gemini 2.5 Flash-Lite 的 maxOutputTokens 上限为 65536（而非 1_000_000）', () => {
+    const caps = getModelGenerationCapabilities('google-cloudflare', 'gemini-2.5-flash-lite');
     expect(caps.maxOutputTokens.max).toBe(65_536);
   });
 
-  it('Gemini 2.5 Flash 不登记 xhigh 之外的越界档位（max 不开放）', () => {
-    const caps = getModelGenerationCapabilities('google-cloudflare', 'gemini-2.5-flash');
+  it('Gemini 2.5 Flash-Lite 不登记 xhigh 之外的越界档位（max 不开放）', () => {
+    const caps = getModelGenerationCapabilities('google-cloudflare', 'gemini-2.5-flash-lite');
     expect(caps.thinking.efforts).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh']);
   });
 
@@ -190,8 +190,6 @@ describe('getModelGenerationCapabilities', () => {
 
 describe('capability ↔ catalog 一致性：registry 声称支持的预置模型应能在 catalog 找到', () => {
   const registered = [
-    ['google-cloudflare', 'gemini-2.5-flash'],
-    ['google-cloudflare', 'gemini-2.5-pro'],
     ['google-cloudflare', 'gemini-2.5-flash-lite'],
     ['google-cloudflare', 'gemini-3.6-flash'],
     ['google-cloudflare', 'gemini-3.5-flash-lite'],
@@ -233,7 +231,7 @@ describe('Gemini 2.5 Flash 硬限制：非法参数不得被发送', () => {
   it('maxOutputTokens = 100000（> 65536）被 clamp 到 65536', () => {
     const result = resolve(
       { maxOutputTokens: 100_000 },
-      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash' },
+      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash-lite' },
     );
     expect(result.standardOptions.maxOutputTokens).toBe(65_536);
   });
@@ -243,7 +241,7 @@ describe('Gemini 2.5 Flash 硬限制：非法参数不得被发送', () => {
     for (const effort of efforts) {
       const result = resolve(
         { thinking: { mode: 'enabled', effort } },
-        { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash' },
+        { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash-lite' },
       );
       const budget = (result.providerOptions?.google as { thinkingConfig?: { thinkingBudget?: number } })
         ?.thinkingConfig?.thinkingBudget;
@@ -254,7 +252,7 @@ describe('Gemini 2.5 Flash 硬限制：非法参数不得被发送', () => {
   it('能力上限小于用户输入时强约束（temperature 同理被 clamp）', () => {
     const result = resolve(
       { temperature: 3 },
-      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash' },
+      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash-lite' },
     );
     expect(result.standardOptions.temperature).toBe(2);
   });
@@ -349,7 +347,7 @@ describe('AI SDK options 展开约定（providerOptions 需包在 providerOption
   it('resolver 输出按调用点约定展开后 providerOptions 位于顶层', () => {
     const resolved = resolve(
       { thinking: { mode: 'enabled', effort: 'high' } },
-      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash' },
+      { providerId: 'google-cloudflare', modelId: 'gemini-2.5-flash-lite' },
     );
     const callArgs = {
       ...resolved.standardOptions,

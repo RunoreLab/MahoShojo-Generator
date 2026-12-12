@@ -1,5 +1,6 @@
 // 共用展示文案。可选范围与实际请求的模型 ID 由各渠道提供。
 export const OPENAI_MODEL_INFO = {
+  'gpt-6.3-astra': { label: 'GPT-6.3 Astra', description: '高能力旗舰模型，适合复杂推理、长篇创作与多步规划。' },
   'gpt-6.2-astra': { label: 'GPT-6.2 Astra', description: '高能力旗舰模型，适合需要严密推理、长篇创作或多步规划的任务。' },
   'gpt-6.2-astra-pro': { label: 'GPT-6.2 Astra Pro', description: 'Astra 的高推理投入版本，适合质量优先的高难度任务。' },
   'gpt-6.2-sol': { label: 'GPT-6.2 Sol', description: '兼顾质量与效率，适合多步推理、长文本写作和日常创作。' },
