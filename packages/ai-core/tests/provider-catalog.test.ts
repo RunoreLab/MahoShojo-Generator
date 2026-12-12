@@ -561,13 +561,20 @@ describe('Google 官方端点双面：原生 baseUrl 与 OpenAI-compat Direct �
   });
 });
 
-it('STA1N 保留完整 23 个 served IDs，不归一化前缀或大小写', () => {
+it('STA1N 保留渠道前缀、大小写与 Gemini 4 抗截断型号的完整后缀', () => {
   const preset = findAiProviderPreset('sta1n')!;
   const models = [
-    '[次][抗截断]gemini-3.1-pro-thinking',
-    '[次][抗截断]gemini-3.6-flash-thinking',
-    '[次][抗截断]gemini-3.7-flash-thinking',
     '[次][抗截断]gemini-3.8-flash-thinking',
+    '[次][抗截断]gemini-3.8-flash',
+    '[次][抗截断]gemini-3.6-flash',
+    '[次][抗截断]gemini-4-hydrogen-low',
+    '[次][抗截断]gemini-4-hydrogen-high',
+    '[次][抗截断]gemini-4-neon-low',
+    '[次][抗截断]gemini-4-neon-high',
+    '[次][抗截断]gemini-4-argon-low',
+    '[次][抗截断]gemini-4-argon-high',
+    '[次][抗截断]gemini-4-carbon-low',
+    '[次][抗截断]gemini-4-carbon-high',
     '[次][AN]gemini-3.1-pro-thinking',
     '[次][AN]gemini-3.5-flash-lite',
     '[公益]Gemini',
@@ -590,6 +597,10 @@ it('STA1N 保留完整 23 个 served IDs，不归一化前缀或大小写', () =
   ];
   expect(preset.baseUrl).toBe('https://sta1n.ai/v1');
   expect(resolveAiPresetModelDirectBaseUrl(preset, 'custom-model')).toBe(preset.baseUrl);
+  // 曾保存的旧型号仍按原值发送，不将其静默改为新的按次计费型号。
+  for (const modelId of ['[次][抗截断]gemini-3.1-pro-thinking', '[次][抗截断]gemini-3.6-flash-thinking', '[次][抗截断]gemini-3.7-flash-thinking']) {
+    expect(resolveAIProviderModel(preset, modelId)).toEqual({ modelId, isCustom: true });
+  }
   expect(preset.models.map((model) => model.value)).toEqual(models);
   expect(preset.structuredOutput).toBe('text-json');
   for (const modelId of models) {

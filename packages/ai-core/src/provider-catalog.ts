@@ -2202,10 +2202,23 @@ export const AI_PROVIDER_PRESETS: readonly AiProviderPreset[] = Object.freeze([
         // 不从模型名称推导 thinking 参数，也不在生成失败后向旧域名重发。
         direct: { adapter: 'openai-compatible', sourceUrl: 'https://sta1n.ai/api/status', reviewedAt: '2026-12-12' },
         models: [
-            { value: '[次][抗截断]gemini-3.1-pro-thinking', label: '[次][抗截断]gemini-3.1-pro-thinking', description: '供应商原始模型 ID；渠道标签不代表本项目对价格、协议或输出行为的保证。' },
-            { value: '[次][抗截断]gemini-3.6-flash-thinking', label: '[次][抗截断]gemini-3.6-flash-thinking', description: '供应商原始模型 ID；渠道标签不代表本项目对价格、协议或输出行为的保证。' },
-            { value: '[次][抗截断]gemini-3.7-flash-thinking', label: '[次][抗截断]gemini-3.7-flash-thinking', description: '供应商原始模型 ID；渠道标签不代表本项目对价格、协议或输出行为的保证。' },
-            { value: '[次][抗截断]gemini-3.8-flash-thinking', label: '[次][抗截断]gemini-3.8-flash-thinking', description: '供应商原始模型 ID；渠道标签不代表本项目对价格、协议或输出行为的保证。' },
+            // 2026-12-12 按 /v1/models 与 /api/pricing 核对。high/low 是 ID 的一部分。
+            ...[
+                '[次][抗截断]gemini-3.8-flash-thinking',
+                '[次][抗截断]gemini-3.8-flash',
+                '[次][抗截断]gemini-3.6-flash',
+                '[次][抗截断]gemini-4-hydrogen-low',
+                '[次][抗截断]gemini-4-hydrogen-high',
+                '[次][抗截断]gemini-4-neon-low',
+                '[次][抗截断]gemini-4-neon-high',
+                '[次][抗截断]gemini-4-argon-low',
+                '[次][抗截断]gemini-4-argon-high',
+                '[次][抗截断]gemini-4-carbon-low',
+                '[次][抗截断]gemini-4-carbon-high',
+            ].map((value) => ({
+                value, label: value,
+                description: '按次计费。抗截断为供应商提供的渠道标签，实际价格与输出以平台为准。',
+            })),
             { value: '[次][AN]gemini-3.1-pro-thinking', label: '[次][AN]gemini-3.1-pro-thinking', description: '供应商原始模型 ID；渠道标签不代表本项目对价格、协议或输出行为的保证。' },
             { value: '[次][AN]gemini-3.5-flash-lite', label: '[次][AN]gemini-3.5-flash-lite', description: '供应商原始模型 ID；渠道标签不代表本项目对价格、协议或输出行为的保证。' },
             { value: '[公益]Gemini', label: '[公益]Gemini', description: '供应商原始模型 ID；渠道标签不代表本项目对价格、协议或输出行为的保证。' },

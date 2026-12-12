@@ -1961,19 +1961,47 @@
     "adapter": "openai-compatible",
     "models": [
       {
-        "id": "[次][抗截断]gemini-3.1-pro-thinking",
-        "adapter": null
-      },
-      {
-        "id": "[次][抗截断]gemini-3.6-flash-thinking",
-        "adapter": null
-      },
-      {
-        "id": "[次][抗截断]gemini-3.7-flash-thinking",
-        "adapter": null
-      },
-      {
         "id": "[次][抗截断]gemini-3.8-flash-thinking",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-3.8-flash",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-3.6-flash",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-4-hydrogen-low",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-4-hydrogen-high",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-4-neon-low",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-4-neon-high",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-4-argon-low",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-4-argon-high",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-4-carbon-low",
+        "adapter": null
+      },
+      {
+        "id": "[次][抗截断]gemini-4-carbon-high",
         "adapter": null
       },
       {

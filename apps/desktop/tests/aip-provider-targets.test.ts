@@ -175,17 +175,21 @@ describe('AIP target identity and migration', () => {
     expect(target.profile).toBeNull();
   });
 
-  it('retains a removed ModelScope preset model when restoring a saved selection', () => {
-    const modelId = 'moonshotai/Kimi-K2.5';
+  it.each([
+    ['modelscope', 'moonshotai/Kimi-K2.5'],
+    ['sta1n', '[次][抗截断]gemini-3.1-pro-thinking'],
+    ['sta1n', '[次][抗截断]gemini-4-neon-high'],
+  ])('恢复 %s 目录变更前保存的型号 %s 和参数', (providerId, modelId) => {
+    const overrides = { temperature: 0.7 };
     const overlay = parseDesktopAiConfigOverlay(JSON.stringify({
       version: 5,
-      selection: { executionPreference: 'client', clientTarget: { kind: 'preset', providerId: 'modelscope' }, serverTarget: { kind: 'system' } },
+      selection: { executionPreference: 'client', clientTarget: { kind: 'preset', providerId }, serverTarget: { kind: 'system' } },
       hiddenPresetIds: [], generationOverrides: {}, modelsByProfileId: {},
-      presetsByProviderId: { modelscope: { selectedModelId: modelId, generationOverrides: {} } },
+      presetsByProviderId: { [providerId]: { selectedModelId: modelId, generationOverrides: { [modelId]: overrides } } },
     }));
     const target = resolveDesktopAiTarget(overlay.selection, [], {}, {}, overlay.presetsByProviderId);
-    expect(target).toMatchObject({ modelId, mode: 'direct-remote', unavailableReason: null });
-    expect(target.availableModelIds).toContain(modelId);
+    expect(target).toMatchObject({ modelId, mode: 'direct-remote', unavailableReason: null, generationOverrides: overrides });
+    expect(target.availableModelIds.filter((id) => id === modelId)).toHaveLength(1);
   });
 });
 
