@@ -463,6 +463,7 @@ async function generateWithStreamAIUsing(
                     mode: streamReadTimeoutMode,
                     idleTimeoutMs: effectiveFirstChunkTimeoutMs,
                     totalTimeoutMs: configuredTotalTimeoutMs,
+                    totalTimeoutMode: 'soft',
                     onTimeout: handleUpstreamTimeout,
                     onSoftTimeout: (event) => {
                         log.warn('上游首包 fullStream 软超时（仅提示，不切断）', {
@@ -479,6 +480,7 @@ async function generateWithStreamAIUsing(
                     mode: streamReadTimeoutMode,
                     idleTimeoutMs: configuredIdleTimeoutMs,
                     totalTimeoutMs: configuredTotalTimeoutMs,
+                    totalTimeoutMode: 'soft',
                     onTimeout: handleUpstreamTimeout,
                     onSoftTimeout: (event) => {
                         log.warn('上游 fullStream 软超时（仅提示，不切断）', {

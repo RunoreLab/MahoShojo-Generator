@@ -50,6 +50,28 @@ describe('stream/reasoning-sse', () => {
     expect(sseRaw).toContain('event: done');
   });
 
+  test('持续推理超过十分钟后仍能桥接正文和结束事件', async () => {
+    vi.useFakeTimers();
+    try {
+      const bridge = createReasoningSseBridge('长推理');
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      const source = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+      const body = bridge.toResponse(new Response(source)).text();
+      for (let i = 0; i < 4; i++) {
+        await vi.advanceTimersByTimeAsync(160_000);
+        bridge.onReasoningEvent({ type: 'reasoning-delta', text: '思考' });
+      }
+      controller.enqueue(new TextEncoder().encode('延迟正文'));
+      controller.close();
+      const sse = await body;
+      expect(sse).toContain('延迟正文');
+      expect(sse).toContain('event: done');
+      expect(sse).not.toContain('event: error');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('正文延迟时，reasoning 事件可先于 markdown 输出', async () => {
     const bridge = createReasoningSseBridge('延迟正文测试');
     bridge.onReasoningEvent({ type: 'reasoning-start' });

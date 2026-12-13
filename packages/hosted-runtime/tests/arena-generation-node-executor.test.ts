@@ -1223,17 +1223,30 @@ describe('Node Arena generation executor', () => {
       expect(fetch).toHaveBeenCalledOnce();
     });
 
-    it('生成期间持续收到内容仍受 600 秒总上限约束', async () => {
-      const { fetch, sendText, terminal, upstreamSignal } = await start();
+    it.each([system, byok])('$providerId 持续输出超过 600 秒仍可完成且只请求一次', async (provider) => {
+      const { fetch, sendText, terminal, upstreamSignal } = await start(provider);
       await vi.advanceTimersByTimeAsync(180_000);
       sendText('战报开头。');
       await vi.advanceTimersByTimeAsync(240_000);
       sendText('战报续写。');
-      await vi.advanceTimersByTimeAsync(179_999);
+      await vi.advanceTimersByTimeAsync(180_001);
+      expect(upstreamSignal.aborted).toBe(false);
+      sendText('战报结尾。', true);
+      await expect(terminal).resolves.toMatchObject({ status: 'completed' });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('总时长提醒不重置空闲期限，最后一次输出后 300 秒中止上游', async () => {
+      const { fetch, sendText, terminal, upstreamSignal } = await start(byok);
+      await vi.advanceTimersByTimeAsync(180_000);
+      sendText('战报开头。');
+      await vi.advanceTimersByTimeAsync(240_000);
+      sendText('战报续写。');
+      await vi.advanceTimersByTimeAsync(299_999);
       expect(upstreamSignal.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       await expect(terminal).resolves.toMatchObject({ status: 'failed', code: 'AI_UPSTREAM_TIMEOUT' });
-      expect(upstreamSignal.reason).toMatchObject({ kind: 'total', timeoutMs: 600_000 });
+      expect(upstreamSignal.reason).toMatchObject({ kind: 'idle', timeoutMs: 300_000 });
       expect(fetch).toHaveBeenCalledOnce();
     });
 

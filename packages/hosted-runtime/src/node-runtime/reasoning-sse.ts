@@ -9,7 +9,6 @@ import { normalizeUsage } from './usage';
 import {
   createStreamReadWithTimeout,
   STREAM_READ_IDLE_TIMEOUT_MS,
-  STREAM_READ_TOTAL_TIMEOUT_MS,
 } from './stream-timeout';
 
 type RuntimeHeadersInit = ConstructorParameters<typeof Headers>[0];
@@ -168,7 +167,7 @@ export const createReasoningSseBridge = (label?: string): ReasoningSseBridge => 
     const readWithTimeout = createStreamReadWithTimeout({
       label: label ?? '通用流式 reasoning SSE',
       idleTimeoutMs: STREAM_READ_IDLE_TIMEOUT_MS,
-      totalTimeoutMs: STREAM_READ_TOTAL_TIMEOUT_MS,
+      // 总时长提醒由上游和客户端负责，桥接层只负责检测空闲。
       getLastActivityAtMs: () => lastReasoningActivityAtMs,
       onTimeout: () => {
         try {

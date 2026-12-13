@@ -290,6 +290,34 @@ describe('raw stream empty-output terminal', () => {
     }
   });
 
+  it('上游持续输出跨过总时长后仍可完成，且不触发重试', async () => {
+    vi.useFakeTimers();
+    try {
+      let controller!: ReadableStreamDefaultController;
+      mocks.streamText.mockReturnValueOnce({
+        fullStream: new ReadableStream({ start(value) { controller = value; } }),
+        usage: Promise.resolve({}),
+        finishReason: Promise.resolve('stop'),
+      });
+      const { createNodeRawStreamAiRuntime } = await import('../src/node-runtime');
+      const runtime = createNodeRawStreamAiRuntime({
+        providers: [provider], streamReadIdleTimeoutMs: 300_000, streamReadTotalTimeoutMs: 600_000,
+      });
+      controller.enqueue({ type: 'text-delta', text: '开始' });
+      const result = await runtime.generateWithStreamAI({ prompt: 'long' }, { streamReadTimeoutMode: 'hard' });
+      const body = result.response.text();
+      for (const delay of [200_000, 200_000, 199_972, 100]) {
+        await vi.advanceTimersByTimeAsync(delay);
+        controller.enqueue({ type: 'text-delta', text: '正文' });
+      }
+      controller.close();
+      await expect(body).resolves.toBe('开始正文正文正文正文');
+      expect(mocks.streamText).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('首包挂起超过 streamFirstChunkTimeoutMs 时主动中止上游信号并报 timeout', async () => {
     vi.useFakeTimers();
     const terminals: unknown[] = [];
