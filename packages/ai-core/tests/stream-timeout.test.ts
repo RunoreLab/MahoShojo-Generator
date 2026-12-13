@@ -114,6 +114,29 @@ describe('stream timeout shared contract', () => {
     await reader.cancel();
   });
 
+  it('总时长只提醒一次，跨过阈值仍能读取正文，随后空闲仍硬超时', async () => {
+    const stream = createPendingStream();
+    const onSoftTimeout = vi.fn();
+    const onTimeout = vi.fn();
+    const read = createStreamReadWithTimeout({
+      idleTimeoutMs: 300_000, totalTimeoutMs: 600_000, totalTimeoutMode: 'soft', onSoftTimeout, onTimeout,
+    });
+    for (const delay of [200_000, 200_000, 199_972, 100, 200_000]) {
+      const pending = read(stream.reader);
+      await vi.advanceTimersByTimeAsync(delay);
+      stream.controller.enqueue('正文');
+      expect(await pending).toEqual({ done: false, value: '正文' });
+    }
+    expect(onSoftTimeout).toHaveBeenCalledExactlyOnceWith({ kind: 'total', timeoutMs: 600_000, elapsedMs: 600_000 });
+    expect(onTimeout).not.toHaveBeenCalled();
+    const rejection = expect(read(stream.reader)).rejects.toMatchObject({ kind: 'idle' });
+    await vi.advanceTimersByTimeAsync(300_000);
+    await rejection;
+    expect(onTimeout).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await stream.reader.cancel();
+  });
+
   it('soft mode still observes idle after the total alert', async () => {
     const stream = createPendingStream();
     const events: StreamSoftTimeoutEvent[] = [];

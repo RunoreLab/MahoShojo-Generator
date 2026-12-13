@@ -40,6 +40,8 @@ export type CreateStreamReadWithTimeoutOptions = {
    * soft：超时后仅调用 onSoftTimeout，继续等待 reader.read()，不主动切断。
    */
   mode?: StreamReadTimeoutMode;
+  /** 单独指定总时长策略，未指定时沿用 mode。 */
+  totalTimeoutMode?: StreamReadTimeoutMode;
   // eslint-disable-next-line no-unused-vars -- 保留旧 API 的类型参数名，无运行时绑定。
   onTimeout?: (_error: StreamReadTimeoutError) => void;
   // eslint-disable-next-line no-unused-vars -- 保留旧 API 的类型参数名，无运行时绑定。
@@ -57,6 +59,7 @@ export function buildStreamSoftTimeoutMessage(event: Pick<StreamSoftTimeoutEvent
 
 export function createStreamReadWithTimeout(options: CreateStreamReadWithTimeoutOptions) {
   const mode: StreamReadTimeoutMode = options.mode === 'soft' ? 'soft' : 'hard';
+  const totalMode = options.totalTimeoutMode ?? mode;
   const startedAtMs = Date.now();
   const deadlineAtMs = typeof options.totalTimeoutMs === 'number' ? startedAtMs + Math.max(0, options.totalTimeoutMs) : null;
   // soft 提示去重：同一 reader 生命周期内 total 只提示一次；idle 在重新有活动后可再次提示。
@@ -96,117 +99,50 @@ export function createStreamReadWithTimeout(options: CreateStreamReadWithTimeout
   ): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<T>['read']>>> {
     const readStartedAtMs = Date.now();
 
-    if (mode === 'hard' && deadlineAtMs != null) {
-      const remaining = deadlineAtMs - readStartedAtMs;
-      if (remaining <= 0) {
+    if (deadlineAtMs != null && readStartedAtMs >= deadlineAtMs) {
+      if (totalMode === 'hard') {
         const error = createHardTimeoutError('total', options.totalTimeoutMs ?? 0);
         options.onTimeout?.(error);
         throw error;
       }
-    }
-
-    if (mode === 'soft' && deadlineAtMs != null && readStartedAtMs >= deadlineAtMs) {
       notifySoftTimeout('total', options.totalTimeoutMs ?? 0);
     }
 
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     const readPromise = reader.read();
-
-    if (mode === 'soft') {
-      // soft：不与 read race 切断；仅在后台定时观察，超时只提示。
-      // total 已触发时仍继续监测 idle（内容长期无更新时也需要提示）。
-      const scheduleSoftWatch = () => {
-        const now = Date.now();
-        const lastActivityAtMs = Math.max(readStartedAtMs, resolveLastActivityAtMs() ?? 0);
-        const idleDeadlineAtMs = lastActivityAtMs + options.idleTimeoutMs;
-
-        let nextCheckAtMs = idleDeadlineAtMs;
-        if (deadlineAtMs != null && !totalSoftNotified) {
-          nextCheckAtMs = Math.min(nextCheckAtMs, deadlineAtMs);
-        }
-        // total 已提示且 idle 也已提示时无需再 watch
-        if (totalSoftNotified && idleSoftNotified) {
-          return;
-        }
-        // 若 total 已提示，仍盯 idle；若 idle 已提示但 total 未到，只盯 total
-        if (idleSoftNotified && deadlineAtMs != null && !totalSoftNotified) {
-          nextCheckAtMs = deadlineAtMs;
-        } else if (idleSoftNotified && (deadlineAtMs == null || totalSoftNotified)) {
-          return;
-        }
-
-        const delayMs = Math.max(1, nextCheckAtMs - now);
-
-        timeoutId = setTimeout(() => {
-          const firedAtMs = Date.now();
-
-          if (deadlineAtMs != null && firedAtMs >= deadlineAtMs) {
-            notifySoftTimeout('total', options.totalTimeoutMs ?? 0);
-          }
-
-          const latestActivityAtMs = Math.max(readStartedAtMs, resolveLastActivityAtMs() ?? 0);
-          if (latestActivityAtMs + options.idleTimeoutMs <= firedAtMs) {
-            notifySoftTimeout('idle', options.idleTimeoutMs);
-            // idle 已提示后，仅在 total 尚未提示时继续盯 total
-            if (deadlineAtMs == null || totalSoftNotified) {
-              timeoutId = null;
-              return;
-            }
-          } else {
-            // 有新活动时允许再次提示 idle
-            idleSoftNotified = false;
-          }
-
-          scheduleSoftWatch();
-        }, delayMs);
-      };
-
-      scheduleSoftWatch();
-
-      try {
-        return await readPromise;
-      } finally {
-        if (timeoutId != null) clearTimeout(timeoutId);
-      }
-    }
-
     const timeoutPromise = new Promise<never>((_, reject) => {
-      const rejectHardTimeout = (kind: StreamReadTimeoutKind, timeoutMs: number) => {
+      const fail = (kind: StreamReadTimeoutKind, timeoutMs: number) => {
         const error = createHardTimeoutError(kind, timeoutMs);
         reject(error);
         options.onTimeout?.(error);
       };
 
-      const scheduleTimeout = () => {
+      const schedule = () => {
         const now = Date.now();
-        if (deadlineAtMs != null && now >= deadlineAtMs) {
-          rejectHardTimeout('total', options.totalTimeoutMs ?? 0);
-          return;
-        }
-
-        const lastActivityAtMs = Math.max(readStartedAtMs, resolveLastActivityAtMs() ?? 0);
-        const idleDeadlineAtMs = lastActivityAtMs + options.idleTimeoutMs;
-        const nextDeadlineAtMs = deadlineAtMs == null ? idleDeadlineAtMs : Math.min(idleDeadlineAtMs, deadlineAtMs);
-        const delayMs = Math.max(1, nextDeadlineAtMs - now);
-
+        const activity = Math.max(readStartedAtMs, resolveLastActivityAtMs() ?? 0);
+        const idleAt = activity + options.idleTimeoutMs;
+        if (idleAt > now) idleSoftNotified = false;
+        const nextAt = Math.min(
+          idleSoftNotified ? Infinity : idleAt,
+          deadlineAtMs == null || totalSoftNotified ? Infinity : deadlineAtMs,
+        );
+        if (!Number.isFinite(nextAt)) return;
         timeoutId = setTimeout(() => {
-          const firedAtMs = Date.now();
-          if (deadlineAtMs != null && firedAtMs >= deadlineAtMs) {
-            rejectHardTimeout('total', options.totalTimeoutMs ?? 0);
-            return;
+          const firedAt = Date.now();
+          if (deadlineAtMs != null && !totalSoftNotified && firedAt >= deadlineAtMs) {
+            if (totalMode === 'hard') return fail('total', options.totalTimeoutMs ?? 0);
+            notifySoftTimeout('total', options.totalTimeoutMs ?? 0);
           }
-
-          const latestActivityAtMs = Math.max(readStartedAtMs, resolveLastActivityAtMs() ?? 0);
-          if (latestActivityAtMs + options.idleTimeoutMs > firedAtMs) {
-            scheduleTimeout();
-            return;
+          // 总时长提醒不能延长空闲期限。推理等外部活动仍可刷新空闲计时。
+          const latestActivity = Math.max(readStartedAtMs, resolveLastActivityAtMs() ?? 0);
+          if (latestActivity + options.idleTimeoutMs <= firedAt) {
+            if (mode === 'hard') return fail('idle', options.idleTimeoutMs);
+            notifySoftTimeout('idle', options.idleTimeoutMs);
           }
-
-          rejectHardTimeout('idle', options.idleTimeoutMs);
-        }, delayMs);
+          schedule();
+        }, Math.max(1, nextAt - now));
       };
-
-      scheduleTimeout();
+      schedule();
     });
 
     try {
