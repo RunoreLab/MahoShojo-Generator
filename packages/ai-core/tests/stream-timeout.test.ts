@@ -31,7 +31,7 @@ describe('stream timeout shared contract', () => {
     expect(DEFAULT_STREAM_READ_TOTAL_TIMEOUT_MS).toBe(600_000);
     for (const [kind, timeoutMs, soft, hard] of [
       ['idle', 300_000, '已超过 300 秒仍未收到新内容，建议手动终止后重试。', '流式读取超时：300s 内未收到新内容，已终止。请重试。'],
-      ['total', 600_000, '已超过 600 秒仍未结束生成，建议手动终止后重试。', '流式生成超时：超过 600s 仍未结束，已终止。请重试。'],
+      ['total', 600_000, '已超过 600 秒仍未结束生成，系统会继续等待。', '流式生成超时：超过 600s 仍未结束，已终止。请重试。'],
     ] as const) {
       const timeoutKind: StreamReadTimeoutKind = kind;
       expect(buildStreamSoftTimeoutMessage({ kind: timeoutKind, timeoutMs })).toBe(soft);

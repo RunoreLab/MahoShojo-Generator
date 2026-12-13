@@ -193,7 +193,7 @@ describe('stream timeout', () => {
       '已超过 300 秒仍未收到新内容，建议手动终止后重试。'
     );
     expect(buildStreamSoftTimeoutMessage({ kind: 'total', timeoutMs: 600_000 })).toBe(
-      '已超过 600 秒仍未结束生成，建议手动终止后重试。'
+      '已超过 600 秒仍未结束生成，系统会继续等待。'
     );
   });
 

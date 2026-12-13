@@ -407,6 +407,7 @@ export const ScenarioPage: React.FC = () => {
           throw new Error('流式控制器初始化失败');
         }
         const { text: markdown, outputSafetyStatus, wasAborted, abortReason } = await readSafeTextAndReasoningStreamFromResponse(response, {
+          onTimeoutNotice: setStreamNotice,
           abortController: controller,
           label: '情景卡（流式）',
           onText: (text) => {

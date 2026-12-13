@@ -533,6 +533,7 @@ export function TavernImportPanel({ onBusyChange }: { onBusyChange?: (busy: bool
           }
 
           const { text: markdown, outputSafetyStatus, wasAborted, abortReason } = await readSafeTextAndReasoningStreamFromResponse(response, {
+            onTimeoutNotice: setStreamNotice,
             abortController: streamController,
             label: '酒馆导入（流式）',
             onText: (text) => {

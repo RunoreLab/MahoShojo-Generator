@@ -1797,6 +1797,7 @@ export const CreatorPage: React.FC = () => {
           throw new Error('流式控制器初始化失败');
         }
         const { text: markdown, outputSafetyStatus, wasAborted, abortReason } = await readSafeTextAndReasoningStreamFromResponse(response, {
+          onTimeoutNotice: setStreamNotice,
           abortController: controller,
           label: creatorTemplate === 'general-scenario' ? '通用情景卡（流式）' : '通用角色卡（流式）',
           onText: (text) => {

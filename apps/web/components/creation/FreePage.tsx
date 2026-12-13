@@ -449,6 +449,7 @@ export function FreePage() {
           throw new Error('流式控制器初始化失败');
         }
         const { text: markdown, outputSafetyStatus, wasAborted, abortReason } = await readSafeTextAndReasoningStreamFromResponse(response, {
+          onTimeoutNotice: setStreamNotice,
           abortController: controller,
           label: '自由生成（流式）',
           onText: (text) => {

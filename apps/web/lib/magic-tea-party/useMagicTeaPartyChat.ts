@@ -29,6 +29,7 @@ import {
   isMagicTeaPartyTotalOverflow,
   resolveMagicTeaPartyMessageCharLimit,
 } from '@/lib/magic-tea-party/message-limits';
+import { buildStreamSoftTimeoutMessage, type StreamSoftTimeoutEvent } from '@/lib/stream/timeout';
 import { extractMagicTeaPartyNoticesFromMarkdown } from '@/lib/magic-tea-party/notice';
 import { buildMagicTeaPartyMainPrompt, buildWorldbookText } from '@/lib/magic-tea-party/prompts';
 import { getMagicTeaPartyPreset } from '@/lib/magic-tea-party/presets';
@@ -153,6 +154,13 @@ export type UseMagicTeaPartyChatResult = {
   saveSummary: (patch: MagicTeaPartySummaryPatch) => Promise<boolean>;
   cancelSummary: () => void;
 };
+
+const streamTimeoutNotice = (event: StreamSoftTimeoutEvent): MagicTeaPartyNotice => ({
+  type: 'notice',
+  level: 'info',
+  code: 'stream_duration',
+  message: buildStreamSoftTimeoutMessage(event),
+});
 
 export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseMagicTeaPartyChatResult {
   const generationApiIntentLatch = useGenerationApiIntentLatch();
@@ -615,6 +623,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         }
 
         const { text: streamedText } = await readTextAndReasoningStreamFromResponse(response, {
+          onSoftTimeout: (event) => { if (!controller.signal.aborted) emitNotices([streamTimeoutNotice(event)]); },
           label: '魔法茶会选项',
           onText: (accumulated) => {
             safety.ingest(accumulated);
@@ -1149,6 +1158,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         setMessages((prev) => prev.map((m) => (m.id === params.assistantMessageId ? { ...m, content: '', status: 'streaming' } : m)));
 
         const { text: streamedText } = await readTextAndReasoningStreamFromResponse(response, {
+          onSoftTimeout: (event) => { if (canPreview()) emitNotices([streamTimeoutNotice(event)]); },
           label: '魔法茶会',
           onEvent: (event, payload) => {
             if (event !== 'tea_completion') return;
@@ -1947,6 +1957,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       }
 
       const { text: streamedText } = await readTextAndReasoningStreamFromResponse(response, {
+        onSoftTimeout: (event) => { if (canPreview()) emitNotices([streamTimeoutNotice(event)]); },
         label: '魔法茶会选项',
         onText: (accumulated) => {
           safety.ingest(accumulated);

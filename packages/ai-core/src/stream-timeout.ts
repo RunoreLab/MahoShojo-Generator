@@ -54,7 +54,7 @@ export function buildStreamSoftTimeoutMessage(event: Pick<StreamSoftTimeoutEvent
   if (event.kind === 'idle') {
     return `已超过 ${seconds} 秒仍未收到新内容，建议手动终止后重试。`;
   }
-  return `已超过 ${seconds} 秒仍未结束生成，建议手动终止后重试。`;
+  return `已超过 ${seconds} 秒仍未结束生成，系统会继续等待。`;
 }
 
 export function createStreamReadWithTimeout(options: CreateStreamReadWithTimeoutOptions) {
