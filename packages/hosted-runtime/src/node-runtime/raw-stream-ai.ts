@@ -3,6 +3,7 @@ import { streamText, NoObjectGeneratedError } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createDeepSeek } from "@ai-sdk/deepseek";
+import { withModelReasoning } from './model-reasoning';
 import { getProviderFetch } from './provider-fetch';
 import { resolveGenerationSettings } from './generation-settings/resolve';
 import { enhanceErrorWithUpstreamMessage } from './error-extraction';
@@ -338,7 +339,7 @@ async function generateWithStreamAIUsing(
 		                let capturedError: any = null;
 
 	                const result = streamText({
-	                    model: provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel),
+	                    model: withModelReasoning(provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel)),
                     prompt: [
                         ...(generationConfig.systemPrompt
                             ? [{ role: 'system' as const, content: generationConfig.systemPrompt }]

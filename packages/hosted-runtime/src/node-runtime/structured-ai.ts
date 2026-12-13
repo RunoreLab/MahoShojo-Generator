@@ -3,6 +3,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createDeepSeek } from "@ai-sdk/deepseek";
 import { findAiProviderPreset } from '@mahoshojo/ai-core/provider-catalog';
+import { withModelReasoning } from './model-reasoning';
 import { getProviderFetch } from './provider-fetch';
 import { resolveGenerationSettings } from './generation-settings/resolve';
 import { enhanceErrorWithUpstreamMessage } from './error-extraction';
@@ -437,7 +438,7 @@ async function generateWithAIUsing<T, I = string>(
         });
         log.info(`provider.type: ${provider.type}`);
 
-        const model = provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel); // Type assertion for AI SDK 5 compatibility
+        const model = withModelReasoning(provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel));
 
         const buildPromptMessages = (promptText: string) => ([
           ...(useSystemUserMessages ? [{
