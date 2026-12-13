@@ -59,8 +59,11 @@ describe('createAiProviderStorageKeys', () => {
 });
 
 describe('resolveModelSelection', () => {
-  it('已撤下的系统 Kimi 选择回退默认策略，独立渠道保持原选择', () => {
-    expect(resolveModelSelection(SYSTEM_PROVIDER_OPTION, 'kimi-k2.6', '').selectedModel).toBe('default');
+  it.each(['kimi-k2.6', 'glm-5.1'])('已撤下的系统模型 %s 回退默认策略', (modelId) => {
+    expect(resolveModelSelection(SYSTEM_PROVIDER_OPTION, modelId, '').selectedModel).toBe('default');
+  });
+
+  it('独立渠道保持原 Kimi 选择', () => {
     expect(resolveModelSelection(findAiProviderPreset('kourichat')!, 'kimi-k2.6', '').selectedModel).toBe('kimi-k2.6');
   });
 

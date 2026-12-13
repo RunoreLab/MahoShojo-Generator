@@ -450,11 +450,6 @@ export const SYSTEM_PROVIDER_OPTION: AIProviderOption = Object.freeze({
             description: '低成本聊天与轻量生成备选。由 Kouri AI 热情赞助。'
         },
         {
-            value: 'glm-5.1',
-            label: 'GLM-5.1',
-            description: '智谱开源旗舰模型，适合复杂指令、多轮对话与高质量创作。由 Kouri AI 热情赞助。'
-        },
-        {
             value: 'deepseek-v4-flash-0731',
             label: 'DeepSeek V4 Flash 0731',
             description: '蓝色大肥鱼正式版，适合偏好既有文风的剧情生成，百万级上下文，兼顾质量与成本。由 Kouri AI 热情赞助。'
