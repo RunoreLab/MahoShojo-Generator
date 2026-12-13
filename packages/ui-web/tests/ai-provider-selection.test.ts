@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AIProviderOption } from '@mahoshojo/ai-core/provider-catalog';
-import { CUSTOM_AI_MODEL_OPTION_VALUE, findAiProviderPreset } from '@mahoshojo/ai-core/provider-catalog';
+import { CUSTOM_AI_MODEL_OPTION_VALUE, findAiProviderPreset, SYSTEM_PROVIDER_OPTION } from '@mahoshojo/ai-core/provider-catalog';
 
 import {
   createAiProviderStorageKeys,
@@ -59,6 +59,11 @@ describe('createAiProviderStorageKeys', () => {
 });
 
 describe('resolveModelSelection', () => {
+  it('已撤下的系统 Kimi 选择回退默认策略，独立渠道保持原选择', () => {
+    expect(resolveModelSelection(SYSTEM_PROVIDER_OPTION, 'kimi-k2.6', '').selectedModel).toBe('default');
+    expect(resolveModelSelection(findAiProviderPreset('kourichat')!, 'kimi-k2.6', '').selectedModel).toBe('kimi-k2.6');
+  });
+
   it('目录命中的模型原样保留', () => {
     expect(resolveModelSelection(provider(), 'm2', '')).toEqual({
       selectedModel: 'm2',

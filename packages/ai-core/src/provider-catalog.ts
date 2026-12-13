@@ -436,11 +436,6 @@ export const SYSTEM_PROVIDER_OPTION: AIProviderOption = Object.freeze({
             description: '适合复杂设定、长文本写作与多轮推理。由 Kouri AI 热情赞助。'
         },
         {
-            value: 'kimi-k2.6',
-            label: 'Kimi K2.6',
-            description: '适合中文创作、角色设定与多轮指令跟随。由 Kouri AI 热情赞助。'
-        },
-        {
             value: 'glm-5.3',
             label: 'GLM 5.3',
             description: '适合复杂角色、世界设定与高质量长文生成。由 Kouri AI 热情赞助。'
