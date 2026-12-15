@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   absWorkingDir: fileURLToPath(new URL('..', import.meta.url)),
   stdin: {
     contents: `export * from './packages/ai-core/src/provider-catalog.ts';
-      export { getModelGenerationCapabilities } from './packages/ai-core/src/generation-settings/model-capabilities.ts';`,
+      export { getModelGenerationCapabilities, getDirectPresetThinking } from './packages/ai-core/src/generation-settings/model-capabilities.ts';`,
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
     sourcefile: 'native-provider-authority.ts',
   },
@@ -18,7 +18,7 @@ const { outputFiles } = await build({
   format: 'esm',
   platform: 'node',
 });
-const { AI_PROVIDER_PRESETS, AI_PROVIDER_MODEL_ALIASES, getModelGenerationCapabilities } = await import(
+const { AI_PROVIDER_PRESETS, AI_PROVIDER_MODEL_ALIASES, getModelGenerationCapabilities, getDirectPresetThinking } = await import(
   `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`
 );
 
@@ -36,6 +36,8 @@ const entries = AI_PROVIDER_PRESETS.map((preset) => ({
   ...(preset.direct?.baseUrl ? { directBaseUrl: preset.direct.baseUrl } : {}),
   models: preset.models.map((model) => ({
     id: model.value,
+    ...(getDirectPresetThinking(preset.id, model.value).support === 'supported'
+      ? { thinking: getDirectPresetThinking(preset.id, model.value) } : {}),
     ...(getModelGenerationCapabilities(preset.id, model.value).temperature.support === 'unsupported'
       ? { omitTemperature: true } : {}),
     adapter: model.direct === 'none' ? 'none' : model.direct?.adapter ?? null,

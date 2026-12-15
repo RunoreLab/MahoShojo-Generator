@@ -511,3 +511,21 @@ export const getModelGenerationCapabilities = (
   }
   return CAPABILITIES.get(buildKey(providerId, modelId)) ?? buildCapabilities({});
 };
+
+/** Desktop 内置预设的兼容接口只暴露有明确 wire 映射的模型能力。 */
+export const getDirectPresetThinking = (
+  providerId: string, modelId: string,
+): ModelGenerationCapabilities['thinking'] => {
+  const thinking = getModelGenerationCapabilities(providerId, modelId).thinking;
+  if (thinking.support !== 'supported') return thinking;
+  if (providerId === 'deepseek' && thinking.adapter === 'deepseek-thinking-toggle') return thinking;
+  if (providerId === 'openrouter' && thinking.adapter === 'openai-reasoning-effort') return thinking;
+  if (providerId === 'google-cloudflare') {
+    if (thinking.adapter === 'google-thinking-level') return thinking;
+    // Gemini 2.5 的 OpenAI 兼容接口不接受 xhigh。
+    if (thinking.adapter === 'google-thinking-budget') {
+      return { ...thinking, efforts: thinking.efforts?.filter(level => level !== 'xhigh') };
+    }
+  }
+  return UNKNOWN_THINKING;
+};

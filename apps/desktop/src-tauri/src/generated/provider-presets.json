@@ -1088,26 +1088,78 @@
     "models": [
       {
         "id": "gemini-3.8-flash",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "google-thinking-level",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "gemini-4-hydrogen",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "adapter": "google-thinking-level",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "gemini-4-neon",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "adapter": "google-thinking-level",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "gemini-4-argon",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "google-thinking-level",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "gemini-4-carbon",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "google-thinking-level",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
@@ -1125,20 +1177,63 @@
       },
       {
         "id": "gemini-3.6-flash",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "minimal",
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "google-thinking-level",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "gemini-3.1-pro-preview",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "google-thinking-level",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
         "id": "gemini-3.5-flash-lite",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "minimal",
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "google-thinking-level",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "gemini-2.5-flash-lite",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "minimal",
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "google-thinking-budget",
+          "canDisable": true
+        },
         "adapter": null
       },
       {
@@ -1176,14 +1271,29 @@
     "models": [
       {
         "id": "deepseek-flash",
+        "thinking": {
+          "support": "supported",
+          "adapter": "deepseek-thinking-toggle",
+          "canDisable": true
+        },
         "adapter": null
       },
       {
         "id": "deepseek-v4-flash-0731",
+        "thinking": {
+          "support": "supported",
+          "adapter": "deepseek-thinking-toggle",
+          "canDisable": true
+        },
         "adapter": null
       },
       {
         "id": "deepseek-v4-pro",
+        "thinking": {
+          "support": "supported",
+          "adapter": "deepseek-thinking-toggle",
+          "canDisable": true
+        },
         "adapter": null
       },
       {
@@ -1298,18 +1408,60 @@
       },
       {
         "id": "google/gemini-4-hydrogen",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
         "id": "google/gemini-4-neon",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
         "id": "google/gemini-4-argon",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
         "id": "google/gemini-4-carbon",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
@@ -1322,10 +1474,31 @@
       },
       {
         "id": "google/gemini-3.1-pro-preview",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
         "id": "google/gemini-3.5-flash-lite",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "minimal",
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
@@ -1334,11 +1507,35 @@
       },
       {
         "id": "openai/gpt-6.2-astra",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6.2-astra-pro",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
@@ -1349,106 +1546,356 @@
       },
       {
         "id": "openai/gpt-6.2-sol",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6.2-sol-pro",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6.1-sol",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6.1-sol-pro",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6.1-terra",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6.1-terra-pro",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6-astra",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6-astra-pro",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6-sol",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6-sol-pro",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6-luna",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-6-luna-pro",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-5.6-sol",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-5.6-terra",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-5.6-luna",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-5.5",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "openai/gpt-5.4",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": true
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "anthropic/claude-fable-5.2",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "anthropic/claude-opus-5.5",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "anthropic/claude-sonnet-5.5",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
       {
         "id": "anthropic/claude-haiku-5.5",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "omitTemperature": true,
         "adapter": null
       },
@@ -1458,18 +1905,62 @@
       },
       {
         "id": "anthropic/claude-opus-4.8",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
         "id": "anthropic/claude-sonnet-4.6",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
         "id": "x-ai/grok-4.7",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
         "id": "x-ai/grok-4.5",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {
@@ -1550,6 +2041,18 @@
       },
       {
         "id": "minimax/minimax-m3.1-flash",
+        "thinking": {
+          "support": "supported",
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "adapter": "openai-reasoning-effort",
+          "canDisable": false
+        },
         "adapter": null
       },
       {

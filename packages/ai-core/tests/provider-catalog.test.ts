@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 
 import type { DirectProviderAdapter } from '@mahoshojo/contracts';
-import { getModelGenerationCapabilities } from '@mahoshojo/ai-core/generation-settings';
+import { getDirectPresetThinking, getModelGenerationCapabilities } from '@mahoshojo/ai-core/generation-settings';
 import {
   AI_PROVIDER_CATALOG,
   AI_PROVIDER_PRESETS,
@@ -27,6 +27,15 @@ const OPENAI_COMPATIBLE_ONLY: ReadonlySet<DirectProviderAdapter> = new Set([
 ]);
 
 describe('shared provider catalog', () => {
+  it('limits thinking to confirmed Direct wire mappings without changing hosted capabilities', () => {
+    expect(getDirectPresetThinking('deepseek', 'deepseek-flash').adapter).toBe('deepseek-thinking-toggle');
+    expect(getDirectPresetThinking('openrouter', 'openai/gpt-5.4').efforts).toContain('high');
+    expect(getDirectPresetThinking('google-cloudflare', 'gemini-2.5-flash-lite').efforts)
+      .toEqual(['minimal', 'low', 'medium', 'high']);
+    expect(getModelGenerationCapabilities('google-cloudflare', 'gemini-2.5-flash-lite').thinking.efforts).toContain('xhigh');
+    expect(getDirectPresetThinking('google-cloudflare', 'gemma-4-31b-it').support).not.toBe('supported');
+    expect(getDirectPresetThinking('unknown', 'deepseek-flash').support).not.toBe('supported');
+  });
   it('exposes the system default and every configured system model', () => {
     const system = AI_PROVIDER_CATALOG.find((provider) => provider.id === 'system')!;
     expect(system.models.some((model) => model.value === 'default')).toBe(true);
