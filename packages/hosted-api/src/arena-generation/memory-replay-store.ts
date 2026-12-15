@@ -154,6 +154,8 @@ export const createMemoryGenerationReplayStore = (
         generationId: input.generationId,
         generationRequestId: input.generationRequestId,
         payloadHash: input.payloadHash,
+        ...(input.strictRandomMatch ? { strictRandomMatch: true } : {}),
+        ...(input.identityCheckPending ? { identityCheckPending: true } : {}),
         mode: input.mode ?? null,
         ...(input.multiplayerParticipation ? { multiplayerParticipation: structuredClone(input.multiplayerParticipation) } : {}),
         producerToken: input.producerToken,
@@ -178,12 +180,31 @@ export const createMemoryGenerationReplayStore = (
       };
     },
 
+    async confirmIdentity(input) {
+      prune();
+      const state = states.get(input.generationId);
+      if (
+        !state
+        || state.status !== 'reserved'
+        || state.producerToken !== input.producerToken
+        || state.identityCheckPending !== true
+        || state.terminal
+        || !ownsUnexpiredLease(state, input.now)
+      ) return { owned: false };
+      // Like Redis KEEPTTL, confirming identity must not extend the reservation.
+      const confirmed = { ...state };
+      delete confirmed.identityCheckPending;
+      states.set(input.generationId, confirmed);
+      return { owned: true };
+    },
+
     async markRunning(input) {
       prune();
       const state = states.get(input.generationId);
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || state.status !== 'reserved'
         || !ownsUnexpiredLease(state, input.now)
       ) {
@@ -225,6 +246,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || !ownsUnexpiredLease(state, input.now)
       ) return { kind: 'fenced' };
       if (state.cancelRequested) {
@@ -257,6 +279,7 @@ export const createMemoryGenerationReplayStore = (
       const state = states.get(input.generationId);
       if (!state) return { kind: 'not-found' };
       if (state.actorKey !== input.actorKey) return { kind: 'forbidden' };
+      if (state.identityCheckPending === true) return { kind: 'not-expired' };
       if (state.terminal) return { kind: 'terminal', status: state.terminal.status };
       if (!state.leaseExpiresAt || Date.parse(state.leaseExpiresAt) > Date.parse(input.now)) {
         return { kind: 'not-expired' };
@@ -298,6 +321,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || (state.status !== 'running' && state.status !== 'finalizing')
         || !ownsUnexpiredLease(state, input.now)
       ) {
@@ -323,6 +347,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || (state.status !== 'running' && state.status !== 'finalizing')
         || !ownsUnexpiredLease(state, input.now)
       ) {
@@ -353,6 +378,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || !statusMatchesLifecycle
         || (!state.terminal && !ownsUnexpiredLease(state, input.now))
       ) return { owned: false };
@@ -413,6 +439,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || (!state.terminal && !ownsUnexpiredLease(state, input.now))
       ) {
         return { owned: false, applied: false };
@@ -512,7 +539,7 @@ export const createMemoryGenerationReplayStore = (
       if (input.roomAdmission && (!sameRoomGenerationAdmission(state.roomAdmission, input.roomAdmission)
         || (input.producerTokenDigest !== null && state.producerTokenDigest !== input.producerTokenDigest))) return { kind: 'forbidden' };
       if (state.terminal) return { kind: 'terminal', status: state.terminal.status };
-      if (state.status === 'finalizing') return { kind: 'finalizing' };
+      if (state.status === 'finalizing' || state.strictRandomMatch === true || state.identityCheckPending === true) return { kind: 'finalizing' };
       const cancelReason = state.cancelRequested
         ? state.cancelReason ?? 'user'
         : input.reason;

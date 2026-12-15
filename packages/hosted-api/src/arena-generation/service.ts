@@ -142,6 +142,8 @@ export const isArenaGenerationDispatchReady = (input: Readonly<{
 );
 
 export type GenerationReplayStoreState = {
+  strictRandomMatch?: boolean;
+  identityCheckPending?: boolean;
   multiplayerParticipation?: ArenaMultiplayerParticipation;
   roomAdmission?: RoomGenerationAdmission;
   producerTokenDigest?: string;
@@ -165,7 +167,16 @@ export type GenerationReplayStoreState = {
   preparationVersion?: string | null;
 };
 
+export type StrictMatchIdentity = {
+  generationId: string;
+  userId: number;
+  generationRequestId: string | null;
+  payloadHash: string | null;
+  status: 'locked' | 'finished';
+};
+
 export interface GenerationReplayStore {
+  confirmIdentity?(_input: { generationId: string; producerToken: string; now: string }): Promise<{ owned: boolean }>;
   reserve(_input: {
     roomAdmission?: RoomGenerationAdmission;
     producerTokenDigest?: string;
@@ -181,6 +192,7 @@ export interface GenerationReplayStore {
     leaseExpiresAt: string;
     mode?: string;
     strictRandomMatch?: boolean;
+    identityCheckPending?: boolean;
   }): Promise<
     | {
       kind: 'created';
@@ -389,7 +401,9 @@ export type MaterializedArenaGeneration = Omit<
 >;
 
 export interface ArenaGenerationExecutor {
-  finishStrictMatch?(_generationId: string): Promise<void>;
+  finishStrictMatch?(_generationId: string, _identity: { userId: number; generationRequestId: string; payloadHash: string }): Promise<boolean>;
+  readActiveStrictMatch?(_actorKey: string): Promise<string | null>;
+  readStrictMatchIdentity?(_generationId: string): Promise<StrictMatchIdentity | null>;
   materializationVersion?: string;
   preflight?(_input: {
     request: Request;
@@ -399,6 +413,7 @@ export interface ArenaGenerationExecutor {
   }): Promise<PreflightedArenaGeneration | ArenaGenerationAuditableRejection | Response>;
   materialize?(_input: {
     reservedGenerationId?: string;
+    reservationPayloadHash?: string;
     request: Request;
     actorKey: string;
     generationRequestId: string;
@@ -1541,6 +1556,35 @@ export const createArenaGenerationService = (
     return terminal ? { kind: 'terminal', terminal } : { kind: 'not-found' };
   };
 
+  // A match is released only after the durable terminal has been tied back to
+  // this owner and request. A transient read/write failure leaves it locked;
+  // a later status read or strict create can retry this idempotently.
+  const finishConfirmedStrictMatch = async (input: {
+    generationId: string;
+    actorKey: string;
+    generationRequestId: string;
+    acceptedPayloadHashes: readonly string[];
+  }): Promise<boolean> => {
+    if (!dependencies.executor.finishStrictMatch || !dependencies.executor.readStrictMatchIdentity || !dependencies.terminalStore) return false;
+    try {
+      const match = await dependencies.executor.readStrictMatchIdentity(input.generationId);
+      if (!match || match.generationId !== input.generationId || input.actorKey !== `user:${match.userId}` || match.generationRequestId !== input.generationRequestId
+        || !match.payloadHash || !input.acceptedPayloadHashes.includes(match.payloadHash)) return false;
+      const durable = await inspectOwnedFinalization(input.generationId, input.actorKey);
+      if (durable.kind !== 'terminal' || !terminalRecordMatchesIdentity({
+        record: durable.terminal,
+        generationId: input.generationId,
+        generationRequestId: input.generationRequestId,
+        acceptedPayloadHashes: [match.payloadHash],
+      })) return false;
+      return await dependencies.executor.finishStrictMatch(input.generationId, {
+        userId: match.userId, generationRequestId: match.generationRequestId, payloadHash: match.payloadHash,
+      });
+    } catch {
+      return false;
+    }
+  };
+
   const reconcileOwnedActiveState = async (
     actor: ArenaGenerationActor,
     state: GenerationReplayStoreState,
@@ -1550,6 +1594,9 @@ export const createArenaGenerationService = (
     terminalFallback: ArenaGenerationTerminalRecord | null;
   } | Response> => {
     const generationId = state.generationId;
+    if (state.identityCheckPending === true) {
+      return jsonResponse({ code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING', error: 'Generation identity verification pending' }, 503);
+    }
     const leaseExpired = (
       state.status === 'reserved'
       || state.status === 'running'
@@ -1581,6 +1628,23 @@ export const createArenaGenerationService = (
     }
     if (claimed.kind === 'forbidden' || claimed.kind === 'not-found') {
       return jsonResponse({ code: 'GENERATION_NOT_FOUND', error: 'Generation not found' }, 404);
+    }
+    // A reconstructed or conflicting Redis state must never create a durable
+    // terminal for a different, already locked strict match.
+    if (dependencies.executor.readStrictMatchIdentity) {
+      let match: StrictMatchIdentity | null;
+      try {
+        match = await dependencies.executor.readStrictMatchIdentity(generationId);
+      } catch {
+        return jsonResponse({ code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING', error: 'Generation terminal reconciliation pending' }, 503);
+      }
+      if (match && (match.generationId !== generationId || actor.actorKey !== `user:${match.userId}`
+        || match.generationRequestId !== state.generationRequestId || !match.payloadHash
+        || !acceptedStatePayloadHashes(state).includes(match.payloadHash) || state.strictRandomMatch !== true)) {
+        return jsonResponse({ code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING', error: 'Generation terminal reconciliation pending' }, 503);
+      }
+    } else if (state.strictRandomMatch === true) {
+      return jsonResponse({ code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING', error: 'Generation terminal reconciliation pending' }, 503);
     }
     if (claimed.kind === 'terminal') {
       const concurrentTerminal = terminalFallback
@@ -1856,8 +1920,19 @@ export const createArenaGenerationService = (
         error: 'Generation terminal reconciliation pending',
       }, 503);
     }
-    if (terminalFallback) return { actor, state, terminalFallback };
-    return reconcileOwnedActiveState(actor, state);
+    const resolved = terminalFallback
+      ? { actor, state, terminalFallback }
+      : await reconcileOwnedActiveState(actor, state);
+    if (!(resolved instanceof Response) && resolved.state.strictRandomMatch === true
+      && (resolved.state.terminal || resolved.terminalFallback)) {
+      await finishConfirmedStrictMatch({
+        generationId,
+        actorKey: actor.actorKey,
+        generationRequestId: resolved.state.generationRequestId,
+        acceptedPayloadHashes: acceptedStatePayloadHashes(resolved.state),
+      });
+    }
+    return resolved;
   };
 
   const resolveOwnedState = async (
@@ -2728,7 +2803,12 @@ export const createArenaGenerationService = (
         if (heartbeat) clearInterval(heartbeat);
         activeProducers.delete(input.generationId);
         if (input.payload.strictRandomMatch === true) {
-          await dependencies.executor.finishStrictMatch?.(input.generationId).catch(() => undefined);
+          await finishConfirmedStrictMatch({
+            generationId: input.generationId,
+            actorKey: input.actorKey,
+            generationRequestId: input.generationRequestId,
+            acceptedPayloadHashes: [input.payloadHash],
+          });
         }
       }
     })();
@@ -3245,7 +3325,42 @@ export const createArenaGenerationService = (
         actorKey: actor.actorKey,
         generationRequestId: parsed.generationRequestId,
       });
+      const randomMatch = semanticPayload.strictRandomMatch === true;
+      let activeStrictGenerationId: string | null = null;
+      if (randomMatch) {
+        if (!dependencies.executor.readActiveStrictMatch || !dependencies.executor.readStrictMatchIdentity || !dependencies.executor.finishStrictMatch
+          || !dependencies.terminalStore) {
+          return jsonResponse({ code: 'STRICT_UNAVAILABLE', error: '严格排位状态暂时不可用，请稍后重试' }, 503);
+        }
+        try {
+          activeStrictGenerationId = await dependencies.executor.readActiveStrictMatch(actor.actorKey);
+        } catch {
+          return jsonResponse({ code: 'STRICT_UNAVAILABLE', error: '严格排位状态暂时不可用，请稍后重试' }, 503);
+        }
+        if (activeStrictGenerationId) {
+          const previous = await resolveOwnedStateForActor(actor, activeStrictGenerationId).catch(() => null);
+          if (!previous || previous instanceof Response) {
+            return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '原严格排位状态尚未确认，请稍后重试' }, 503);
+          }
+          if (previous.state.terminal || previous.terminalFallback) {
+            const finished = await finishConfirmedStrictMatch({
+              generationId: activeStrictGenerationId,
+              actorKey: actor.actorKey,
+              generationRequestId: previous.state.generationRequestId,
+              acceptedPayloadHashes: acceptedStatePayloadHashes(previous.state),
+            });
+            if (!finished) return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '原严格排位状态尚未确认，请稍后重试' }, 503);
+            activeStrictGenerationId = null;
+          } else if (activeStrictGenerationId !== generationId) {
+            return jsonResponse({ code: 'STRICT_MATCH_ACTIVE', error: '已有进行中的严格排位，请返回原对局' }, 409);
+          }
+        }
+      }
       const producerToken = dependencies.createProducerToken?.() ?? crypto.randomUUID();
+      const requiresIdentityCheck = Boolean(dependencies.executor.readStrictMatchIdentity);
+      if (requiresIdentityCheck && (!dependencies.store.confirmIdentity || !dependencies.terminalStore)) {
+        return jsonResponse({ code: 'GENERATION_RESERVATION_UNAVAILABLE', error: '无法确认 generation reservation' }, 503);
+      }
       const inputBytes = encodedBytes(semanticPayload);
       const legacyPayloadHash = await dependencies.hashPayload(semanticPayload);
       const payloadHash = splitMaterialization
@@ -3276,6 +3391,7 @@ export const createArenaGenerationService = (
         reservation = await dependencies.store.reserve({
           ...(roomContext ? { roomAdmission: roomContext.admission, producerTokenDigest } : {}),
           ...(semanticPayload.strictRandomMatch === true ? { strictRandomMatch: true } : {}),
+          ...(requiresIdentityCheck ? { identityCheckPending: true } : {}),
           multiplayerParticipation: extractArenaMultiplayerParticipation(semanticPayload.multiplayerGenerationSnapshot, actor.actorKey),
           actorKey: actor.actorKey,
           generationRequestId: parsed.generationRequestId,
@@ -3405,6 +3521,30 @@ export const createArenaGenerationService = (
           error: 'generationRequestId 已用于不同请求',
         }, 409);
       }
+      if (reservation.kind === 'created' && dependencies.executor.readStrictMatchIdentity) {
+        let match: StrictMatchIdentity | null;
+        try {
+          match = await dependencies.executor.readStrictMatchIdentity(generationId);
+        } catch {
+          await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+          return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '无法确认请求的排位状态，请稍后重试' }, 503);
+        }
+        if (match && (match.generationId !== generationId || !randomMatch || actor.actorKey !== `user:${match.userId}`
+          || match.generationRequestId !== parsed.generationRequestId || match.payloadHash !== payloadHash)) {
+          await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+          return jsonResponse({ code: 'GENERATION_REQUEST_CONFLICT', error: 'generationRequestId 已用于不同请求' }, 409);
+        }
+        if (match?.status === 'locked') {
+          await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+          return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '原严格排位状态尚未确认，请稍后重试' }, 503);
+        }
+      }
+      if (randomMatch && activeStrictGenerationId === generationId && reservation.kind === 'created') {
+        // A vanished reservation is not permission to start a second producer
+        // for the same still-locked generation.
+        await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+        return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '原严格排位状态尚未确认，请稍后重试' }, 503);
+      }
       if (reservation.kind === 'created' && dependencies.terminalStore) {
         let durable: Awaited<ReturnType<typeof inspectOwnedFinalization>>;
         try {
@@ -3418,7 +3558,7 @@ export const createArenaGenerationService = (
             code: 'GENERATION_TERMINAL_LOOKUP_UNAVAILABLE',
             error: '无法确认 generation terminal state',
           }, 503);
-          return releaseResult.released ? withNotDispatchedHeader(errorResponse) : errorResponse;
+          return releaseResult.released && !requiresIdentityCheck ? withNotDispatchedHeader(errorResponse) : errorResponse;
         }
         if (durable.kind === 'pending') {
           await dependencies.store.releaseReservation({
@@ -3452,6 +3592,15 @@ export const createArenaGenerationService = (
               code: 'GENERATION_REQUEST_CONFLICT',
               error: 'generationRequestId 已用于不同请求',
             }, 409);
+          }
+          if (requiresIdentityCheck) {
+            // A durable terminal is authoritative for replay. Do not clear a
+            // fresh admission marker or invent a replacement producer lease.
+            await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+            const fallback = createTerminalFallbackSubscription(terminal);
+            return fallback instanceof Response
+              ? withActorHeaders(fallback, actor)
+              : withActorSubscriptionHeaders(fallback, actor);
           }
           const reservedState = await dependencies.store.readState({
             generationId,
@@ -3492,12 +3641,12 @@ export const createArenaGenerationService = (
             : withActorSubscriptionHeaders(fallback, actor);
         }
       }
-      const randomMatch = semanticPayload.strictRandomMatch === true;
-      const closeFailedMatch = async () => {
-        if (randomMatch && reservation.kind === 'created') {
-          await dependencies.executor.finishStrictMatch?.(reservation.generationId).catch(() => undefined);
-        }
-      };
+      if (reservation.kind === 'created' && requiresIdentityCheck) {
+        const confirmed = await dependencies.store.confirmIdentity!({
+          generationId, producerToken, now: dependencies.now().toISOString(),
+        }).catch(() => ({ owned: false }));
+        if (!confirmed.owned) return jsonResponse({ code: 'GENERATION_RESERVATION_UNAVAILABLE', error: '无法确认 generation reservation' }, 503);
+      }
       if (splitMaterialization && randomMatch && reservation.kind !== 'created') {
         // A duplicate may subscribe but must never draw again or dispatch a second provider.
         prepared = { executionPayload: materializationPayload! };
@@ -3526,6 +3675,7 @@ export const createArenaGenerationService = (
           try {
             const materialized = await dependencies.executor.materialize!({
               ...(randomMatch ? { reservedGenerationId: reservation.generationId } : {}),
+              ...(randomMatch ? { reservationPayloadHash: payloadHash } : {}),
               request,
               actorKey: actor.actorKey,
               generationRequestId: parsed.generationRequestId,
@@ -3547,7 +3697,9 @@ export const createArenaGenerationService = (
               });
             }
             if (materialized instanceof Response) {
-              await closeFailedMatch();
+              // A strict materialization may already have created a D1 lock.
+              // Keep the reservation so lease recovery can fence and reconcile it.
+              if (randomMatch && reservation.kind === 'created') return materialized;
               if (reservation.kind === 'created') {
                 const releaseResult = await dependencies.store.releaseReservation({
                   generationId: reservation.generationId,
@@ -3560,7 +3712,9 @@ export const createArenaGenerationService = (
               prepared = materialized;
             }
           } catch {
-            await closeFailedMatch();
+            if (randomMatch && reservation.kind === 'created') {
+              return jsonResponse({ code: 'GENERATION_MATERIALIZATION_FAILED', error: 'Generation materialization failed' }, 500);
+            }
             if (reservation.kind === 'created') {
               const releaseResult = await dependencies.store.releaseReservation({
                 generationId: reservation.generationId,
@@ -3595,7 +3749,9 @@ export const createArenaGenerationService = (
             ...(roomContext ? { roomContext } : {}),
           });
         } catch (error) {
-          await closeFailedMatch();
+          if (randomMatch) {
+            return jsonResponse({ code: 'GENERATION_FINALIZATION_PENDING', error: '严格排位状态尚未确认，请稍后恢复原对局' }, 503);
+          }
           if (roomContext?.admission.version === ROOM_GENERATION_START_GATE_VERSION || error instanceof ArenaGenerationFinalizationPendingError) {
             return jsonResponse({ code: 'GENERATION_FINALIZATION_PENDING', error: 'Room admission or durable cancellation remains unconfirmed' }, 503);
           }
@@ -3673,6 +3829,33 @@ export const createArenaGenerationService = (
         actorKey: actor.actorKey,
         generationRequestId,
       });
+      if (dependencies.executor.readStrictMatchIdentity) {
+        let match: StrictMatchIdentity | null;
+        try {
+          match = await dependencies.executor.readStrictMatchIdentity(generationId);
+        } catch {
+          return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+        }
+        if (match) {
+          if (match.generationId !== generationId || actor.actorKey !== `user:${match.userId}`
+            || match.generationRequestId !== generationRequestId || !match.payloadHash) {
+            return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+          }
+          const durable = await inspectOwnedFinalization(generationId, actor.actorKey)
+            .catch(() => ({ kind: 'not-found' as const }));
+          if (durable.kind === 'terminal' && terminalRecordMatchesIdentity({
+            record: durable.terminal, generationId, generationRequestId, acceptedPayloadHashes: [match.payloadHash],
+          })) {
+            return withActorHeaders(jsonResponse({ generationId, status: durable.terminal.status,
+              cancelled: durable.terminal.status === 'cancelled' }, 200), actor);
+          }
+          // A locked strict generation may still be consuming the Provider.
+          // Do not label it finalizing: older Web clients treat that as proof
+          // that the upstream work has already stopped.
+          return withActorHeaders(jsonResponse({ code: 'STRICT_MATCH_ACTIVE', generationId,
+            cancelled: false }, 503), actor);
+        }
+      }
       let result: Awaited<ReturnType<GenerationReplayStore['requestCancel']>>;
       try {
         result = await dependencies.store.requestCancel({

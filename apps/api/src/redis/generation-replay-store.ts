@@ -74,6 +74,7 @@ export type RedisGenerationReplayStoreOptions = {
 
 type StoredGenerationState = Omit<GenerationReplayStoreState, 'actorKey'> & {
   strictRandomMatch?: boolean;
+  identityCheckPending?: boolean;
   actorHash: string;
   reservationKey: string;
   storageVersion?: 1 | 2;
@@ -88,6 +89,12 @@ const STATE_HELPERS = `
 local function validateState(state)
   if state.storageVersion ~= nil and state.storageVersion ~= 1 and state.storageVersion ~= 2 then
     error('REDIS_GENERATION_STORAGE_VERSION_INVALID')
+  end
+  if state.strictRandomMatch ~= nil and type(state.strictRandomMatch) ~= 'boolean' then
+    error('REDIS_GENERATION_STATE_INVALID')
+  end
+  if state.identityCheckPending ~= nil and type(state.identityCheckPending) ~= 'boolean' then
+    error('REDIS_GENERATION_STATE_INVALID')
   end
   if state.reservationKey ~= KEYS[3] then error('REDIS_GENERATION_IDENTITY_CHANGED') end
   local reservation = redis.call('GET', KEYS[3])
@@ -171,6 +178,23 @@ redis.call('DEL', KEYS[3])
 redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
 redis.call('SET', KEYS[2], ARGV[4], 'PX', ARGV[3])
 return { 'created', ARGV[5], ARGV[6], ARGV[7] }
+`;
+
+// The same producer that created the reservation can clear the admission
+// marker only while its reserved lease is still valid. Preserve the existing
+// Redis TTL; this operation neither extends the lease nor starts a provider.
+const CONFIRM_IDENTITY_SCRIPT = `${STATE_HELPERS}
+-- GEN_CONFIRM_IDENTITY_V1
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local state = cjson.decode(raw)
+validateState(state)
+if state.status ~= 'reserved' or state.producerToken ~= ARGV[1] or state.identityCheckPending ~= true then return 0 end
+if state.terminal ~= nil and state.terminal ~= cjson.null then return 0 end
+if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[2] then return 0 end
+state.identityCheckPending = nil
+redis.call('SET', KEYS[1], cjson.encode(state), 'KEEPTTL')
+return 1
 `;
 
 // Only the gated path uses Redis wall time. Noncanonical timestamps deny
@@ -273,6 +297,7 @@ if not raw then return 0 end
 local state = cjson.decode(raw)
 validateState(state)
 if state.producerToken ~= ARGV[1] then return -1 end
+if state.identityCheckPending == true then return -1 end
 if state.status ~= 'reserved' then return -1 end
 if state.terminal ~= nil and state.terminal ~= cjson.null then return 0 end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[2] then return 0 end
@@ -304,6 +329,7 @@ if not raw then return 'fenced' end
 local state = cjson.decode(raw)
 validateState(state)
 if state.producerToken ~= ARGV[1] then return 'fenced' end
+if state.identityCheckPending == true then return 'fenced' end
 if state.terminal ~= nil and state.terminal ~= cjson.null then return 'fenced' end
 if state.status ~= 'running' and state.status ~= 'finalizing' then return 'fenced' end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[2] then return 'fenced' end
@@ -336,6 +362,7 @@ if not raw then return { 'not-found', '', '' } end
 local state = cjson.decode(raw)
 validateState(state)
 if state.actorHash ~= ARGV[1] then return { 'forbidden', '', '' } end
+if state.identityCheckPending == true then return { 'not-expired', '', '' } end
 if state.terminal ~= nil and state.terminal ~= cjson.null then
   return { 'terminal:' .. state.terminal.status, '', '' }
 end
@@ -380,6 +407,7 @@ if not raw then return 0 end
 local state = cjson.decode(raw)
 validateState(state)
 if state.producerToken ~= ARGV[1] then return -1 end
+if state.identityCheckPending == true then return -1 end
 if state.status ~= 'running' and state.status ~= 'finalizing' then return 0 end
 if state.terminal ~= nil and state.terminal ~= cjson.null then return 0 end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[2] then return 0 end
@@ -402,6 +430,7 @@ local raw = redis.call('GET', KEYS[1])
 if not raw then return { 'fenced' } end
 local state = cjson.decode(raw)
 validateState(state)
+if state.identityCheckPending == true then return { 'fenced' } end
 if state.producerToken ~= ARGV[1] or (state.status ~= 'running' and state.status ~= 'finalizing') then return { 'fenced' } end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[5] then return { 'fenced' } end
 local events = cjson.decode(ARGV[2])
@@ -429,6 +458,7 @@ if not raw then return 0 end
 local state = cjson.decode(raw)
 validateState(state)
 if state.producerToken ~= ARGV[1] then return -1 end
+if state.identityCheckPending == true then return -1 end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[3] then return -1 end
 local snapshot = cjson.decode(ARGV[2])
 local terminal = state.terminal
@@ -460,6 +490,7 @@ if not raw then return 0 end
 local state = cjson.decode(raw)
 validateState(state)
 if state.producerToken ~= ARGV[1] then return -1 end
+if state.identityCheckPending == true then return -1 end
 if state.terminal ~= nil and state.terminal ~= cjson.null then return 0 end
 if state.status ~= 'running' and state.status ~= 'reserved' and state.status ~= 'finalizing' then return -1 end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[3] then return -1 end
@@ -531,7 +562,7 @@ end
 if state.terminal ~= nil and state.terminal ~= cjson.null then
   return 'terminal:' .. state.terminal.status
 end
-if state.status == 'finalizing' or state.strictRandomMatch == true then return 'finalizing' end
+if state.status == 'finalizing' or state.strictRandomMatch == true or state.identityCheckPending == true then return 'finalizing' end
 if state.cancelRequested == true then
   if state.cancelReason ~= 'content_policy' then state.cancelReason = 'user' end
 else
@@ -794,6 +825,8 @@ const parseStoredState = (raw: string, sidecar = ''): StoredGenerationState => {
     || typeof parsed.generationRequestId !== 'string'
     || typeof parsed.payloadHash !== 'string'
     || typeof parsed.producerToken !== 'string'
+    || (parsed.strictRandomMatch !== undefined && typeof parsed.strictRandomMatch !== 'boolean')
+    || (parsed.identityCheckPending !== undefined && typeof parsed.identityCheckPending !== 'boolean')
     || !isGenerationStatus(parsed.status)
     || typeof parsed.updatedAt !== 'string'
     || ((preparationSeed === null) !== (preparationVersion === null))
@@ -818,6 +851,8 @@ const parseStoredState = (raw: string, sidecar = ''): StoredGenerationState => {
     generationId: parsed.generationId,
     generationRequestId: parsed.generationRequestId,
     payloadHash: parsed.payloadHash,
+    ...(parsed.strictRandomMatch === undefined ? {} : { strictRandomMatch: parsed.strictRandomMatch }),
+    ...(parsed.identityCheckPending === undefined ? {} : { identityCheckPending: parsed.identityCheckPending }),
     mode: typeof parsed.mode === 'string' ? parsed.mode : null,
     ...(parsed.multiplayerParticipation === undefined ? {} : {
       multiplayerParticipation: ArenaMultiplayerParticipationSchema.parse(parsed.multiplayerParticipation),
@@ -1007,6 +1042,9 @@ export const createRedisGenerationReplayStore = (
     async reserve(input) {
       const preparationSeed = input.preparationSeed ?? null;
       const preparationVersion = input.preparationVersion ?? null;
+      if (input.identityCheckPending !== undefined && typeof input.identityCheckPending !== 'boolean') {
+        throw new Error('REDIS_GENERATION_IDENTITY_PENDING_INVALID');
+      }
       if (
         (preparationSeed === null) !== (preparationVersion === null)
         || (preparationSeed !== null && !isArenaPreparationSeed(preparationSeed))
@@ -1031,6 +1069,7 @@ export const createRedisGenerationReplayStore = (
         payloadHash: input.payloadHash,
         mode: input.mode ?? null,
         ...(input.strictRandomMatch ? { strictRandomMatch: true } : {}),
+        ...(input.identityCheckPending ? { identityCheckPending: true } : {}),
         ...(input.multiplayerParticipation ? {
           multiplayerParticipation: ArenaMultiplayerParticipationSchema.parse(input.multiplayerParticipation),
         } : {}),
@@ -1071,6 +1110,14 @@ export const createRedisGenerationReplayStore = (
       const reservation = parseReservation(raw);
       if (reservation.kind !== 'conflict') rememberIdentity(reservation.generationId, identityKey);
       return reservation;
+    },
+
+    async confirmIdentity(input) {
+      const result = await mutate(input.generationId, CONFIRM_IDENTITY_SCRIPT, {
+        arguments: [input.producerToken, input.now],
+      });
+      if (result !== 0 && result !== 1) throw new Error('REDIS_GENERATION_IDENTITY_CONFIRM_INVALID');
+      return { owned: result === 1 };
     },
 
     async markRunning(input) {

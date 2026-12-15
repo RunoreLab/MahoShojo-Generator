@@ -571,6 +571,8 @@ export const createNodeArenaGenerationExecutor = (
   return createArenaGenerationRuntime({
     ...(options.strictPreset ? {
       finishStrictMatch: strict.finishStrictMatch,
+      readActiveStrictMatch: strict.readActiveStrictMatch,
+      readStrictMatchIdentity: strict.readStrictMatchIdentity,
       matchStrict: async (input) => {
         const rejection = await strict.matchStrict(input);
         if (!rejection) await normalizeNativeAuthority(input.payload, signatures);

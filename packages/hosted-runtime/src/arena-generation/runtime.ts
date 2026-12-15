@@ -82,7 +82,9 @@ export type ArenaGenerationFinalizationResult = {
 
 export interface ArenaGenerationRuntimeDependencies {
   finishStrictMatch?: ArenaGenerationExecutor['finishStrictMatch'];
-  matchStrict?(_input: { generationId: string; request: Request; actorKey: string; payload: Record<string, unknown> }): Promise<Response | null>;
+  readActiveStrictMatch?: ArenaGenerationExecutor['readActiveStrictMatch'];
+  readStrictMatchIdentity?: ArenaGenerationExecutor['readStrictMatchIdentity'];
+  matchStrict?(_input: { generationId: string; generationRequestId: string; payloadHash: string; request: Request; actorKey: string; payload: Record<string, unknown> }): Promise<Response | null>;
   preparePayload?(_input: {
     request: Request;
     actorKey: string;
@@ -506,6 +508,8 @@ export const createArenaGenerationRuntime = (
   const materialize: NonNullable<ArenaGenerationExecutor['materialize']> = async ({
     request,
     reservedGenerationId,
+    reservationPayloadHash,
+    generationRequestId,
     actorKey,
     payload,
     preparationSeed,
@@ -521,8 +525,8 @@ export const createArenaGenerationRuntime = (
     const executionPayload = { ...payload };
     delete executionPayload.adjudicationResults;
     if (payload.strictRandomMatch === true) {
-      if (!reservedGenerationId || !dependencies.matchStrict) return jsonResponse({code: 'STRICT_UNAVAILABLE', error: '缺少可信排位请求'}, 503);
-      const rejection = await dependencies.matchStrict({ generationId: reservedGenerationId, request, actorKey, payload: executionPayload });
+      if (!reservedGenerationId || !reservationPayloadHash || !dependencies.matchStrict) return jsonResponse({code: 'STRICT_UNAVAILABLE', error: '缺少可信排位请求'}, 503);
+      const rejection = await dependencies.matchStrict({ generationId: reservedGenerationId, generationRequestId, payloadHash: reservationPayloadHash, request, actorKey, payload: executionPayload });
       if (rejection) return rejection;
       const safety = await dependencies.checkSafety({ request, actorKey, payload: executionPayload });
       if (safety) return safety;
@@ -1038,6 +1042,8 @@ export const createArenaGenerationRuntime = (
 
   return Object.freeze({
     finishStrictMatch: dependencies.finishStrictMatch,
+    readActiveStrictMatch: dependencies.readActiveStrictMatch,
+    readStrictMatchIdentity: dependencies.readStrictMatchIdentity,
     materializationVersion: ARENA_GENERATION_MATERIALIZATION_VERSION,
     preflight,
     materialize,

@@ -88,6 +88,113 @@ describe('RedisGenerationReplayStore', () => {
     expect(options.arguments.join('|')).not.toContain('sensitive-actor-id');
   });
 
+  it.each([false, true])('round trips the strict match marker and enforces owner access, sidecar=%s', async (enableSnapshotSidecar) => {
+    const client = createClient();
+    client.command.mockResolvedValue(['created', reserveInput.generationId, reserveInput.preparationSeed, reserveInput.preparationVersion]);
+    const store = createRedisGenerationReplayStore({ getClient: () => client, enableSnapshotSidecar });
+
+    await store.reserve({ ...reserveInput, strictRandomMatch: true });
+    const serializedState = client.command.mock.calls[0]![1].arguments[3]!;
+    expect(JSON.parse(serializedState)).toMatchObject({ strictRandomMatch: true });
+    client.get.mockResolvedValue(serializedState);
+
+    await expect(store.readState({ generationId: reserveInput.generationId, actorKey: reserveInput.actorKey }))
+      .resolves.toMatchObject({ strictRandomMatch: true, actorKey: reserveInput.actorKey });
+    await expect(store.readState({ generationId: reserveInput.generationId, actorKey: 'user:another-actor' }))
+      .resolves.toBeNull();
+  });
+
+  it('retains an explicit false marker and accepts older reservations without a marker', async () => {
+    const client = createClient();
+    client.command.mockResolvedValue(['created', reserveInput.generationId, reserveInput.preparationSeed, reserveInput.preparationVersion]);
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+
+    await store.reserve(reserveInput);
+    const state = JSON.parse(client.command.mock.calls[0]![1].arguments[3]!);
+    expect(state).not.toHaveProperty('strictRandomMatch');
+    client.get.mockResolvedValue(JSON.stringify(state));
+    const legacy = await store.readState({ generationId: reserveInput.generationId, actorKey: reserveInput.actorKey });
+    expect(legacy).not.toHaveProperty('strictRandomMatch');
+
+    client.get.mockResolvedValue(JSON.stringify({ ...state, strictRandomMatch: false }));
+    await expect(store.readState({ generationId: reserveInput.generationId, actorKey: reserveInput.actorKey }))
+      .resolves.toMatchObject({ strictRandomMatch: false });
+  });
+
+  it.each([null, 'true', 1, {}, []])('rejects an invalid stored strict match marker: %j', async (strictRandomMatch) => {
+    const client = createClient();
+    client.command.mockResolvedValue(['created', reserveInput.generationId, reserveInput.preparationSeed, reserveInput.preparationVersion]);
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+
+    await store.reserve(reserveInput);
+    const state = JSON.parse(client.command.mock.calls[0]![1].arguments[3]!);
+    client.get.mockResolvedValue(JSON.stringify({ ...state, strictRandomMatch }));
+    await expect(store.readState({ generationId: reserveInput.generationId, actorKey: reserveInput.actorKey }))
+      .rejects.toThrow('REDIS_GENERATION_STATE_INVALID');
+  });
+
+  it.each([false, true])('round trips a pending identity check for both replay layouts: sidecar=%s', async (enableSnapshotSidecar) => {
+    const client = createClient();
+    client.command.mockResolvedValue(['created', reserveInput.generationId, reserveInput.preparationSeed, reserveInput.preparationVersion]);
+    const store = createRedisGenerationReplayStore({ getClient: () => client, enableSnapshotSidecar });
+    await store.reserve({ ...reserveInput, identityCheckPending: true });
+    const raw = client.command.mock.calls[0]![1].arguments[3]!;
+    expect(JSON.parse(raw)).toMatchObject({ identityCheckPending: true });
+    client.get.mockResolvedValue(raw);
+    await expect(store.readState({ generationId: reserveInput.generationId, actorKey: reserveInput.actorKey }))
+      .resolves.toMatchObject({ identityCheckPending: true });
+    await expect(store.readState({ generationId: reserveInput.generationId, actorKey: 'user:other' })).resolves.toBeNull();
+  });
+
+  it.each([undefined, false])('accepts older or explicitly false identity check markers: %s', async (identityCheckPending) => {
+    const client = createClient();
+    client.command.mockResolvedValue(['created', reserveInput.generationId, reserveInput.preparationSeed, reserveInput.preparationVersion]);
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+    await store.reserve(reserveInput);
+    const state = JSON.parse(client.command.mock.calls[0]![1].arguments[3]!);
+    expect(state).not.toHaveProperty('identityCheckPending');
+    client.get.mockResolvedValue(JSON.stringify({ ...state, identityCheckPending }));
+    const restored = await store.readState({ generationId: reserveInput.generationId, actorKey: reserveInput.actorKey });
+    if (identityCheckPending === undefined) expect(restored).not.toHaveProperty('identityCheckPending');
+    else expect(restored).toMatchObject({ identityCheckPending: false });
+  });
+
+  it.each([null, 'true', 1, {}, []])('rejects an invalid identity check marker: %j', async (identityCheckPending) => {
+    const client = createClient();
+    client.command.mockResolvedValue(['created', reserveInput.generationId, reserveInput.preparationSeed, reserveInput.preparationVersion]);
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+    await expect(store.reserve({ ...reserveInput, identityCheckPending: identityCheckPending as unknown as boolean }))
+      .rejects.toThrow('REDIS_GENERATION_IDENTITY_PENDING_INVALID');
+    await store.reserve(reserveInput);
+    const state = JSON.parse(client.command.mock.calls[0]![1].arguments[3]!);
+    client.get.mockResolvedValue(JSON.stringify({ ...state, identityCheckPending }));
+    await expect(store.readState({ generationId: reserveInput.generationId, actorKey: reserveInput.actorKey }))
+      .rejects.toThrow('REDIS_GENERATION_STATE_INVALID');
+  });
+
+  it.each([[1, true], [0, false]] as const)('reports identity confirmation ownership from Lua: %i', async (raw, owned) => {
+    const client = createClient();
+    client.command.mockResolvedValueOnce(['created', reserveInput.generationId, reserveInput.preparationSeed, reserveInput.preparationVersion])
+      .mockResolvedValueOnce(raw);
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+    await store.reserve({ ...reserveInput, identityCheckPending: true });
+    await expect(store.confirmIdentity!({
+      generationId: reserveInput.generationId, producerToken: reserveInput.producerToken, now: reserveInput.now,
+    })).resolves.toEqual({ owned });
+    const [script, args] = client.command.mock.calls[1]!;
+    expect(script).toContain('GEN_CONFIRM_IDENTITY_V1');
+    expect(args.arguments).toEqual([reserveInput.producerToken, reserveInput.now]);
+  });
+
+  it('rejects an unexpected identity confirmation result', async () => {
+    const client = createClient();
+    client.command.mockResolvedValue('unexpected');
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+    await expect(store.confirmIdentity!({
+      generationId: reserveInput.generationId, producerToken: reserveInput.producerToken, now: reserveInput.now,
+    })).rejects.toThrow('REDIS_GENERATION_IDENTITY_CONFIRM_INVALID');
+  });
+
   it('共用 Redis 时给 generation replay key 增加环境前缀', async () => {
     const client = createClient();
     vi.mocked(client.command).mockResolvedValue([

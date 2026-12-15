@@ -2,7 +2,7 @@ import { getStrictRangeCheckResult } from '@mahoshojo/domain/arena-strict-range'
 import type { AdminDatabase, AdminPreparedStatement } from './database';
 
 export type StrictMatchEntity = { entityType: 'data_card' | 'preset'; entityId: string };
-export type StrictMatchLockInput = { userId: number; generationId: string; cardId: string };
+export type StrictMatchLockInput = { userId: number; generationId: string; generationRequestId: string; payloadHash: string; cardId: string };
 export type StrictMatchLock = {
   opponent: StrictMatchEntity;
   flip: boolean;
@@ -13,7 +13,8 @@ type Candidate = StrictMatchEntity & { owner: number | null; rating: number; gam
 type History = { pair_key: string; created_at: string; status: string };
 type LockRow = {
   user_id: number; own_entity_id: string; opponent_type: StrictMatchEntity['entityType'];
-  opponent_id: string; flip: number; own_version: string; opponent_version: string | null;
+  opponent_id: string; flip: number; own_version: string; opponent_version: string | null; status: string;
+  generation_request_id: string | null; payload_hash: string | null;
 };
 const projection = 'entity_type AS entityType,entity_id AS entityId,owner_id AS owner,rating,games';
 const HOUR = 3600000;
@@ -67,6 +68,10 @@ export function chooseStrictOpponent(rows: ReturnType<typeof eligible>, rng = dr
 
 function lockOf(row: LockRow, input: StrictMatchLockInput): StrictMatchLock {
   if (row.user_id !== input.userId || row.own_entity_id !== input.cardId) throw new Error('STRICT_MATCH_IDEMPOTENCY_CONFLICT');
+  if (row.status !== 'locked') throw new Error('STRICT_MATCH_ALREADY_FINISHED');
+  if (row.generation_request_id !== input.generationRequestId || row.payload_hash !== input.payloadHash) {
+    throw new Error('STRICT_MATCH_IDEMPOTENCY_CONFLICT');
+  }
   return { opponent: { entityType: row.opponent_type, entityId: row.opponent_id },
     flip: row.flip === 1, ownVersion: row.own_version, opponentVersion: row.opponent_version };
 }
@@ -82,7 +87,22 @@ export async function countStrictMatchUsage(db: AdminDatabase, userId: number, s
   return row.n;
 }
 
-const readLock = 'SELECT user_id,own_entity_id,opponent_type,opponent_id,flip,own_version,opponent_version FROM arena_strict_matches WHERE generation_id=?';
+const readLock = 'SELECT user_id,own_entity_id,opponent_type,opponent_id,flip,own_version,opponent_version,status,generation_request_id,payload_hash FROM arena_strict_matches WHERE generation_id=?';
+export async function readStrictMatchIdentity(db: AdminDatabase, generationId: string) {
+  const result = await db.prepare(`SELECT generation_id AS generationId,user_id AS userId,
+    generation_request_id AS generationRequestId,payload_hash AS payloadHash,status
+    FROM arena_strict_matches WHERE generation_id=?`).bind(generationId)
+    .all<{ generationId: string; userId: number; generationRequestId: string | null; payloadHash: string | null; status: 'locked' | 'finished' }>();
+  if (!result.success) throw new Error('STRICT_MATCH_DATABASE_UNAVAILABLE');
+  return result.results[0] ?? null;
+}
+export async function readActiveStrictMatch(db: AdminDatabase, userId: number): Promise<string | null> {
+  const result = await db.prepare("SELECT generation_id FROM arena_strict_matches WHERE user_id=? AND status='locked' ORDER BY created_at LIMIT 1")
+    .bind(userId).all<{ generation_id: string }>();
+  if (!result.success) throw new Error('STRICT_MATCH_DATABASE_UNAVAILABLE');
+  return result.results[0]?.generation_id ?? null;
+}
+
 export async function lockStrictMatch(db: AdminDatabase, input: StrictMatchLockInput): Promise<StrictMatchLock> {
   const { userId, generationId, cardId } = input;
   const now = Date.now();
@@ -90,16 +110,22 @@ export async function lockStrictMatch(db: AdminDatabase, input: StrictMatchLockI
   const day = iso(0).slice(0,10) + 'T00:00:00.000Z';
   const args = [userId, iso(24), userId, iso(24)];
   const prior = db.prepare(readLock).bind(generationId);
-  const [saved, mine, recent] = await batch(db, [
+  const [saved, mine, recent, active] = await batch(db, [
     prior, db.prepare(`SELECT ${projection} FROM arena_strict_match_pool WHERE entity_type='data_card' AND entity_id=? AND owner_id=?`).bind(cardId,userId),
     db.prepare(historySql).bind(...args),
+    db.prepare("SELECT generation_id FROM arena_strict_matches WHERE user_id=? AND status='locked' LIMIT 1").bind(userId),
   ]);
-  if (saved?.[0]) return lockOf(saved[0] as LockRow, input);
+  if (saved?.[0]) {
+    lockOf(saved[0] as LockRow, input);
+    // A new Redis reservation cannot prove that an older producer with this
+    // identity is gone. Replays subscribe to the existing reservation instead.
+    throw new Error('STRICT_MATCH_ACTIVE');
+  }
   const own = mine?.[0] as Candidate | undefined;
   if (!own) throw new Error('STRICT_MATCH_OWN_CARD_INELIGIBLE');
   const history = recent as History[];
   if (history.filter(h => h.created_at >= day).length >= 20) throw new Error('STRICT_MATCH_DAILY_LIMIT');
-  if (history.some(h => h.status === 'locked' && h.created_at >= iso(1))) throw new Error('STRICT_MATCH_ACTIVE');
+  if (active?.length) throw new Error('STRICT_MATCH_ACTIVE');
   const sparse = own.rating >= 1125;
   const sampled = await batch(db, [
     db.prepare(`SELECT ${projection} FROM arena_strict_match_pool WHERE bucket=4 AND rating>=? ORDER BY rating,random_key LIMIT 24`).bind(own.rating),
@@ -112,29 +138,36 @@ export async function lockStrictMatch(db: AdminDatabase, input: StrictMatchLockI
   // Compare the entire bounded history in the same statement as the insert.
   // It is append-only in this window, so a concurrent lock invalidates the draw.
   const insert = db.prepare(`INSERT OR IGNORE INTO arena_strict_matches
-    (generation_id,user_id,own_entity_id,opponent_type,opponent_id,own_rating,opponent_rating,flip,status,created_at,pair_key,own_version,opponent_version)
-    SELECT ?,?,a.id,p.entity_type,p.entity_id,s.rating,p.rating,?,'locked',?,?,a.updated_at,b.updated_at
+    (generation_id,user_id,own_entity_id,opponent_type,opponent_id,own_rating,opponent_rating,flip,status,created_at,pair_key,own_version,opponent_version,generation_request_id,payload_hash)
+    SELECT ?,?,a.id,p.entity_type,p.entity_id,s.rating,p.rating,?,'locked',strftime('%Y-%m-%dT%H:%M:%fZ','now'),?,a.updated_at,b.updated_at,?,?
     FROM data_cards a JOIN arena_strict_match_pool s ON s.entity_type='data_card' AND s.entity_id=a.id
     JOIN arena_strict_match_pool p ON p.entity_type=? AND p.entity_id=?
     LEFT JOIN data_cards b ON p.entity_type='data_card' AND b.id=p.entity_id
     WHERE a.id=? AND a.user_id=? AND a.type='character' AND a.is_public=1 AND a.review_status='approved' AND a.deleted_at IS NULL
     AND s.rating=? AND s.games=? AND p.rating=? AND p.games=?
     AND (p.entity_type='preset' OR (b.type='character' AND b.is_public=1 AND b.review_status='approved' AND b.deleted_at IS NULL AND b.user_id<>a.user_id))
+    AND strftime('%Y-%m-%d','now')=?
+    AND NOT EXISTS (SELECT 1 FROM battle_report_generations WHERE id=?)
+    AND NOT EXISTS (SELECT 1 FROM arena_strict_matches WHERE user_id=? AND status='locked')
     AND (SELECT COUNT(*) FROM (${historySql}))=?`)
-    .bind(generationId,userId,uint() & 1,iso(0),opp.pairKey,opp.entityType,opp.entityId,cardId,userId,
-      own.rating,own.games,opp.rating,opp.games,...args,history.length);
+    .bind(generationId,userId,uint() & 1,opp.pairKey,input.generationRequestId,input.payloadHash,opp.entityType,opp.entityId,cardId,userId,
+      own.rating,own.games,opp.rating,opp.games,day.slice(0,10),generationId,userId,...args,history.length);
   const [, locked] = await batch(db,[insert,prior]);
   if (!locked?.[0]) throw new Error('STRICT_MATCH_LOCK_CONFLICT');
   return lockOf(locked[0] as LockRow, input);
 }
 
-export async function finishStrictMatch(db: AdminDatabase, generationId: string) {
+export async function finishStrictMatch(db: AdminDatabase, generationId: string, identity: { userId: number; generationRequestId: string; payloadHash: string }) {
   const now = new Date().toISOString();
-  await batch(db, [
-    db.prepare("UPDATE arena_strict_matches SET status='finished',finished_at=? WHERE generation_id=? AND status='locked'").bind(now,generationId),
-    db.prepare('DELETE FROM arena_strict_matches WHERE generation_id IN (SELECT generation_id FROM arena_strict_matches WHERE created_at<? ORDER BY created_at LIMIT 4)')
+  const [, matched] = await batch(db, [
+    db.prepare("UPDATE arena_strict_matches SET status='finished',finished_at=? WHERE generation_id=? AND user_id=? AND generation_request_id=? AND payload_hash=? AND status='locked'")
+      .bind(now,generationId,identity.userId,identity.generationRequestId,identity.payloadHash),
+    db.prepare("SELECT generation_id FROM arena_strict_matches WHERE generation_id=? AND user_id=? AND generation_request_id=? AND payload_hash=? AND status='finished'")
+      .bind(generationId,identity.userId,identity.generationRequestId,identity.payloadHash),
+    db.prepare("DELETE FROM arena_strict_matches WHERE generation_id IN (SELECT generation_id FROM arena_strict_matches WHERE status='finished' AND created_at<? ORDER BY created_at LIMIT 4)")
       .bind(new Date(Date.now()-720*HOUR).toISOString()),
   ]);
+  return Boolean(matched?.length);
 }
 
 export async function verifyStrictMatch(db: AdminDatabase, userId: number, generationId: string, entities: readonly StrictMatchEntity[]) {

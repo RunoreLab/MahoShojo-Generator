@@ -1,5 +1,5 @@
 import { inferCharacterKind } from '@mahoshojo/domain/data-cards';
-import { lockStrictMatch, finishStrictMatch } from '../admin/strict-match';
+import { lockStrictMatch, finishStrictMatch, readActiveStrictMatch, readStrictMatchIdentity } from '../admin/strict-match';
 import type { AdminDatabase } from '../admin/database';
 import type { NodeDataD1Client } from '../node-runtime/data-ports';
 import { digestArenaRatingJson, type ArenaRatingBoundEntity } from './rating-entity-binding';
@@ -25,17 +25,26 @@ function database(options: Options): AdminDatabase {
 
 export function strictGenerationHooks(options: Options) {
   return {
-    async finishStrictMatch(generationId: string) {
-      await finishStrictMatch(database(options), generationId);
+    async readActiveStrictMatch(actorKey: string) {
+      if (!/^user:[1-9]\d*$/u.test(actorKey)) throw new Error('STRICT_MATCH_DATABASE_UNAVAILABLE');
+      const userId = Number(actorKey.slice(5));
+      if (!Number.isSafeInteger(userId)) throw new Error('STRICT_MATCH_DATABASE_UNAVAILABLE');
+      return readActiveStrictMatch(database(options), userId);
     },
-    async matchStrict({ generationId, actorKey, payload }: {
-      generationId: string; actorKey: string; payload: Record<string, unknown>;
+    async readStrictMatchIdentity(generationId: string) {
+      return readStrictMatchIdentity(database(options), generationId);
+    },
+    async finishStrictMatch(generationId: string, identity: { userId: number; generationRequestId: string; payloadHash: string }) {
+      return finishStrictMatch(database(options), generationId, identity);
+    },
+    async matchStrict({ generationId, generationRequestId, payloadHash, actorKey, payload }: {
+      generationId: string; generationRequestId: string; payloadHash: string; actorKey: string; payload: Record<string, unknown>;
     }) {
       const userId = Number(actorKey.slice(5));
       const cardId = (payload.combatants as {sourceDataCardId: string}[])[0]!.sourceDataCardId;
       const db = database(options);
       try {
-        const { opponent, flip, ownVersion, opponentVersion } = await lockStrictMatch(db, { generationId, userId, cardId });
+        const { opponent, flip, ownVersion, opponentVersion } = await lockStrictMatch(db, { generationId, generationRequestId, payloadHash, userId, cardId });
         const own: Reference = { entityType: 'data_card', entityId: cardId };
         const refs = flip ? [opponent, own] : [own, opponent];
         const rows = await db.prepare(`SELECT id,user_id,data,updated_at FROM data_cards
@@ -76,6 +85,8 @@ export function strictGenerationHooks(options: Options) {
           STRICT_MATCH_OWN_CARD_INELIGIBLE: '请使用自己的公开已审核角色卡',
           STRICT_MATCH_CARD_CHANGED: '已锁定的角色发生变化，本局无法继续',
           STRICT_MATCH_ACTIVE: '已有进行中的严格排位，请返回原对局',
+          STRICT_MATCH_ALREADY_FINISHED: '该严格排位请求已结束，请重新开始',
+          STRICT_MATCH_IDEMPOTENCY_CONFLICT: '该请求标识已用于其他严格排位，请重新开始',
         };
         if (!Object.prototype.hasOwnProperty.call(errors, code)) throw error;
         return Response.json({ code, error: errors[code] }, { status: 409 });

@@ -350,6 +350,211 @@ try {
     || reaper.mode !== 'scenario') {
     throw new Error('ARENA_REDIS_REAPER_FENCING_FAILED');
   }
+
+  // Exercise strict generations separately from the ordinary cancel path above.
+  // Every identifier includes the per-run token so the existing cleanup only
+  // removes this verifier's synthetic records.
+  const strictGenerationId = `generation-strict-${token}`;
+  const strictRequestId = `request-strict-${token}`;
+  const strictActorKey = `user:strict-${token}`;
+  const strictProducerToken = `producer-strict-${token}`;
+  const strictReaperToken = `reaper-strict-${token}`;
+  const strictCreated = await store.reserve({
+    actorKey: strictActorKey,
+    generationRequestId: strictRequestId,
+    generationId: strictGenerationId,
+    payloadHash: 'payload-strict',
+    producerToken: strictProducerToken,
+    strictRandomMatch: true,
+    now,
+    leaseExpiresAt,
+  });
+  const strictRunning = await store.markRunning({
+    generationId: strictGenerationId, producerToken: strictProducerToken, now, leaseExpiresAt,
+  });
+  const strictState = await store.readState({ generationId: strictGenerationId, actorKey: strictActorKey });
+  const strictCancel = await store.requestCancel({
+    generationId: strictGenerationId, actorKey: strictActorKey, reason: 'user', now,
+  });
+  const strictHeartbeat = await store.heartbeat({
+    generationId: strictGenerationId, producerToken: strictProducerToken, now, leaseExpiresAt,
+  });
+  const strictStateAfterCancel = await store.readState({ generationId: strictGenerationId, actorKey: strictActorKey });
+  if (strictCreated.kind !== 'created' || !strictRunning.owned || strictRunning.cancelRequested
+    || strictState?.strictRandomMatch !== true || strictState.status !== 'running'
+    || strictCancel.kind !== 'finalizing' || !strictHeartbeat.owned || strictHeartbeat.cancelRequested
+    || strictStateAfterCancel?.status !== 'running' || strictStateAfterCancel.cancelRequested) {
+    throw new Error('ARENA_REDIS_STRICT_CANCEL_OR_MARKER_FAILED');
+  }
+
+  const strictExpiredNow = '2026-08-25T04:02:00.000Z';
+  const strictReaperExpiresAt = '2026-08-25T04:03:00.000Z';
+  const strictEarlyClaim = await store.claimLeaseExpiry({
+    generationId: strictGenerationId, actorKey: strictActorKey, reaperToken: strictReaperToken,
+    now, leaseExpiresAt: strictReaperExpiresAt,
+  });
+  const strictReaper = await store.claimLeaseExpiry({
+    generationId: strictGenerationId, actorKey: strictActorKey, reaperToken: strictReaperToken,
+    now: strictExpiredNow, leaseExpiresAt: strictReaperExpiresAt,
+  });
+  const strictOldHeartbeat = await store.heartbeat({
+    generationId: strictGenerationId, producerToken: strictProducerToken,
+    now: strictExpiredNow, leaseExpiresAt: strictReaperExpiresAt,
+  });
+  const strictOldAppend = await store.appendEvents({
+    generationId: strictGenerationId, producerToken: strictProducerToken,
+    events: [{ type: 'markdown', data: { chunk: 'old producer must be fenced' } }], now: strictExpiredNow,
+  });
+  const strictOldTerminal = await store.markTerminal({
+    generationId: strictGenerationId, producerToken: strictProducerToken,
+    terminal: { status: 'completed' },
+    terminalEvent: { type: 'done', data: { ok: true, status: 'completed' } },
+    clearTerminalSnapshot: true, now: strictExpiredNow,
+  });
+  if (strictEarlyClaim.kind !== 'not-expired' || strictReaper.kind !== 'claimed'
+    || strictReaper.generationRequestId !== strictRequestId || strictReaper.payloadHash !== 'payload-strict'
+    || strictOldHeartbeat.owned || strictOldAppend.owned || strictOldAppend.events.length !== 0
+    || strictOldTerminal.owned || strictOldTerminal.applied) {
+    throw new Error('ARENA_REDIS_STRICT_REAPER_FENCING_FAILED');
+  }
+  const strictTerminal = await store.markTerminal({
+    generationId: strictGenerationId, producerToken: strictReaperToken,
+    terminal: { status: 'producer_lost', code: 'PRODUCER_LEASE_EXPIRED' },
+    terminalEvent: { type: 'error', data: { ok: false, status: 'producer_lost', code: 'PRODUCER_LEASE_EXPIRED' } },
+    clearTerminalSnapshot: true, now: strictExpiredNow,
+  });
+  const recoveredStrictState = await store.readState({ generationId: strictGenerationId, actorKey: strictActorKey });
+  if (!strictTerminal.owned || !strictTerminal.applied || recoveredStrictState?.strictRandomMatch !== true
+    || recoveredStrictState.status !== 'producer_lost') {
+    throw new Error('ARENA_REDIS_STRICT_REAPER_TERMINAL_FAILED');
+  }
+
+  // Corrupt only a second synthetic state and verify both the read path and the
+  // shared Lua mutation guard fail closed without changing that state.
+  const corruptGenerationId = `generation-strict-corrupt-${token}`;
+  const corruptProducerToken = `producer-strict-corrupt-${token}`;
+  await store.reserve({
+    actorKey: strictActorKey,
+    generationRequestId: `request-strict-corrupt-${token}`,
+    generationId: corruptGenerationId,
+    payloadHash: 'payload-strict-corrupt',
+    producerToken: corruptProducerToken,
+    strictRandomMatch: true,
+    now,
+    leaseExpiresAt,
+  });
+  await store.markRunning({ generationId: corruptGenerationId, producerToken: corruptProducerToken, now, leaseExpiresAt });
+  const corruptStateKey = `mahoshojo:gen:v1:${corruptGenerationId}:state`;
+  const originalState = await cleanup.get(corruptStateKey);
+  const originalTtl = await cleanup.pTTL(corruptStateKey);
+  if (!originalState || originalTtl <= 0) throw new Error('ARENA_REDIS_STRICT_CORRUPT_FIXTURE_MISSING');
+  const corruptedState = JSON.stringify({ ...JSON.parse(originalState), strictRandomMatch: 'true' });
+  await cleanup.set(corruptStateKey, corruptedState, { PX: originalTtl });
+  const corruptReadError: unknown = await store.readState({ generationId: corruptGenerationId, actorKey: strictActorKey })
+    .then(() => null, (error: unknown) => error);
+  const corruptMutationError: unknown = await store.requestCancel({
+    generationId: corruptGenerationId, actorKey: strictActorKey, reason: 'user', now,
+  }).then(() => null, (error: unknown) => error);
+  if (!(corruptReadError instanceof Error) || !corruptReadError.message.includes('REDIS_GENERATION_STATE_INVALID')
+    // RedisRuntime intentionally sanitizes script errors at its public boundary.
+    || !(corruptMutationError instanceof Error) || !corruptMutationError.message.includes('REDIS_GENERATION_COMMAND_FAILED')
+    || await cleanup.get(corruptStateKey) !== corruptedState) {
+    throw new Error('ARENA_REDIS_STRICT_INVALID_MARKER_NOT_REJECTED');
+  }
+
+  // Pending admission cannot dispatch, cancel, reap or publish a terminal.
+  const pendingGenerationId = `generation-identity-pending-${token}`;
+  const pendingProducerToken = `producer-identity-pending-${token}`;
+  const pendingCreated = await store.reserve({
+    actorKey: strictActorKey, generationRequestId: `request-identity-pending-${token}`, generationId: pendingGenerationId,
+    payloadHash: 'payload-identity-pending', producerToken: pendingProducerToken,
+    identityCheckPending: true, now, leaseExpiresAt,
+  });
+  const pendingStateKey = `mahoshojo:gen:v1:${pendingGenerationId}:state`;
+  const pendingRaw = await cleanup.get(pendingStateKey);
+  const pendingState = await store.readState({ generationId: pendingGenerationId, actorKey: strictActorKey });
+  const pendingWrongToken = await store.confirmIdentity!({ generationId: pendingGenerationId, producerToken: `producer-wrong-${token}`, now });
+  const pendingExpired = await store.confirmIdentity!({ generationId: pendingGenerationId, producerToken: pendingProducerToken, now: leaseExpiresAt });
+  const pendingStart = await store.markRunning({ generationId: pendingGenerationId, producerToken: pendingProducerToken, now, leaseExpiresAt });
+  const pendingCancel = await store.requestCancel({ generationId: pendingGenerationId, actorKey: strictActorKey, reason: 'user', now });
+  const pendingReaper = await store.claimLeaseExpiry({
+    generationId: pendingGenerationId, actorKey: strictActorKey, reaperToken: `reaper-pending-${token}`,
+    now: strictExpiredNow, leaseExpiresAt: strictReaperExpiresAt,
+  });
+  const pendingTerminal = await store.markTerminal({
+    generationId: pendingGenerationId, producerToken: pendingProducerToken,
+    terminal: { status: 'failed', code: 'SYNTHETIC_PENDING' },
+    terminalEvent: { type: 'error', data: { ok: false, status: 'failed', code: 'SYNTHETIC_PENDING' } },
+    clearTerminalSnapshot: true, now,
+  });
+  if (pendingCreated.kind !== 'created' || !pendingRaw || pendingState?.identityCheckPending !== true
+    || pendingWrongToken.owned || pendingExpired.owned || pendingStart.owned
+    || pendingCancel.kind !== 'finalizing' || pendingReaper.kind !== 'not-expired'
+    || pendingTerminal.owned || pendingTerminal.applied || await cleanup.get(pendingStateKey) !== pendingRaw) {
+    throw new Error('ARENA_REDIS_IDENTITY_PENDING_FENCE_FAILED');
+  }
+  const pendingTtlBefore = await cleanup.pTTL(pendingStateKey);
+  const pendingConfirmed = await store.confirmIdentity!({ generationId: pendingGenerationId, producerToken: pendingProducerToken, now });
+  const pendingTtlAfter = await cleanup.pTTL(pendingStateKey);
+  const pendingStateAfterConfirm = await store.readState({ generationId: pendingGenerationId, actorKey: strictActorKey });
+  const pendingConfirmedTwice = await store.confirmIdentity!({ generationId: pendingGenerationId, producerToken: pendingProducerToken, now });
+  const pendingConfirmedStart = await store.markRunning({ generationId: pendingGenerationId, producerToken: pendingProducerToken, now, leaseExpiresAt });
+  const pendingConfirmedCancel = await store.requestCancel({ generationId: pendingGenerationId, actorKey: strictActorKey, reason: 'user', now });
+  if (!pendingConfirmed.owned || pendingConfirmedTwice.owned || pendingStateAfterConfirm?.identityCheckPending !== undefined
+    || pendingTtlBefore <= 0 || pendingTtlAfter <= 0 || pendingTtlAfter > pendingTtlBefore
+    || !pendingConfirmedStart.owned || pendingConfirmedCancel.kind !== 'accepted') {
+    throw new Error('ARENA_REDIS_IDENTITY_CONFIRM_FAILED');
+  }
+
+  // Exercise all write guards even for an inconsistent running+pending state.
+  const invalidPendingId = `generation-identity-inconsistent-${token}`;
+  const invalidPendingProducer = `producer-identity-inconsistent-${token}`;
+  await store.reserve({
+    actorKey: strictActorKey, generationRequestId: `request-identity-inconsistent-${token}`,
+    generationId: invalidPendingId, payloadHash: 'payload-identity-inconsistent', producerToken: invalidPendingProducer,
+    identityCheckPending: true, now, leaseExpiresAt,
+  });
+  const invalidPendingStateKey = `mahoshojo:gen:v1:${invalidPendingId}:state`;
+  const invalidPendingRaw = await cleanup.get(invalidPendingStateKey);
+  if (!invalidPendingRaw) throw new Error('ARENA_REDIS_IDENTITY_INCONSISTENT_FIXTURE_MISSING');
+  const invalidPendingRunning = JSON.stringify({ ...JSON.parse(invalidPendingRaw), status: 'running' });
+  await cleanup.set(invalidPendingStateKey, invalidPendingRunning, { KEEPTTL: true });
+  const inconsistentHeartbeat = await store.heartbeat({ generationId: invalidPendingId, producerToken: invalidPendingProducer, now, leaseExpiresAt });
+  const inconsistentAppend = await store.appendEvents({ generationId: invalidPendingId, producerToken: invalidPendingProducer, now,
+    events: [{ type: 'markdown', data: { chunk: 'must not emit' } }] });
+  const inconsistentSnapshot = await store.writeSnapshot({ generationId: invalidPendingId, producerToken: invalidPendingProducer, now,
+    snapshot: { status: 'running', markdown: 'must not save', reasoning: '', lastEventId: null, updatedAt: now } });
+  const inconsistentFinalization = await store.claimFinalization({ generationId: invalidPendingId, producerToken: invalidPendingProducer, now, leaseExpiresAt });
+  const inconsistentTerminal = await store.markTerminal({ generationId: invalidPendingId, producerToken: invalidPendingProducer,
+    terminal: { status: 'completed' }, terminalEvent: { type: 'done', data: { ok: true, status: 'completed' } }, clearTerminalSnapshot: true, now });
+  const inconsistentConfirm = await store.confirmIdentity!({ generationId: invalidPendingId, producerToken: invalidPendingProducer, now });
+  if (inconsistentHeartbeat.owned || inconsistentAppend.owned || inconsistentAppend.events.length !== 0
+    || inconsistentSnapshot.owned || inconsistentFinalization.kind !== 'fenced' || inconsistentTerminal.owned
+    || inconsistentTerminal.applied || inconsistentConfirm.owned || await cleanup.get(invalidPendingStateKey) !== invalidPendingRunning
+    || await cleanup.exists(`mahoshojo:gen:v1:${invalidPendingId}:events`)) {
+    throw new Error('ARENA_REDIS_IDENTITY_PENDING_MUTATION_FAILED');
+  }
+
+  const invalidPendingValue = JSON.stringify({ ...JSON.parse(invalidPendingRaw), identityCheckPending: 'false' });
+  await cleanup.set(invalidPendingStateKey, invalidPendingValue, { KEEPTTL: true });
+  const invalidPendingReadError: unknown = await store.readState({ generationId: invalidPendingId, actorKey: strictActorKey }).then(() => null, (error: unknown) => error);
+  const invalidPendingConfirmError: unknown = await store.confirmIdentity!({ generationId: invalidPendingId, producerToken: invalidPendingProducer, now }).then(() => null, (error: unknown) => error);
+  if (!(invalidPendingReadError instanceof Error) || !invalidPendingReadError.message.includes('REDIS_GENERATION_STATE_INVALID')
+    || !(invalidPendingConfirmError instanceof Error) || !invalidPendingConfirmError.message.includes('REDIS_GENERATION_COMMAND_FAILED')
+    || await cleanup.get(invalidPendingStateKey) !== invalidPendingValue) {
+    throw new Error('ARENA_REDIS_IDENTITY_INVALID_MARKER_NOT_REJECTED');
+  }
+
+  const pendingReleaseId = `generation-identity-release-${token}`;
+  const pendingReleaseProducer = `producer-identity-release-${token}`;
+  await store.reserve({
+    actorKey: strictActorKey, generationRequestId: `request-identity-release-${token}`, generationId: pendingReleaseId,
+    payloadHash: 'payload-identity-release', producerToken: pendingReleaseProducer, identityCheckPending: true, now, leaseExpiresAt,
+  });
+  const pendingReleased = await store.releaseReservation({ generationId: pendingReleaseId, producerToken: pendingReleaseProducer });
+  if (!pendingReleased.released || await store.readState({ generationId: pendingReleaseId, actorKey: strictActorKey }) !== null) {
+    throw new Error('ARENA_REDIS_IDENTITY_PENDING_RELEASE_FAILED');
+  }
   console.info(JSON.stringify({
     arenaRedis: true,
     reservation: true,
@@ -366,6 +571,13 @@ try {
     sameRuntimeReadWriteIsolation: true,
     blockingPoolIdleStable: true,
     expiredProducerFencing: true,
+    strictMarkerRoundTrip: true,
+    strictCancelBlocked: true,
+    strictReaperFencing: true,
+    strictInvalidMarkerRejected: true,
+    identityPendingFence: true,
+    identityConfirmCas: true,
+    identityPendingRelease: true,
     streamMissing: true,
     terminalTtl: true,
   }));
