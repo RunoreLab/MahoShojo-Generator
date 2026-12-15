@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 
-const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as { DatabaseSync: new (name: string) => any };
+const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as { DatabaseSync: new (_name: string) => any };
 const migration = readFileSync(new URL('../../../drizzle/0023_strict_match_pool.sql', import.meta.url), 'utf8');
 const presetSource = readFileSync(new URL('../../../packages/domain/src/presets.ts', import.meta.url), 'utf8');
 

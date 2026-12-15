@@ -10,7 +10,7 @@ type Reference = Pick<ArenaRatingBoundEntity, 'entityType' | 'entityId'>;
 type CardRow = { id: string; user_id: number; data: string; updated_at: string };
 type Options = {
   getD1Client?(): NodeDataD1Client | null;
-  strictPreset?(id: string): unknown;
+  strictPreset?(_id: string): unknown;
 };
 
 function database(options: Options): AdminDatabase {
