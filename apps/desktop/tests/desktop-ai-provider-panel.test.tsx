@@ -158,12 +158,34 @@ describe('DesktopAiProviderPanel', () => {
     expect(container.textContent).toContain('一号');
     expect(container.textContent).toContain('接收方：http://127.0.0.1:11434/v1');
     expect(container.textContent).toContain('模型：m1');
-    expect(container.textContent).toContain('客户端直连暂不发送推理设置');
+    expect(container.textContent).toContain('当前直连模型暂不支持推理设置');
     expect(container.querySelector('fieldset input[type=radio]')).toBeNull();
     expect(container.textContent).not.toContain('服务器 · 云端');
     expect(button('测试当前连接')).toBeTruthy();
     // 高级参数区块（折叠标题由 AdvancedGenerationSettings 渲染）。
     expect(container.textContent).toContain('高级生成设置');
+  });
+
+  it('直连 DeepSeek 可保存推理开关，切到支持档位的 OpenRouter 模型后显示滑条', async () => {
+    await mount();
+    const store = getDesktopAiConfigStore();
+    await act(async () => {
+      store.selectProviderTarget({ kind: 'preset', providerId: 'deepseek' });
+      store.selectPresetModel('deepseek', 'deepseek-flash');
+    });
+    await settle();
+    const off = container.querySelector<HTMLInputElement>('input[type=radio][aria-label="关闭"]');
+    expect(off).toBeTruthy();
+    await act(async () => off!.click());
+    expect(store.getSnapshot().presetsByProviderId.deepseek?.generationOverrides['deepseek-flash']?.thinking)
+      .toEqual({ mode: 'disabled' });
+    await act(async () => {
+      store.selectProviderTarget({ kind: 'preset', providerId: 'openrouter' });
+      store.selectPresetModel('openrouter', 'google/gemini-3.1-pro-preview');
+    });
+    await settle();
+    expect(container.querySelector('input[type=range]')).toBeTruthy();
+    expect(container.querySelector('input[type=radio][aria-label="关闭"]')).toBeNull();
   });
 
   it('switches to server via the shared system option and back to a connection', async () => {
@@ -173,7 +195,7 @@ describe('DesktopAiProviderPanel', () => {
     await settle();
     expect(getDesktopAiConfigStore().getSnapshot().selection.executionPreference).toBe('server');
     expect(container.textContent).toContain('使用系统默认配置');
-    expect(container.textContent).not.toContain('客户端直连暂不发送推理设置');
+    expect(container.textContent).not.toContain('当前直连模型暂不支持推理设置');
     expect(container.textContent).not.toContain('接收方：');
     // 服务器位置生效时系统模型行与高级参数照常呈现（systemConfig 下发）。
     const modelTrigger = triggers()[1]!;

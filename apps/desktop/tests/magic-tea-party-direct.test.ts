@@ -25,6 +25,19 @@ const paged = (source: Array<{ ordinal: number; message: TeaMessageDocument }> =
   return { read, mutate: vi.fn() } satisfies TeaNativePort;
 };
 describe('Desktop Tea actual shared prompt and Direct bridge', () => {
+  it('聊天、选项和摘要使用相同的当前预设推理档位', async () => {
+    const thinking = { mode: 'enabled', effort: 'high' } as const;
+    const preset: ResolvedDesktopAiTarget = {
+      ...target, providerTarget: { kind: 'preset', providerId: 'openrouter' },
+      modelId: 'google/gemini-3.1-pro-preview', generationOverrides: { thinking },
+    };
+    for (const kind of ['chat', 'choices'] as const) {
+      const request = await prepareTeaDirectRequest(paged(), record(), preset, null, 'request', () => true, kind);
+      expect(request.thinking).toEqual(thinking);
+    }
+    const summary = await prepareTeaSummaryRequest(paged(), record(), preset, 'summary', () => true);
+    expect(summary.request.thinking).toEqual(thinking);
+  });
   it.each(['provider', 'stopped', 'failed'] as const)('keeps %s reasoning in the canonical envelope without changing the accepted body', completion => {
     const placeholder: TeaMessageDocument = { id: 'a', sessionId: 'tea', role: 'assistant', content: '', createdAt: 1, status: 'streaming' };
     for (const kind of ['chat', 'choices', 'summary'] as const) {

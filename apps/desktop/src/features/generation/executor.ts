@@ -19,6 +19,7 @@ import {
 import { exceedsUtf8ByteLimit } from '@mahoshojo/domain/data-card-size';
 import type { JsonValue } from '@mahoshojo/contracts/json-value';
 import type { UserGenerationOverrides } from '@mahoshojo/ai-core/generation-settings';
+import { projectDirectThinking } from '../providers/protocol-capabilities';
 import { AiStreamProtocolError, collectAiStreamResult, looksLikeTrivialEmptyOutput, type AiStreamEvent } from '@mahoshojo/ai-core/stream-events';
 import { desktopChannelDeliveryFailure } from '../../platform/direct-ai-bridge';
 
@@ -45,8 +46,7 @@ export interface DesktopGenerationIntent {
   generationMode?: 'stream' | 'non-stream';
   /**
    * 连接级高级生成设置（D5.0b 统一配置状态）。
-   * 逐项覆盖任务默认值。direct 通路下发 temperature/maxOutputTokens（native
-   * 生成编排尚不下发 `thinking`，该偏好保持原兼容行为）；
+   * 逐项覆盖任务默认值。direct 通路按预设和协议能力投影推理偏好。
    * hosted 通路经 `systemConfig.generationOverrides` 携带到服务器解析
    * （D5.1-AIP-r1），语义与 Web `customProvider.generationOverrides` 一致。
    */
@@ -231,6 +231,7 @@ export const executeDirectGeneration = async <
       { role: 'user', content: config.promptBuilder(snapshot) },
     ],
     temperature: intent.overrides?.temperature ?? config.temperature,
+    ...projectDirectThinking(options.providerTarget, intent.modelId, intent.overrides?.thinking),
     ...(intent.overrides?.maxOutputTokens !== undefined
       ? { maxOutputTokens: intent.overrides.maxOutputTokens }
       : {}),

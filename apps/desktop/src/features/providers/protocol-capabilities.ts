@@ -1,8 +1,11 @@
 import {
   getModelGenerationCapabilities,
+  getDirectPresetThinking,
   type ModelGenerationCapabilities,
 } from '@mahoshojo/ai-core/generation-settings';
 import type { DirectProviderAdapter } from '@mahoshojo/contracts/provider-profile';
+import type { DesktopProviderTarget } from '@mahoshojo/contracts/provider-target';
+import type { AiExecutionThinking } from '@mahoshojo/contracts/ai-execution';
 
 /** Native 已实现的自定义 Profile 协议；不据此自动放开项目预设。 */
 export const DESKTOP_DIRECT_ADAPTERS: ReadonlySet<DirectProviderAdapter> = new Set([
@@ -60,3 +63,29 @@ export const getDesktopGenerationCapabilities = (
       thinking: { support: 'unsupported', canDisable: false, hint: DESKTOP_GOOGLE_POLICY.thinkingHint },
     }
     : getModelGenerationCapabilities(scope, modelId);
+
+/** Direct 的参数由预设身份、模型和实际协议共同决定。自定义连接不能凭名称继承预设能力。 */
+export const getDirectThinkingCapability = (
+  target: DesktopProviderTarget | null | undefined,
+  modelId: string | undefined,
+): DesktopGenerationCapabilities['thinking'] => {
+  const unsupported = { support: 'unsupported' as const, hint: '当前直连模型暂不支持推理设置，已保存的偏好仍可用于服务器生成。' };
+  if (target?.kind !== 'preset' || !modelId) return unsupported;
+  const thinking = getDirectPresetThinking(target.providerId, modelId);
+  return thinking.support === 'supported' ? thinking : unsupported;
+};
+
+export const projectDirectThinking = (
+  target: DesktopProviderTarget | undefined,
+  modelId: string | undefined,
+  choice: AiExecutionThinking | undefined,
+): { thinking?: AiExecutionThinking } => {
+  if (!choice || choice.mode === 'default') return {};
+  // 订阅只接收当前账户目录已筛选的档位，Native 会再次核验。
+  if (target?.kind === 'chatgpt-plan') return { thinking: { ...choice } };
+  const capability = getDirectThinkingCapability(target, modelId);
+  if (capability.support !== 'supported') return {};
+  if (choice.mode === 'disabled') return capability.canDisable ? { thinking: { mode: 'disabled' } } : {};
+  return { thinking: choice.effort && capability.efforts?.includes(choice.effort)
+    ? { mode: 'enabled', effort: choice.effort } : { mode: 'enabled' } };
+};

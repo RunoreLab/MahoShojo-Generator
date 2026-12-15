@@ -43,6 +43,20 @@ const harness = (text = streamText, configure?: (events: AiStreamEvent[], reques
 
 describe('typed Arena Direct adapter', () => {
   it.each([
+    [{ mode: 'default' }, undefined, undefined],
+    [{ mode: 'disabled' }, { mode: 'disabled' }, 32_768],
+    [{ mode: 'enabled' }, { mode: 'enabled' }, undefined],
+  ] as const)('DeepSeek 直连按实际推理偏好 %j 决定输出额度', async (thinking, expected, maxOutputTokens) => {
+    const native = harness();
+    const result = await executeArenaDirect(
+      { ...native.options, providerTarget: { kind: 'preset', providerId: 'deepseek' } },
+      input(), { ...task(), modelId: 'deepseek-flash', thinking, maxOutputTokens: undefined }, host(), new AbortController().signal,
+    );
+    expect(result.status).toBe('completed');
+    expect(native.request?.thinking).toEqual(expected);
+    expect(native.request?.maxOutputTokens).toBe(maxOutputTokens);
+  });
+  it.each([
     ['deepseek-chat', undefined, 32_768],
     ['deepseek-chat', 2048, 2048],
     ['deepseek-flash', undefined, undefined],

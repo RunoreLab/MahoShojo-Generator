@@ -7,6 +7,7 @@ import {
 import { AiExecutionRequestSchema, type AiExecutionRequest } from '@mahoshojo/contracts/ai-execution';
 import type { MagicTeaPartyHistoryMessage, MagicTeaPartySession } from '@mahoshojo/domain/magic-tea-party/types';
 import type { ResolvedDesktopAiTarget } from '../ai-config/desktop-ai-config';
+import { projectDirectThinking } from '../providers/protocol-capabilities';
 import type { TeaNativePort } from '../../platform/magic-tea-party-native';
 import { assertTeaCurrent, isTeaScalarText, readTeaMessagePages, teaMessageView, teaSessionView, type TeaRecord } from './direct';
 
@@ -87,6 +88,7 @@ async function prepareSummary(port: TeaNativePort, record: TeaRecord, target: Re
   });
   if (!isTeaScalarText(promptMessages.systemPrompt) || !isTeaScalarText(promptMessages.prompt)) throw new Error('请求含不完整的 Unicode 字符，请修正来源后重试；原正文已保留');
   const request = AiExecutionRequestSchema.parse({ requestId, contractVersion: 1, mode: target.mode, modelId: target.modelId,
+    ...projectDirectThinking(target.providerTarget, target.modelId, target.generationOverrides?.thinking),
     messages: [{ role: 'system', content: promptMessages.systemPrompt }, { role: 'user', content: promptMessages.prompt }], temperature: target.generationOverrides?.temperature ?? 0.3,
     ...(autoBudget ? { maxOutputTokens: autoBudget.maxOutputTokens }
       : target.generationOverrides?.maxOutputTokens === undefined ? {} : { maxOutputTokens: target.generationOverrides.maxOutputTokens }), responseFormat: 'text' });

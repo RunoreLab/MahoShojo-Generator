@@ -27,7 +27,7 @@ const input: FreeGenerationInput = {
 const directHarness = (text: string) => {
   let sent: AiExecutionRequest | undefined;
   const invoke = vi.fn(withFixtureStreamReceipt(async (command: string, args?: Record<string, unknown>) => {
-    if (command !== STREAM_DIRECT_AI_COMMAND) throw new Error(`unexpected command: ${command}`);
+    if (command !== STREAM_DIRECT_AI_COMMAND && command !== 'stream_target_ai') throw new Error(`unexpected command: ${command}`);
     sent = args!.request as AiExecutionRequest;
     const channel = args!.onEvent as { onmessage: (event: AiStreamEvent) => void };
     const identity = { requestId: sent.requestId, contractVersion: 1 as const, mode: sent.mode };
@@ -48,6 +48,17 @@ const magicalGirlCard = {
 };
 
 describe('Desktop Free generation seam', () => {
+  it('共享直连执行器转交已登记的推理档位，自定义同名目标不继承预设能力', async () => {
+    const thinking = { mode: 'enabled', effort: 'high' } as const;
+    for (const providerTarget of [{ kind: 'preset', providerId: 'openrouter' }, { kind: 'custom', profileId: 'openrouter' }] as const) {
+      const native = directHarness(JSON.stringify(magicalGirlCard));
+      await executeFreeGeneration({ ...native.options, providerTarget }, input, {
+        requestId: 'free-thinking', mode: 'direct-remote', modelId: 'google/gemini-3.1-pro-preview', overrides: { thinking },
+      }, new AbortController().signal);
+      expect(native.request).toBeTruthy();
+      expect(native.request?.thinking).toEqual(providerTarget.kind === 'preset' ? thinking : undefined);
+    }
+  });
   it('direct 通路用共源 prompt/schema，产出带 templateId 的非原生结构化卡并剥除伪造签名', async () => {
     const native = directHarness(JSON.stringify({ ...magicalGirlCard, signature: 'forged', userAnswers: [{ q: 'x' }] }));
     const outcome = await executeFreeGeneration(native.options, input, { requestId: 'f-1', mode: 'direct-local' }, new AbortController().signal);

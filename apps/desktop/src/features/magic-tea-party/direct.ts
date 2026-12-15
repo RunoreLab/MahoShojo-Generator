@@ -15,6 +15,7 @@ import type { TeaNativePort } from '../../platform/magic-tea-party-native';
 import { createDesktopAiExecutionPort, type DesktopAiExecutionOptions } from '../../platform/desktop-ai-execution';
 import { desktopChannelDeliveryFailure } from '../../platform/direct-ai-bridge';
 import type { ResolvedDesktopAiTarget } from '../ai-config/desktop-ai-config';
+import { projectDirectThinking } from '../providers/protocol-capabilities';
 
 export const isTeaScalarText = (value: string): boolean => {
   for (let i = 0; i < value.length; i += 1) {
@@ -133,6 +134,7 @@ export async function prepareTeaDirectRequest(port: TeaNativePort, record: TeaRe
   // Existing isolated code units are rejected, never normalized or replaced.
   if (!isTeaScalarText(prompt.systemPrompt) || !isTeaScalarText(prompt.prompt)) throw new Error('请求含不完整的 Unicode 字符，请修正来源后重试；原正文已保留');
   return AiExecutionRequestSchema.parse({ requestId, contractVersion: 1, mode: target.mode, modelId: target.modelId,
+    ...projectDirectThinking(target.providerTarget, target.modelId, target.generationOverrides?.thinking),
     messages: [{ role: 'system', content: prompt.systemPrompt }, { role: 'user', content: prompt.prompt }], temperature: target.generationOverrides?.temperature ?? settings.temperature ?? 0.7,
     ...(target.generationOverrides?.maxOutputTokens === undefined ? {} : { maxOutputTokens: target.generationOverrides.maxOutputTokens }), responseFormat: 'text' });
 }
