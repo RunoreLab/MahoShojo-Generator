@@ -45,7 +45,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22.24.0
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -91,7 +91,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24.24.0
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -202,7 +202,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 24.24.0
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies

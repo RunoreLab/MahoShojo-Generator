@@ -16,6 +16,9 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { hasSh, hasSymlink } from './support/posix';
 
 const deployScriptPath = path.resolve('apps/api/deploy/deploy-bundle.sh');
+const currentImage = readFileSync('apps/api/deploy/compose.yml', 'utf8')
+  .match(/^    image: (node:[^\s]+)$/mu)![1];
+const previousImage = 'node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498';
 const temporaryDirectories: string[] = [];
 const sha256 = (content: string): string => createHash('sha256').update(content).digest('hex');
 
@@ -36,7 +39,7 @@ function writeRelease(
 ): string {
   const files = {
     'index.mjs': `console.info(${JSON.stringify(label)});\n`,
-    'compose.yml': `services:\n  hono:\n    image: ${label}\n`,
+    'compose.yml': `services:\n  hono:\n    image: ${label === 'previous' ? previousImage : currentImage}\n`,
     'deploy-bundle.sh': readFileSync(deployScriptPath, 'utf8'),
     ...extraFiles,
   };
@@ -86,7 +89,7 @@ function createFixture(options: {
 set -eu
 printf '%s|%s\n' "\${HONO_RELEASE_DIR:-}" "$*" >> "$DEPLOY_TEST_DOCKER_LOG"
 case "$*" in
-  compose*' config'*) exit 0 ;;
+  compose*' config --images hono') sed -n 's/^    image: //p' "$HONO_RELEASE_DIR/compose.yml"; exit 0 ;;
   run*) exit 0 ;;
   compose*' up -d --force-recreate hono'*)
     printf '%s\n' "\${HONO_RELEASE_DIR:-}" > "$DEPLOY_TEST_ACTIVE_FILE"
@@ -181,7 +184,7 @@ function runDeploy(
   return spawnSync(
     'sh',
     [
-      path.join(fixture.rootDirectory, 'releases', targetId, 'deploy-bundle.sh'),
+      path.join(fixture.rootDirectory, 'releases', fixture.candidateId, 'deploy-bundle.sh'),
       mode,
       targetId,
       'https://example.test',
@@ -235,6 +238,11 @@ describe.skipIf(!hasSh || !hasSymlink)('Hono release deployment', () => {
     );
     expect(readFileSync(fixture.activeFile, 'utf8').trim()).toContain(fixture.candidateId);
     expect(result.stdout).toContain(`RELEASE_ID=${fixture.candidateId}`);
+    const preflights = readFileSync(fixture.dockerLog, 'utf8').split('\n')
+      .filter((line) => line.startsWith('|run '));
+    expect(preflights).toHaveLength(2);
+    expect(preflights[0]).toContain(`${fixture.previousId}/index.mjs:/app/index.mjs:ro ${previousImage} node`);
+    expect(preflights[1]).toContain(`${fixture.candidateId}/index.mjs:/app/index.mjs:ro ${currentImage} node`);
     const curlLog = readFileSync(fixture.curlLog, 'utf8');
     expect(curlLog).toContain('/api/arena/rooms/v1');
     expect(curlLog).toContain('/api/arena/rooms/v1/ws');
@@ -338,6 +346,18 @@ describe.skipIf(!hasSh || !hasSymlink)('Hono release deployment', () => {
     expect(result.status, result.stderr).toBe(0);
     expect(readlinkSync(path.join(fixture.rootDirectory, 'current'))).toContain(fixture.previousId);
     expect(result.stdout).toContain(`ROLLBACK_RELEASE_ID=${fixture.previousId}`);
+  });
+
+  test.each(['node:26-alpine', previousImage])('新发布拒绝非本期固定镜像 %s', (image) => {
+    const fixture = createFixture({
+      candidateExtraFiles: { 'compose.yml': `services:\n  hono:\n    image: ${image}\n` },
+    });
+    const result = runDeploy(fixture);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('镜像不在允许的固定版本内');
+    const dockerLog = readFileSync(fixture.dockerLog, 'utf8');
+    expect(dockerLog).not.toContain(' up -d ');
+    expect(readlinkSync(path.join(fixture.rootDirectory, 'current'))).toContain(fixture.previousId);
   });
 
   test('拒绝非 HTTPS probe、相对部署根和非法 release id', () => {

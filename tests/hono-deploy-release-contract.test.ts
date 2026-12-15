@@ -10,7 +10,9 @@ describe('Hono release contract', () => {
     const dockerfile = readFileSync(resolve('apps/api/Dockerfile'), 'utf8');
     const compose = readFileSync(resolve('apps/api/deploy/compose.yml'), 'utf8');
     const script = readFileSync(deployScriptPath, 'utf8');
-    const pattern = 'node:22\\.24\\.0-alpine@sha256:[0-9a-f]{64}';
+    const version = readFileSync(resolve('.node-version'), 'utf8').trim();
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/u);
+    const pattern = `node:${version.replaceAll('.', '\\.')}-alpine@sha256:[0-9a-f]{64}`;
     const images = [...dockerfile.matchAll(new RegExp(`^FROM (${pattern})(?: AS [a-z]+)?$`, 'gmu'))]
       .map((match) => match[1]);
     const composeImage = compose.match(new RegExp(`^\\s*image: (${pattern})$`, 'mu'))?.[1];

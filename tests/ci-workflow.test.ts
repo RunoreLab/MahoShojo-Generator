@@ -38,12 +38,18 @@ describe('repository CI workflow', () => {
     ]);
   });
 
-  it('常规 CI 跟随开发版本，发布调用继续验证 Node 22', () => {
-    expect(workflow.on.workflow_call.inputs.release_node_version.default).toBe('22.24.0');
-    for (const job of [workflow.jobs.tests, workflow.jobs.static]) {
-      const setup = job.steps.find((step: { uses?: string }) => step.uses === 'actions/setup-node@v7');
-      expect(setup.with['node-version']).toBe('${{ inputs.release_node_version }}');
-      expect(setup.with['node-version-file']).toBe("${{ !inputs.release_node_version && '.node-version' || '' }}");
+  it('所有 GitHub Actions 中的 Node setup 和发布复用都读取根版本文件', () => {
+    expect(workflow.on.workflow_call.inputs).not.toHaveProperty('release_node_version');
+    const workflowPaths = readdirSync('.github/workflows').filter((file) => /\.ya?ml$/u.test(file));
+    for (const file of workflowPaths) {
+      const jobs = parse(read(`.github/workflows/${file}`)).jobs ?? {};
+      for (const job of Object.values(jobs) as Array<{ steps?: { uses?: string; with?: object }[] }>) {
+        for (const step of job.steps ?? []) {
+          if (!step.uses?.startsWith('actions/setup-node@')) continue;
+          expect(step.with, file).toHaveProperty('node-version-file', '.node-version');
+          expect(step.with, file).not.toHaveProperty('node-version');
+        }
+      }
     }
   });
 

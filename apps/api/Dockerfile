@@ -1,7 +1,7 @@
-FROM node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS dependencies
+FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS dependencies
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@12.29.0 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager')"
 COPY patches/ ./patches/
 COPY apps/api/package.json ./apps/api/package.json
 COPY packages/ai-core/package.json ./packages/ai-core/package.json
@@ -17,7 +17,7 @@ FROM dependencies AS builder
 COPY . .
 RUN pnpm --filter @mahoshojo/api run build:bundle
 
-FROM node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS runner
+FROM node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=builder /app/apps/api/dist/index.mjs ./index.mjs
