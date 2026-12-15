@@ -74,14 +74,14 @@
     "ci:test:other": "pnpm --workspace-concurrency=1 --filter \"./packages/*\" --filter \"./apps/*\" --filter \"!@mahoshojo/desktop\" --filter \"!@mahoshojo/web\" --if-present run test"
   },
   "devDependencies": {
-    "@types/node": "^20",
+    "@types/node": "^22",
     "@typescript-eslint/parser": "^8.75.0",
     "comment-json": "4.2.5",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
     "eslint": "^9",
     "typescript": "^5",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.2",
     "yaml": "2.9.1"
   }
 }

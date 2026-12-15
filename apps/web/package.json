@@ -84,7 +84,7 @@
     "@next/eslint-plugin-next": "16.5.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^20",
+    "@types/node": "^22",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^8.75.0",
@@ -99,12 +99,12 @@
     "eslint-plugin-react": "^7.37.0",
     "eslint-plugin-react-hooks": "^5.0.0",
     "fake-indexeddb": "^6.2.9",
-    "jsdom": "^30.0.1",
+    "jsdom": "^31.3.0",
     "playwright": "1.66.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^5",
     "miniflare": "5.20261208.1",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.2",
     "wrangler": "^4.173.1"
   }
 }
