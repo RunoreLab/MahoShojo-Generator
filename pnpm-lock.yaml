@@ -30,6 +30,7 @@ overrides:
   jsdom@30.0.1>undici: 8.12.2
 
 patchedDependencies:
+  '@opennextjs/aws@4.3.0': 8e83d1282523bf377d2a2d0f56ac088c5175d966eaa6bee164b0c8aa08239f9a
   zod@4.6.7: ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd
 
 importers:
@@ -8087,7 +8088,7 @@ snapshots:
 
   '@nolyfill/is-core-module@1.0.39': {}
 
-  '@opennextjs/aws@4.3.0(next@16.5.1(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)':
+  '@opennextjs/aws@4.3.0(patch_hash=8e83d1282523bf377d2a2d0f56ac088c5175d966eaa6bee164b0c8aa08239f9a)(next@16.5.1(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)':
     dependencies:
       '@ast-grep/napi': 0.45.3
       '@aws-sdk/client-cloudfront': 3.984.0
@@ -8114,7 +8115,7 @@ snapshots:
     dependencies:
       '@ast-grep/napi': 0.45.3
       '@dotenvx/dotenvx': 2.38.2
-      '@opennextjs/aws': 4.3.0(next@16.5.1(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)
+      '@opennextjs/aws': 4.3.0(patch_hash=8e83d1282523bf377d2a2d0f56ac088c5175d966eaa6bee164b0c8aa08239f9a)(next@16.5.1(@babel/core@7.29.7(supports-color@10.2.2))(@opentelemetry/api@1.9.1)(@types/node@20.19.27)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(supports-color@10.2.2)
       ci-info: 4.4.0
       comment-json: 4.6.2
       enquirer: 2.4.1

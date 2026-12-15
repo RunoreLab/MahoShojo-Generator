@@ -5,6 +5,8 @@ packages:
 # Do not relax minimum lengths (e.g. authentication). Recheck when upgrading Zod.
 patchedDependencies:
   zod@4.6.7: patches/zod@4.6.7.patch
+  # Rebase Windows pnpm junctions to the patched Worker output until upstream handles them.
+  '@opennextjs/aws@4.3.0': patches/opennextjs-aws@4.3.0.patch
 overrides:
   # Align Next's lint preset with the workspace parser (minimatch 11 security fixes).
   'eslint-config-next@16>typescript-eslint': 8.75.0
