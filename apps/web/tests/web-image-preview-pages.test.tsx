@@ -289,6 +289,11 @@ describe('Web image preview assembly through real page owners', () => {
     await setValue(host.querySelector<HTMLInputElement>('#name')!, '小满');
     await click(button('へんしん'));
     const opener = button('保存为图片');
+    // 截图期间导出按钮会被隐藏，浏览器可能在预览挂载前清除焦点。
+    boundary.capture.mockImplementationOnce(async () => {
+      opener.blur();
+      return new Blob(['png'], { type: 'image/png' });
+    });
     await expectPreviewLifecycle(opener, '魔法少女登记表', false, {
       imageUrl: 'blob:name-first',
       afterFirstClose: () => expect(boundary.revoke).not.toHaveBeenCalled(),

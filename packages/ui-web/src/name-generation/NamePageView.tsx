@@ -30,6 +30,7 @@ export interface NamePageViewProps {
   generateLabel?: string;
   magicalGirl: NameGenerationResult | null;
   resultRef: RefObject<HTMLDivElement | null>;
+  saveImageButtonRef?: RefObject<HTMLButtonElement | null>;
   captureImage?: typeof capturePngBlob;
   onSaveImage: (blob: Blob, result: NameGenerationResult) => void | Promise<void>;
   onSaveJson: (result: NameGenerationResult) => void | Promise<void>;
@@ -48,7 +49,7 @@ export interface NamePageViewProps {
 export function NamePageView({
   inputName, selectedLanguage, languages, onNameChange, onLanguageChange, onGenerate,
   isGenerating, disabled = false, generateDisabled = false, generateLabel, magicalGirl,
-  resultRef, captureImage, onSaveImage, onSaveJson, onExportingChange, assetBaseUrl = '/',
+  resultRef, saveImageButtonRef, captureImage, onSaveImage, onSaveJson, onExportingChange, assetBaseUrl = '/',
   navigation, configuration, actions, feedback, afterResult, exportBranding, footer,
 }: NamePageViewProps) {
   const [exporting, setExporting] = useState(false);
@@ -192,7 +193,7 @@ export function NamePageView({
                     </div>
                   </div>
 
-                  <button onClick={() => { void exportResult('png'); }} disabled={exporting || isGenerating || disabled} data-name-export-action className="save-button">
+                  <button ref={saveImageButtonRef} onClick={() => { void exportResult('png'); }} disabled={exporting || isGenerating || disabled} data-name-export-action className="save-button">
                     📱 保存为图片
                   </button>
 

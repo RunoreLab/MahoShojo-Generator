@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import { BaseModal } from './BaseModal';
 
@@ -15,6 +15,7 @@ type ImagePreviewModalProps = {
   zIndexClassName?: string;
   closeOnBackdrop?: boolean;
   deferToOtherModals?: boolean;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   closeButtonAriaLabel?: string;
 };
 
@@ -35,6 +36,7 @@ export function ImagePreviewModal({
   zIndexClassName,
   closeOnBackdrop = true,
   deferToOtherModals = false,
+  fallbackFocusRef,
   closeButtonAriaLabel,
 }: ImagePreviewModalProps) {
   return (
@@ -46,6 +48,7 @@ export function ImagePreviewModal({
       zIndexClassName={zIndexClassName}
       closeOnBackdrop={closeOnBackdrop}
       deferToOtherModals={deferToOtherModals}
+      fallbackFocusRef={fallbackFocusRef}
       closeButtonAriaLabel={closeButtonAriaLabel}
     >
       <p className="text-center text-sm text-gray-600 dark:text-gray-400">{hint}</p>
