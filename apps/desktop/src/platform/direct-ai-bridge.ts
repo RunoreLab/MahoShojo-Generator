@@ -80,7 +80,7 @@ const toAiError = (command: string, cause: unknown): DesktopAiError => {
  * `profileId` 是唯一的选择器：endpoint、header 与凭据都由 native 侧从本地库与凭据存储解析，
  * 这里不传、也无法传任何 endpoint 或 secret。请求里的 temperature 仍可表达业务默认，
  * Native 按保存 Profile 的协议能力在首次构造时投影：Messages 不发送 temperature，
- * 不因上游失败删参重试。thinking 暂无 Direct wire；旧偏好由配置层保留。
+ * 不因上游失败删参重试。thinking 仅传标准模式和档位，由 Native 根据可信目标再次验证后映射。
  */
 export const openDirectAiStream = (
   options: DesktopAiExecutionOptions,

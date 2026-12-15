@@ -216,7 +216,7 @@ D5.0a 起，预设/连接语义在 `@mahoshojo/ai-core`：`provider-catalog` 区
 
 已知边界：
 
-- `thinking` 字段当前被 native 的 `deny_unknown_fields` 拒绝，尚未映射到 Provider 参数；
+- `thinking` 按 Native 可信预设和模型能力映射。ChatGPT 订阅按当前连接返回的模型档位校验，自定义连接不猜测推理能力。跟随默认时省略推理字段；
 - `anthropic` / `google` adapter 显式拒绝，不会按 OpenAI 语义静默发起请求；
 - 真实 Ollama / LM Studio / 公网端点尚未实测，端到端证据来自进程内自建的
   OpenAI-compatible SSE 服务（含"取消真正中止上游 body"的断连观测）。这是 D1 退出门禁

@@ -569,6 +569,7 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
       if (!prepared.mode) return;
       await session.generate({ invoke, profileId: prepared.profile?.id ?? '', providerTarget: prepared.providerTarget }, frozen,
         { mode: prepared.mode, generationMode: frozen.generationMode, modelId: prepared.modelId,
+          thinking: prepared.generationOverrides?.thinking,
           temperature: prepared.generationOverrides?.temperature, maxOutputTokens: prepared.generationOverrides?.maxOutputTokens });
     }, strictIntent ? { executionLocation: 'server' } : undefined).catch((cause: unknown) => { if (epoch === ownerEpoch.current) reportError(cause); }).finally(() => { preparing.current = false; });
   };
@@ -589,7 +590,8 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
       }
       if (!prepared.mode || prepared.providerTarget.kind === 'system') throw new Error('客户端模型目标无效。');
       await run({ options: { invoke, profileId: prepared.profile?.id ?? '', providerTarget: prepared.providerTarget },
-        intent: { mode: prepared.mode, modelId: prepared.modelId, temperature: prepared.generationOverrides?.temperature, maxOutputTokens: prepared.generationOverrides?.maxOutputTokens } });
+        intent: { mode: prepared.mode, modelId: prepared.modelId, thinking: prepared.generationOverrides?.thinking,
+          temperature: prepared.generationOverrides?.temperature, maxOutputTokens: prepared.generationOverrides?.maxOutputTokens } });
     });
   };
   const allowStoryGeneration = () => {
