@@ -63,6 +63,13 @@ describe('strict preflight requires an owned participant', () => {
   const card = (id: string, isPreset = false) => ({ isPreset, filename: isPreset ? id : null,
     sourceDataCardId: isPreset ? null : id, characterGuidance: null });
 
+  it('allows one owned public card for random matching without reading pair state', async () => {
+    const result = await ownedRule([card('a')], [42], true);
+    expect(result).toMatchObject({ willCount: true, reasons: [] });
+    expect(mocks.cards).toHaveBeenCalledWith({}, ['a']);
+    expect(mocks.pair).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['owned A', [card('a'), card('b')], [42, 99], true],
     ['owned B', [card('a'), card('b')], [99, 42], true],

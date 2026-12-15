@@ -188,7 +188,8 @@ async function handler(req: NextRequest) {
     if (battleMode !== seasonStrictRules.mode) {
       reasons.push(seasonStrictRules.mode === 'classic' ? 'mode-not-classic' : 'mode-not-season');
     }
-    if (!Array.isArray(combatants) || combatants.length !== 2) reasons.push('combatant-count-not-2');
+    const randomMatchPreflight = Array.isArray(combatants) && combatants.length === 1;
+    if (!Array.isArray(combatants) || (combatants.length !== 2 && !randomMatchPreflight)) reasons.push('combatant-count-not-2');
     if (trimString(language) !== 'zh-CN') reasons.push('language-not-zh-cn');
 
     const actualStoryGuidance = normalizeStrictStoryGuidance(userGuidance);
@@ -237,11 +238,19 @@ async function handler(req: NextRequest) {
       reasons.push('has-character-guidance');
     }
 
-    if (Array.isArray(combatants) && combatants.length === 2 && combatants.some((c) => !isRankableCombatant(c))) {
+    if (Array.isArray(combatants) && (combatants.length === 2 || randomMatchPreflight) && combatants.some((c) => !isRankableCombatant(c))) {
       reasons.push('combatants-unrankable');
     }
 
-    if (reasons.length === 0 && Array.isArray(combatants) && combatants.length === 2) {
+    if (reasons.length === 0 && Array.isArray(combatants) && randomMatchPreflight) {
+      const player = parseArenaEntityFromCombatant(combatants[0]);
+      if (!player) reasons.push('combatants-unrankable');
+      else if (!db) reasons.push('strict-check-failed');
+      else {
+        const playerCheck = await validateStrictPublicDataCards(db, [player], user?.id ?? null);
+        if (!playerCheck.ok) reasons.push(playerCheck.reason);
+      }
+    } else if (reasons.length === 0 && Array.isArray(combatants) && combatants.length === 2) {
       const entities = (combatants as unknown[]).map(parseArenaEntityFromCombatant);
       if (entities.some((e) => e == null)) {
         reasons.push('combatants-unrankable');

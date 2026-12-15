@@ -13,6 +13,8 @@ import {
   buildArenaTerminalEffectIdempotencyKey, digestArenaRatingJson,
   isCurrentArenaPresetRatingBinding, parseArenaRatingEntityBinding,
 } from '@mahoshojo/hosted-runtime/arena-generation';
+import { verifyStrictMatch } from '@mahoshojo/hosted-runtime/admin/strict-match';
+import type { AdminDatabase } from '@mahoshojo/hosted-runtime/admin/database';
 
 export type ArenaQueue = 'strict' | 'free';
 export type ArenaEntityType = 'data_card' | 'preset';
@@ -56,6 +58,7 @@ export const STRICT_DEDUP_WINDOW_MS = 360 * 60 * 1000;
 export const FREE_DEDUP_WINDOW_MS = 10 * 60 * 1000;
 export const STRICT_DAILY_LIMIT = 20;
 export const STRICT_SAME_PAIR_DAILY_LIMIT = 2;
+export const ARENA_RANDOM_STRICT_POLICY = 'random:v1';
 
 export type StrictSeasonExtremaState = {
   seasonPeakRating: number;
@@ -340,7 +343,13 @@ export const getStrictDailyUsage = async (userId: number): Promise<StrictDailyUs
     const bundle = await readArenaRatingsRepoBundle();
     if (!bundle) return null;
     const sinceIso = startOfUtcDayIso();
-    const used = await bundle.countStrictAppliedEventsSince(bundle.db, userId, sinceIso);
+    const applied = await bundle.countStrictAppliedEventsSince(bundle.db, userId, sinceIso);
+    const native = (bundle.db as typeof bundle.db & { $client?: AdminDatabase }).$client;
+    const locked = native
+      ? await native.prepare("SELECT count(*) AS n FROM arena_strict_matches m WHERE user_id=? AND created_at>=? AND status IN ('locked','finished') AND NOT EXISTS (SELECT 1 FROM arena_rating_events e WHERE e.generation_id=m.generation_id AND e.queue='strict' AND e.status='applied')")
+          .bind(userId, sinceIso).first<{ n: number }>()
+      : null;
+    const used = applied + (locked?.n ?? 0);
     return {
       sinceIso,
       used,
@@ -893,7 +902,9 @@ export const isStrictEligible = (snapshot: ArenaEligibilitySnapshot, combatants:
   // - 旧版：必须存在 rankedMatchOk=true
   // - 新版：通过 arenaStrictPolicy 标记启用（避免历史战报被“回溯计分”）
   const strictPolicy = readExtraJsonString(snapshot.extraJson, 'arenaStrictPolicy');
-  if (!isSelfSelectedStrictPolicy(strictPolicy)) {
+  // 服务器锁定的随机匹配由持久匹配记录认证，不能靠客户端标记或旧票据进入严格结算。
+  if (strictPolicy === 'free:v1') return false;
+  if (strictPolicy !== ARENA_RANDOM_STRICT_POLICY && !isSelfSelectedStrictPolicy(strictPolicy)) {
     // 严格排位（旧版）：必须由“排位匹配”签发票据并在生成时验证通过。
     // 缺失/无效都按“宁可漏算”处理为不具备资格（用于禁止 strict 自由挑对手）。
     if (readExtraJsonBoolean(snapshot.extraJson, 'rankedMatchOk') !== true) return false;
@@ -1157,8 +1168,15 @@ export async function settleArenaRatingsForGeneration(
     const pairKey = buildPairKey(aEntity, bEntity);
     const strictPolicy = readExtraJsonString(snapshot.extraJson, 'arenaStrictPolicy');
     const isNewStrictPolicy = isSelfSelectedStrictPolicy(strictPolicy);
+    const isRandomStrictPolicy = strictPolicy === ARENA_RANDOM_STRICT_POLICY;
 
     let strictEligible = isStrictEligible(eligibilitySnapshot, combatants);
+    if (strictEligible && isRandomStrictPolicy) {
+      const native = (repository.db as typeof repository.db & { $client?: AdminDatabase }).$client;
+      strictEligible = native
+        ? await verifyStrictMatch(native, snapshot.userId!, generationId, [aEntity, bEntity])
+        : false;
+    }
     const freeEligible = isFreeEligible(eligibilitySnapshot);
     if (!strictEligible && !freeEligible) return;
 
@@ -1263,7 +1281,7 @@ export async function settleArenaRatingsForGeneration(
       }
     }
 
-    if (shouldApplyStrict && snapshot.userId != null) {
+    if (shouldApplyStrict && !isRandomStrictPolicy && snapshot.userId != null) {
       const exceeded = await repository.countStrictAppliedEventsSince(
         repository.db,
         snapshot.userId,
