@@ -48,3 +48,6 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
   workerd: true
+minimumReleaseAgeExclude:
+  - '@hono/node-server@2.1.12'
+  - hono@4.13.27

@@ -29,7 +29,7 @@
     "verify:room-starting-cancel-local": "node --import tsx scripts/verify-room-starting-cancel-local.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.8",
+    "@hono/node-server": "^2.1.12",
     "@mahoshojo/contracts": "workspace:*",
     "@mahoshojo/domain": "workspace:*",
     "@mahoshojo/hosted-api": "workspace:*",
@@ -37,8 +37,8 @@
     "@mahoshojo/multiplayer-core": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
     "dotenv": "^17.4.2",
-    "hono": "^4.13.18",
-    "redis": "^6.2.1",
+    "hono": "^4.13.27",
+    "redis": "^6.4.0",
     "ws": "^8.23.2"
   },
   "devDependencies": {
