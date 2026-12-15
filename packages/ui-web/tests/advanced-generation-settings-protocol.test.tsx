@@ -43,17 +43,44 @@ describe('模型旁的推理选项', () => {
     const onChange = vi.fn();
     const render = (effort?: 'high') => root.render(<AdvancedGenerationSettings
       value={{ maxOutputTokens: 16384, ...(effort ? { thinking: { mode: 'enabled' as const, effort } } : {}) }}
-      onChange={onChange} thinkingSupport="supported" thinkingEfforts={['low', 'high']} canDisableThinking={false} />);
+      onChange={onChange} thinkingSupport="supported" thinkingEfforts={['high', 'low']} canDisableThinking={false} />);
     await act(async () => render());
-    expect(container.querySelector('button')!.getAttribute('aria-expanded')).toBe('false');
-    const radios = [...container.querySelectorAll<HTMLInputElement>('input[type=radio]')];
-    expect(radios.map(input => input.value)).toEqual(['default', 'low', 'high']);
-    await act(async () => radios[2]!.click());
+    expect(container.querySelector('[aria-expanded=false]')).not.toBeNull();
+    const slider = container.querySelector<HTMLInputElement>('input[type=range]')!;
+    expect(slider.max).toBe('1');
+    expect(slider.getAttribute('aria-valuetext')).toBe('跟随默认');
+    expect(container.textContent).not.toContain('最大');
+    expect(container.querySelector('button[aria-pressed]')!.textContent).toBe('低');
+    await act(async () => { slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })); });
     expect(onChange).toHaveBeenLastCalledWith({ maxOutputTokens: 16384, thinking: { mode: 'enabled', effort: 'high' } });
     await act(async () => render('high'));
-    expect(radios[2]!.checked).toBe(true);
-    await act(async () => radios[0]!.click());
+    expect(slider.value).toBe('1');
+    expect(slider.getAttribute('aria-valuetext')).toBe('高');
+    await act(async () => [...container.querySelectorAll('button')].find(el => el.textContent === '跟随默认')!.click());
     expect(onChange).toHaveBeenLastCalledWith({ maxOutputTokens: 16384 });
+  });
+
+  it('支持关闭时独立提供无，按能力映射强度，切换到单档后不显示滑块', async () => {
+    const onChange = vi.fn();
+    const render = (binary = false) => root.render(<AdvancedGenerationSettings
+      onChange={onChange} thinkingSupport="supported" thinkingEfforts={binary ? ['high'] : ['minimal', 'high', 'max']} />);
+    await act(async () => render());
+    const slider = container.querySelector<HTMLInputElement>('input[type=range]')!;
+    expect(slider.max).toBe('3');
+    expect(onChange).not.toHaveBeenCalled();
+    await act(async () => { slider.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 })); });
+    expect(onChange).toHaveBeenLastCalledWith({ thinking: { mode: 'disabled' } });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, '3');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(onChange).toHaveBeenLastCalledWith({ thinking: { mode: 'enabled', effort: 'max' } });
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-pressed]')!.click());
+    expect(onChange).toHaveBeenLastCalledWith({ thinking: { mode: 'disabled' } });
+    await act(async () => render(true));
+    expect(container.querySelector('input[type=range]')).toBeNull();
+    expect([...container.querySelectorAll<HTMLInputElement>('input[type=radio]')].map(input => input.value))
+      .toEqual(['default', 'disabled', 'high']);
   });
 
   it('仅支持开关时不发送强度，同一页面的多个模型独立选择', async () => {

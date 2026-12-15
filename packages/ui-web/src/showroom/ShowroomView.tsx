@@ -309,6 +309,7 @@ function BulkAnswerToolsSample() {
 }
 
 function FormsSection() {
+  const [toggle, setToggle] = useState<UserGenerationOverrides>();
   const [overrides, setOverrides] = useState<UserGenerationOverrides>();
   const [forgeSource, setForgeSource] = useState('{"name":"蔷薇"}');
   const [forgeInstructions, setForgeInstructions] = useState('');
@@ -338,6 +339,7 @@ function FormsSection() {
       <NovelAISettingsSample />
       <ModelScopeSettingsSample />
       <AiSelectScrollSample />
+      <AdvancedGenerationSettings value={toggle} onChange={setToggle} thinkingSupport="supported" />
       <AdvancedGenerationSettings value={overrides} onChange={setOverrides}
         thinkingSupport="supported" thinkingEfforts={['low', 'medium', 'high', 'xhigh']} />
       <BulkAnswerToolsSample />
