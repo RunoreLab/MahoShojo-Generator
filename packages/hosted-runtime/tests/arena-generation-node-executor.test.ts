@@ -1204,6 +1204,26 @@ describe('Node Arena generation executor', () => {
       return { cancellation, fetch, sendText, terminal, upstreamSignal };
     };
 
+    it.each([
+      [{ ...byok, modelId: 'deepseek-chat' }, 32_768],
+      [{ ...byok, modelId: 'deepseek-flash', generationOverrides: { thinking: { mode: 'disabled' } } }, 32_768],
+      [{ ...byok, generationOverrides: { thinking: { mode: 'disabled' } } }, 32_768],
+      [{ ...byok, modelId: 'deepseek-chat', maxOutputTokens: 6000 }, 6000],
+      [{ ...byok, modelId: 'deepseek-chat', maxOutputTokens: 6000, generationOverrides: { maxOutputTokens: 9000 } }, 9000],
+      [{ ...byok, generationOverrides: { thinking: { mode: 'enabled' } } }, undefined],
+      [byok, undefined],
+      [system, undefined],
+    ] as const)('按实际 DeepSeek 思考模式和用户设置下发输出上限 #%#', async (provider, expected) => {
+      const { fetch, sendText, terminal } = await start(provider);
+      const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+      sendText('战报生成完成。', true);
+      await expect(terminal).resolves.toMatchObject({ status: 'completed' });
+      expect(body.max_tokens).toBe(expected);
+      if (expected === 32_768 && provider.modelId !== 'deepseek-chat') {
+        expect(body.thinking).toEqual({ type: 'disabled' });
+      }
+    });
+
     it.each([system, byok])('$providerId 渠道等待 180 秒仍可完成战报', async (provider) => {
       const { fetch, sendText, terminal, upstreamSignal } = await start(provider);
       await vi.advanceTimersByTimeAsync(180_000);

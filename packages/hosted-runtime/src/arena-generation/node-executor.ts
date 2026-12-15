@@ -1,3 +1,4 @@
+import { resolveArenaDefaultMaxOutputTokens } from '@mahoshojo/ai-core/generation-settings';
 import { strictGenerationHooks } from './strict-generation';
 import { STRICT_RANKED_MODEL_FALLBACKS, isStrictRankedModelBlacklisted } from '@mahoshojo/domain/arena-ranked-model-policy';
 import {
@@ -760,6 +761,9 @@ export const createNodeArenaGenerationExecutor = (
       if (customProvider) {
         modelOverride = customProvider.modelId === 'default' ? undefined : customProvider.modelId;
         if (customProvider.provider.baseUrl.trim()) {
+          const defaultMaxOutputTokens = customProvider.maxOutputTokens ?? resolveArenaDefaultMaxOutputTokens(
+            customProvider.providerId, customProvider.modelId, customProvider.generationOverrides?.thinking?.mode,
+          );
           providerOverride = {
             name: customProvider.provider.name,
             apiKey: customProvider.apiKey.trim(),
@@ -770,9 +774,7 @@ export const createNodeArenaGenerationExecutor = (
             retryCount: 1,
             skipProbability: 0,
             providerId: customProvider.providerId,
-            ...(customProvider.maxOutputTokens
-              ? { defaultMaxOutputTokens: customProvider.maxOutputTokens }
-              : {}),
+            ...(defaultMaxOutputTokens ? { defaultMaxOutputTokens } : {}),
             ...(customProvider.generationOverrides
               ? { generationOverrides: customProvider.generationOverrides }
               : {}),
