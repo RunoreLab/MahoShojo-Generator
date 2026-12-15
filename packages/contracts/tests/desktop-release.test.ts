@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 
 import {
@@ -5,6 +6,13 @@ import {
   parseDesktopReleaseProjection,
   parsePublishedDesktopRelease,
 } from '../src/desktop-release';
+
+test('stable download and updater target the desktop release version', () => {
+  const manifest = new URL('../../../apps/desktop/package.json', import.meta.url);
+  const { version } = JSON.parse(readFileSync(manifest, 'utf8')) as { version: string };
+  // A prerelease does not move the stable download target.
+  if (!version.includes('-')) expect(DESKTOP_RELEASE.version).toBe(version);
+});
 
 const baseUrl = `https://github.com/${DESKTOP_RELEASE.repository}/releases/download/desktop-v${DESKTOP_RELEASE.version}`;
 const installer = `MahoShojo-Generator_${DESKTOP_RELEASE.version}_x64-setup.exe`;
