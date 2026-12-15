@@ -75,6 +75,13 @@ const historySql = `SELECT pair_key,created_at,status FROM arena_strict_matches 
  UNION ALL SELECT e.pair_key,e.created_at,'finished' FROM arena_rating_events e
  WHERE e.user_id=? AND e.queue='strict' AND e.status='applied' AND e.created_at>=?
  AND NOT EXISTS (SELECT 1 FROM arena_strict_matches m WHERE m.generation_id=e.generation_id)`;
+export async function countStrictMatchUsage(db: AdminDatabase, userId: number, since: string) {
+  const row = await db.prepare(`SELECT COUNT(*) AS n FROM (${historySql})`)
+    .bind(userId, since, userId, since).first<{ n: number }>();
+  if (!row) throw new Error('STRICT_MATCH_DATABASE_UNAVAILABLE');
+  return row.n;
+}
+
 const readLock = 'SELECT user_id,own_entity_id,opponent_type,opponent_id,flip,own_version,opponent_version FROM arena_strict_matches WHERE generation_id=?';
 export async function lockStrictMatch(db: AdminDatabase, input: StrictMatchLockInput): Promise<StrictMatchLock> {
   const { userId, generationId, cardId } = input;

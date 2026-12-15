@@ -694,13 +694,15 @@ export const createNodeArenaGenerationExecutor = (
         const cardId = readString(own?.sourceDataCardId);
         if (!cardId || own.isPreset || cardId.length > 256 || trustedPvpContext || trustedGuidance
           || normalized.multiplayerGenerationSnapshot || normalized.webPackageRef || normalized.webPackagePromptProjection
-          || normalized.isDowngrade === true || fundingMode !== 'hosted-system'
+          || normalized.isDowngrade === true
           || isStrictRankedModelBlacklisted(customProviderResolution.value?.modelId)
           || !mayRequestArenaRating({ actorKey, ipAnonymized, season,
             payload: { ...normalized, arenaFreeRankingEnabled: false, combatants: [own, {}] } })) {
           return jsonResponse({code: 'STRICT_INVALID', error: '严格排位需一张自有角色卡及符合赛季要求的生成设置'}, 400);
         }
         normalized.combatants = [{ sourceDataCardId: cardId }];
+        delete normalized.teams;
+        delete normalized.teamNames;
       }
       const ratingEntityBinding = mayRequestArenaRating({ payload: normalized, actorKey, ipAnonymized, season })
         ? await bindArenaRatingEntities({

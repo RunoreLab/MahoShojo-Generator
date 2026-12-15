@@ -301,6 +301,7 @@ async function handler(req: NextRequest) {
 
     const shouldConsiderDailyLimit = reasons.length === 0 && typeof user?.id === 'number';
     const dailyUsage = shouldConsiderDailyLimit ? await getStrictDailyUsage(user.id) : null;
+    if (randomMatchPreflight && shouldConsiderDailyLimit && !dailyUsage) reasons.push('strict-check-failed');
     if ((dailyUsage?.exceeded ?? false) === true) {
       reasons.push('daily-limit');
     }

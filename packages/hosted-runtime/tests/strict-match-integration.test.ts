@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 import { expect, test } from 'vitest';
-import { chooseStrictOpponent, lockStrictMatch, verifyStrictMatch, finishStrictMatch } from '../src/admin/strict-match';
+import { countStrictMatchUsage, chooseStrictOpponent, lockStrictMatch, verifyStrictMatch, finishStrictMatch } from '../src/admin/strict-match';
 import type { AdminDatabase } from '../src/admin/database';
 import { strictGenerationHooks } from '../src/arena-generation/strict-generation';
 
@@ -51,6 +51,16 @@ test('one authoritative pair per generation, replay without debit, order enforce
   sql.close();
 });
 
+test('a late settlement counts only on the UTC day of the lock', async () => {
+  const { db, sql } = fixture();
+  await lockStrictMatch(db, input);
+  sql.exec(`UPDATE arena_strict_matches SET created_at='2026-12-14T23:59:59.000Z';
+    INSERT INTO arena_rating_events VALUES(1,'strict','applied','2026-12-15T00:01:00.000Z','first','pair')`);
+  expect(await countStrictMatchUsage(db, 1, '2026-12-15T00:00:00.000Z')).toBe(0);
+  expect(await countStrictMatchUsage(db, 1, '2026-12-14T00:00:00.000Z')).toBe(1);
+  sql.close();
+});
+
 test('two racing requests at 19 legacy games consume exactly the last chance',async () => {
   const {db,sql} = fixture();
   for(let i=0;i<19;i++) sql.prepare("insert into arena_rating_events values(1,'strict','applied',?,?,?)").run(new Date().toISOString(),'old'+i,'pair'+i);
@@ -78,4 +88,34 @@ test('40 percent near-zero split and 200 point avoidance boundary',()=>{
   expect(chooseStrictOpponent([row,{...other,games:0}],()=>.4).entityId).toBe('one');
   expect(chooseStrictOpponent([row,{...other,diff:200}],()=>0).entityId).toBe('two');
   expect(chooseStrictOpponent([row,{...other,diff:201}],()=>0).entityId).toBe('one');
+});
+
+test('real Node preflight never draws; only the reserved request builds a prompt from both authoritative cards',async () => {
+  const {db,sql}=fixture();
+  const { createNodeArenaGenerationExecutor } = await import('../src/arena-generation/node-executor');
+  const executor = createNodeArenaGenerationExecutor({
+    env:{}, getD1Client:()=>db as never, strictPreset:()=>null,
+    signatureService:{generateSignature:async ()=>'valid',verifySignature:async()=>false},
+    readSeasonContext:async()=>({authorityAvailable:true,seasonId:null,mode:'classic',storyGuidance:'',
+      scenarioPresetFilename:null,questionnaireLoreAllowed:false,questionnaireLorePresetIds:[]}),
+    enforceSafety:async()=>null, finalizer:async()=>({resultRef:null,ranking:null}),
+    generateWithStreamAI:async()=>{throw new Error('no provider expected')},
+  });
+  const request=new Request('https://example.test/api/arena/generate-stream',{headers:{'cf-connecting-ip':'192.0.2.8'}});
+  const input={request,actorKey:'user:1',generationRequestId:'synthetic-request-1',payload:{
+    mode:'classic',language:'zh-CN',readArenaHistory:false,readCurrentState:false,readNarrativeHistory:false,
+    strictRandomMatch:true,combatants:[{sourceDataCardId:'a',isPreset:false,data:{name:'forged'}}],
+  }};
+  const reject=await executor.preflight!({...input,payload:{...input.payload,combatants:[...input.payload.combatants,{sourceDataCardId:'b'}]}});
+  expect(reject).toBeInstanceOf(Response);
+  const ready=await executor.preflight!(input);
+  if (!('materializationPayload' in ready)) throw new Error(ready instanceof Response ? await ready.text() : 'rejected');
+  expect(sql.prepare('SELECT count(*) n FROM arena_strict_matches').get()?.n).toBe(0);
+  const prepared=await executor.materialize!({...input,payload:ready.materializationPayload,
+    reservedGenerationId:'reserved',preparationSeed:'1'.repeat(64),preparationVersion:executor.materializationVersion!});
+  if(!('executionPayload' in prepared))throw new Error(prepared instanceof Response?await prepared.text():'rejected');
+  expect(prepared.executionPayload.combatants).toHaveLength(2);
+  expect(JSON.stringify(prepared.executionPayload)).not.toContain('forged');
+  expect(sql.prepare('SELECT count(*) n FROM arena_strict_matches').get()?.n).toBe(1);
+  sql.close();
 });

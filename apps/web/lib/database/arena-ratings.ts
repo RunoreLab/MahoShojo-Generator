@@ -13,7 +13,7 @@ import {
   buildArenaTerminalEffectIdempotencyKey, digestArenaRatingJson,
   isCurrentArenaPresetRatingBinding, parseArenaRatingEntityBinding,
 } from '@mahoshojo/hosted-runtime/arena-generation';
-import { verifyStrictMatch } from '@mahoshojo/hosted-runtime/admin/strict-match';
+import { countStrictMatchUsage, verifyStrictMatch } from '@mahoshojo/hosted-runtime/admin/strict-match';
 import type { AdminDatabase } from '@mahoshojo/hosted-runtime/admin/database';
 
 export type ArenaQueue = 'strict' | 'free';
@@ -343,13 +343,10 @@ export const getStrictDailyUsage = async (userId: number): Promise<StrictDailyUs
     const bundle = await readArenaRatingsRepoBundle();
     if (!bundle) return null;
     const sinceIso = startOfUtcDayIso();
-    const applied = await bundle.countStrictAppliedEventsSince(bundle.db, userId, sinceIso);
     const native = (bundle.db as typeof bundle.db & { $client?: AdminDatabase }).$client;
-    const locked = native
-      ? await native.prepare("SELECT count(*) AS n FROM arena_strict_matches m WHERE user_id=? AND created_at>=? AND status IN ('locked','finished') AND NOT EXISTS (SELECT 1 FROM arena_rating_events e WHERE e.generation_id=m.generation_id AND e.queue='strict' AND e.status='applied')")
-          .bind(userId, sinceIso).first<{ n: number }>()
-      : null;
-    const used = applied + (locked?.n ?? 0);
+    const used = native
+      ? await countStrictMatchUsage(native, userId, sinceIso)
+      : await bundle.countStrictAppliedEventsSince(bundle.db, userId, sinceIso);
     return {
       sinceIso,
       used,
