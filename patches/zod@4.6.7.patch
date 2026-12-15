@@ -1,0 +1,46 @@
+diff --git a/v4/core/checks.js b/v4/core/checks.js
+--- a/v4/core/checks.js
++++ b/v4/core/checks.js
+@@ -269,7 +269,6 @@
+     inst._zod.check = (payload) => {
+         const input = payload.value;
+-        const units = input.length;
+-        // Strings are measured in Unicode code points, not UTF-16 units. A code point is at most two units, so a string that already fits in units fits in code points; only an overflow has to be counted.
+-        const length = typeof input === "string" && units > def.maximum ? util.codePointLength(input) : units;
++        // Wire limits use ECMAScript UTF-16 code units.
++        const length = input.length;
+         if (length <= def.maximum)
+             return;
+diff --git a/v4/core/checks.cjs b/v4/core/checks.cjs
+--- a/v4/core/checks.cjs
++++ b/v4/core/checks.cjs
+@@ -295,7 +295,6 @@
+     inst._zod.check = (payload) => {
+         const input = payload.value;
+-        const units = input.length;
+-        // Strings are measured in Unicode code points, not UTF-16 units. A code point is at most two units, so a string that already fits in units fits in code points; only an overflow has to be counted.
+-        const length = typeof input === "string" && units > def.maximum ? util.codePointLength(input) : units;
++        // Wire limits use ECMAScript UTF-16 code units.
++        const length = input.length;
+         if (length <= def.maximum)
+             return;
+diff --git a/v4/core/compile.js b/v4/core/compile.js
+--- a/v4/core/compile.js
++++ b/v4/core/compile.js
+@@ -296,5 +296,5 @@
+             case "max_length": {
+                 const max = numericOperand(def.maximum, "max_length");
+-                const len = codePointLengthVar(doc, ctx, currentAccessor, `${currentAccessor}.length > ${max}`);
++                const len = `${currentAccessor}.length`;
+                 doc.write(`if (${len} > ${max}) return INVALID;`);
+                 break;
+diff --git a/v4/core/compile.cjs b/v4/core/compile.cjs
+--- a/v4/core/compile.cjs
++++ b/v4/core/compile.cjs
+@@ -327,5 +327,5 @@
+             case "max_length": {
+                 const max = numericOperand(def.maximum, "max_length");
+-                const len = codePointLengthVar(doc, ctx, currentAccessor, `${currentAccessor}.length > ${max}`);
++                const len = `${currentAccessor}.length`;
+                 doc.write(`if (${len} > ${max}) return INVALID;`);
+                 break;

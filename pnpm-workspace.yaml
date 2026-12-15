@@ -1,6 +1,10 @@
 packages:
   - apps/*
   - packages/*
+# Keep string .max() in UTF-16 units across JS and Rust, including compiled schemas.
+# Do not relax minimum lengths (e.g. authentication). Recheck when upgrading Zod.
+patchedDependencies:
+  zod@4.6.7: patches/zod@4.6.7.patch
 overrides:
   # GHSA-w3gc-668g-rf8f and GHSA-37g9-w4hg-h9qr (Windows tooling and WebSockets).
   cross-spawn@7: 7.1.2
