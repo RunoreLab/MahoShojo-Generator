@@ -89,6 +89,7 @@ export function NamePage() {
   const [showImageModal, setShowImageModal] = useState(false);
   const [savedImageUrl, setSavedImageUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const saveImageButtonRef = useRef<HTMLButtonElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   const beginResultNavigation = useGeneratedResultAutoScroll(resultRef);
   const { isCooldown, startCooldown, remainingTime } = useCooldown('generateMagicalGirlCooldown', 60000);
@@ -206,6 +207,7 @@ export function NamePage() {
         </>}
         feedback={error && <ErrorMessage message={error} />}
         exportBranding={<GeneratedByUserBadge variant="dark" className="mt-3" />}
+        saveImageButtonRef={saveImageButtonRef}
         onSaveImage={(blob, result) => {
           if (/Mobi/i.test(window.navigator.userAgent)) {
             setSavedImageUrl(URL.createObjectURL(blob));
@@ -221,6 +223,7 @@ export function NamePage() {
       />
         <ImagePreviewModal
           isOpen={showImageModal}
+          fallbackFocusRef={saveImageButtonRef}
           imageUrl={savedImageUrl}
           imageAlt="魔法少女登记表"
           hint="💫 长按图片保存到相册"

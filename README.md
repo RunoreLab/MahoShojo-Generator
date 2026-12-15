@@ -78,8 +78,8 @@
 * **框架**: Next.js 16（App Router 页面与 Route Handlers）, React 19
 * **主服务 API**: Hono（Node.js）+ Redis（Arena 多人房间与可恢复生成运行时）
 * **语言**: TypeScript
-* **包管理器**: pnpm 11.29.1
-* **运行时**: Node.js 22.24.0+ / 24.24.0+（仅 22、24 两条 LTS 线；开发、构建与脚本）, Cloudflare Pages/Workers (Web 前端与容灾备用路径，Edge Runtime)
+* **包管理器**: pnpm 12.29.0
+* **运行时**: Node.js 26.15.0+（开发和验证默认；仍兼容 Node 22.24.0+ 与 24.24.0+ 的各自 LTS 系列）, Cloudflare Pages/Workers (Web 前端与容灾备用路径，Edge Runtime)
 * **数据库**: Cloudflare D1（主库）+ Cloudflare R2（大对象存储）
 * **AI**: Vercel AI SDK, 支持 OpenAI/Google Gemini 等多种模型
 * **样式**: Tailwind CSS 4, shadcn/ui (部分)
@@ -90,8 +90,8 @@
 
 ### 环境要求
 
-- Node.js 24.24.0（本地默认版本见 `.node-version`）；也支持 22.24.0 及以上的 Node 22 补丁版。API 镜像保持 Node 22。
-- pnpm 11.29.1（可通过 Corepack 启用）
+- Node.js 26.15.0（本地和仓库验证默认，以 `.node-version` 为准）。现有 API 镜像与发布工作流仍使用原 Node 22/24 配置。
+- pnpm 12.29.0（例如 `npm install --global pnpm@12.29.0`；Node 26 不再自带 Corepack）
 - Vitest（当前测试运行器）
 - AI 提供商 API Key (推荐使用 Google Gemini 系列)
 - Cloudflare Turnstile Site Key & Secret Key
@@ -145,7 +145,7 @@ pnpm preview
 
 访问 [http://localhost:3000](http://localhost:3000) 查看应用。
 
-Cloudflare Pages 部署环境变量需显式设置 `PNPM_VERSION=11.29.1`，避免构建平台使用默认 pnpm 版本。
+Cloudflare Pages 部署环境变量需显式设置 `PNPM_VERSION=12.29.0`，避免构建平台使用默认 pnpm 版本。
 
 ## 📋 路线图
 

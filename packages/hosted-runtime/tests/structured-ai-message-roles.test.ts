@@ -1,5 +1,6 @@
 import { z } from 'zod/v3';
 import { createNodeStructuredAiRuntime } from '../src/node-runtime/structured-ai';
+import { createNodeRawStreamAiRuntime } from '../src/node-runtime/raw-stream-ai';
 
 const provider = {
   name: 'message-role-fixture',
@@ -23,6 +24,7 @@ const completionResponse = () => new Response(JSON.stringify({
   object: 'chat.completion',
   created: 1,
   model: provider.model,
+  usage: { prompt_tokens: 5, completion_tokens: 8, total_tokens: 13, completion_tokens_details: { reasoning_tokens: 3 } },
   choices: [{
     index: 0,
     message: { role: 'assistant', content: '{"ok":true}' },
@@ -35,7 +37,12 @@ describe('Structured AI real SDK outbound message roles', () => {
     const fetchImpl = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) => completionResponse());
     const runtime = createNodeStructuredAiRuntime({ providers: [provider], fetch: fetchImpl });
 
-    await expect(runtime.generateWithAI('input', config)).resolves.toEqual({ ok: true });
+    const telemetry = {};
+    await expect(runtime.generateWithAI('input', config, { telemetry })).resolves.toEqual({ ok: true });
+    expect(telemetry).toMatchObject({
+      usage: { reasoningTokens: 3 },
+      reasoning: { status: 'unavailable', reasoningTokens: 3 },
+    });
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
@@ -53,7 +60,12 @@ describe('Structured AI real SDK outbound message roles', () => {
     }), { status: 400, headers: { 'content-type': 'application/json' } }));
     const runtime = createNodeStructuredAiRuntime({ providers: [provider], fetch: fetchImpl });
 
-    await expect(runtime.generateWithAI('input', config)).resolves.toEqual({ ok: true });
+    const telemetry = {};
+    await expect(runtime.generateWithAI('input', config, { telemetry })).resolves.toEqual({ ok: true });
+    expect(telemetry).toMatchObject({
+      usage: { reasoningTokens: 3 },
+      reasoning: { status: 'unavailable', reasoningTokens: 3 },
+    });
 
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     const bodies = fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
@@ -68,5 +80,40 @@ describe('Structured AI real SDK outbound message roles', () => {
     expect(bodies[0].messages[1].content).toBe(config.promptBuilder());
     expect(bodies[1].messages[1].content).toContain(`${config.promptBuilder()}\n\n`);
     expect(bodies[1].messages[1].content).toContain('ok: boolean');
+  });
+});
+
+describe('Raw stream real SDK outbound message roles', () => {
+  it('真实 SDK 通过本地模拟 SSE 保留规则分层并输出正文', async () => {
+    const chunk = (delta: object, finishReason: string | null) => ({
+      id: 'raw-stream-fixture',
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: provider.model,
+      choices: [{ index: 0, delta, finish_reason: finishReason }],
+    });
+    const chunks = [
+      chunk({ role: 'assistant', content: '生成完成。' }, null),
+      chunk({}, 'stop'),
+    ];
+    const fetchImpl = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+      new Response(chunks.map((part) => `data: ${JSON.stringify(part)}\n\n`).join('') + 'data: [DONE]\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    );
+    const runtime = createNodeRawStreamAiRuntime({ providers: [provider], fetch: fetchImpl });
+    const result = await runtime.generateWithStreamAI({
+      systemPrompt: config.systemPrompt,
+      prompt: config.promptBuilder(),
+    });
+
+    await expect(result.response.text()).resolves.toBe('生成完成。');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    expect(body.stream).toBe(true);
+    expect(body.messages).toEqual([
+      { role: 'system', content: config.systemPrompt },
+      { role: 'user', content: config.promptBuilder() },
+    ]);
   });
 });

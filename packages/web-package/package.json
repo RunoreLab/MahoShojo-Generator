@@ -51,12 +51,12 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/css-tree": "2.3.11",
-    "@types/node": "^20",
+    "@types/css-tree": "3.2.0",
+    "@types/node": "^22",
     "@typescript-eslint/parser": "^8.75.0",
     "esbuild": "^0.28.2",
-    "eslint": "^9",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   }
 }

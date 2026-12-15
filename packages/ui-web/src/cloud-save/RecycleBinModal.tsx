@@ -53,6 +53,7 @@ export function RecycleBinModal({ isOpen, onClose, port, limit, type: fixedType,
   const uncertain = restore?.phase === 'unknown';
   const latest = useRef({ isOpen, port, operationGuard, busy, deleteController: deletion.controller, restoreController: restoration });
   latest.current = { isOpen, port, operationGuard, busy, deleteController: deletion.controller, restoreController: restoration };
+  const detailTrigger = useRef<HTMLButtonElement | null>(null);
   const operation = useRef<{ controller: AbortController; release?: () => void; write: boolean; port: OwnedRecycleBinReadPort } | null>(null);
   const invalidate = useCallback(() => {
     const old = operation.current;
@@ -95,8 +96,9 @@ export function RecycleBinModal({ isOpen, onClose, port, limit, type: fixedType,
     restoration?.suspend();
     invalidate(); setSelected(null); onClose();
   };
-  const detail = async (id: string) => {
+  const detail = async (id: string, trigger: HTMLButtonElement) => {
     const ticket = begin(); if (!ticket) return;
+    detailTrigger.current = trigger;
     setDetailLoading(id); setSelected(null); setDetailError(null);
     try { const card = await port.readDetail(id, ticket.controller.signal); if (current(ticket)) setSelected(card); }
     catch (cause) { if (current(ticket)) setDetailError(cause instanceof Error ? cause.message : '读取详情失败，请重试'); }
@@ -139,7 +141,7 @@ export function RecycleBinModal({ isOpen, onClose, port, limit, type: fixedType,
         <p className="mt-2 text-xs text-gray-500">原可见性：{getDataCardStatus(card).label} · 审核：{card.review_status ? reviewLabels[card.review_status] : '未知'}</p>
         <p className="mt-3 min-h-[40px] text-sm text-gray-600 line-clamp-2">{card.description || '（无描述）'}</p>
         <div className="mt-auto flex flex-wrap justify-end gap-2 pt-4">
-          {DetailsModal && <button type="button" disabled={disabled} className="rounded border border-gray-300 bg-white px-3 py-1 text-xs text-gray-700" onClick={() => void detail(card.id)}>查看详情</button>}
+          {DetailsModal && <button type="button" disabled={disabled} className="rounded border border-gray-300 bg-white px-3 py-1 text-xs text-gray-700" onClick={(event) => void detail(card.id, event.currentTarget)}>查看详情</button>}
           {restoration && <button type="button" disabled={disabled} className="rounded bg-green-500 px-3 py-1 text-xs text-white" onClick={() => { if (!operation.current && !latest.current.busy && ['idle', 'success', 'rejected'].includes(deletion.controller?.getSnapshot().phase ?? 'idle')) void restoration.restore(card.id); }}>恢复</button>}
           {deletion.controller && <button type="button" disabled={disabled} className="rounded bg-red-500 px-3 py-1 text-xs text-white" onClick={() => { if (!operation.current && !latest.current.busy && !['reading', 'writing', 'unknown'].includes(restoration?.getSnapshot().phase ?? 'idle')) void deletion.controller?.beginRecycle(card.id); }}>永久删除…</button>}
         </div>
@@ -149,6 +151,6 @@ export function RecycleBinModal({ isOpen, onClose, port, limit, type: fixedType,
       </div>}
     </BaseModal>
     <OwnedCardDeleteDialog controller={deletion.controller} />
-    {isOpen && selected && detailsCard && DetailsModal && <DetailsModal isOpen onClose={() => setSelected(null)} source={{ kind: 'owned' }} isOwner card={detailsCard} />}
+    {isOpen && selected && detailsCard && DetailsModal && <DetailsModal isOpen fallbackFocusRef={detailTrigger} onClose={() => setSelected(null)} source={{ kind: 'owned' }} isOwner card={detailsCard} />}
   </>;
 }

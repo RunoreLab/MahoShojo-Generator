@@ -161,55 +161,13 @@ const clampReasoningText = (
   return { text: text.slice(0, maxChars), truncated: true };
 };
 
-const readReasoningTokensFromUsage = (usage: unknown): number | null => {
-  if (!usage || typeof usage !== 'object') return null;
-
-  const readNumber = (value: unknown): number | null =>
-    typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : null;
-
-  const readPath = (obj: unknown, path: string): number | null => {
-    let current: any = obj;
-    for (const key of path.split('.')) {
-      if (!current || typeof current !== 'object') return null;
-      current = current[key];
-    }
-    return readNumber(current);
-  };
-
-  const usageRecord = usage as Record<string, unknown>;
-  const root =
-    (usageRecord.usage && typeof usageRecord.usage === 'object'
-      ? (usageRecord.usage as Record<string, unknown>)
-      : null) ??
-    (usageRecord.tokenUsage && typeof usageRecord.tokenUsage === 'object'
-      ? (usageRecord.tokenUsage as Record<string, unknown>)
-      : null) ??
-    usageRecord;
-
-  const candidatePaths = [
-    'reasoningTokens',
-    'reasoning_tokens',
-    'outputTokensDetails.reasoningTokens',
-    'output_tokens_details.reasoning_tokens',
-    'completionTokensDetails.reasoningTokens',
-    'completion_tokens_details.reasoning_tokens',
-  ];
-
-  for (const path of candidatePaths) {
-    const value = readPath(root, path);
-    if (value !== null) return value;
-  }
-
-  return null;
-};
-
 const buildNonStreamReasoningEnvelope = (
   rawReasoningText: unknown,
   usage: unknown
 ): AIReasoningEnvelope | null => {
   const normalizedText = normalizeReasoningText(rawReasoningText);
   const { text: reasoningText, truncated } = clampReasoningText(normalizedText);
-  const reasoningTokens = readReasoningTokensFromUsage(usage);
+  const reasoningTokens = normalizeUsage(usage)?.reasoningTokens ?? null;
 
   if (!reasoningText) {
     if (reasoningTokens === null) return null;
@@ -441,10 +399,6 @@ async function generateWithAIUsing<T, I = string>(
         const model = withModelReasoning(provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel));
 
         const buildPromptMessages = (promptText: string) => ([
-          ...(useSystemUserMessages ? [{
-            role: 'system' as const,
-            content: generationConfig.systemPrompt,
-          }] : []),
           {
             role: 'user' as const,
             content: promptText,
@@ -475,6 +429,7 @@ async function generateWithAIUsing<T, I = string>(
         const tryGenerateObject = async () => {
           return await generateObject({
             model,
+            ...(useSystemUserMessages ? { instructions: generationConfig.systemPrompt } : {}),
             prompt: buildPromptMessages(requestPrompt),
             schema: generationConfig.schema,
             maxRetries: 0,
@@ -494,6 +449,7 @@ async function generateWithAIUsing<T, I = string>(
 
             const textResult = await generateText({
               model,
+              ...(useSystemUserMessages ? { instructions: generationConfig.systemPrompt } : {}),
               prompt: buildPromptMessages(guidedPrompt),
               maxRetries: 0,
               ...(options?.abortSignal ? { abortSignal: options.abortSignal } : {}),

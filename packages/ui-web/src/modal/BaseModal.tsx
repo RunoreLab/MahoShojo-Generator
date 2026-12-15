@@ -20,6 +20,7 @@ type Props = {
   /** 仅供异步结果预览：其他模态前台期间暂停，保留 owner 的打开状态。 */
   deferToOtherModals?: boolean;
   closeButtonContent?: ReactNode;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   closeButtonAriaLabel?: string;
   onClose: () => void;
 };
@@ -173,6 +174,7 @@ export function BaseModal({
   zIndexClassName,
   closeOnBackdrop = true,
   deferToOtherModals = false,
+  fallbackFocusRef,
   closeButtonContent,
   closeButtonAriaLabel = '关闭对话框',
   onClose,
@@ -183,7 +185,7 @@ export function BaseModal({
     initialFocusRef: closeButtonRef,
     titleId: generatedTitleId,
     isActive,
-  } = useBaseModalAccessibility({ isOpen: isOpen && mounted, onClose, deferToOtherModals });
+  } = useBaseModalAccessibility({ isOpen: isOpen && mounted, onClose, fallbackFocusRef, deferToOtherModals });
   const titleId = providedTitleId ?? generatedTitleId;
 
   useEffect(() => {

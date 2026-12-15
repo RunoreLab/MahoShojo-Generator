@@ -423,7 +423,7 @@ const createHarness = (input: {
   return { derivedIdentities, provider, service, store };
 };
 
-describe.sequential('Arena resumable generation fault-injection matrix', () => {
+describe('Arena resumable generation fault-injection matrix', { concurrent: false }, () => {
   it('collects Web disconnect, network-switch, refresh, handshake, reader, tabs, cursor, and repeat-resume evidence', async () => {
     const body = {
       mode: 'classic',

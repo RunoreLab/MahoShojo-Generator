@@ -16,7 +16,10 @@ beforeEach(() => {
   vi.spyOn(authStorage, 'getAuth').mockResolvedValue({ userId: 7, username: 'owner' });
   vi.spyOn(authStorage, 'getAuthHeader').mockRejectedValue(new Error('只读入口不能bootstrap'));
   fetcher.mockReset().mockImplementation(async (url: string) => {
-    if (url.startsWith('/api/data-cards/recycle-owned/detail?')) return Response.json({ success: true, accountFenceVersion: 1, ownerUserId: 7, card: { ...row, data: '{"templateId":"通用角色","name":"原件","content":"墓碑正文"}' } });
+    if (url.startsWith('/api/data-cards/recycle-owned/detail?')) {
+      button('查看详情').blur(); // 加载期间按钮禁用会失焦
+      return Response.json({ success: true, accountFenceVersion: 1, ownerUserId: 7, card: { ...row, data: '{"templateId":"通用角色","name":"原件","content":"墓碑正文"}' } });
+    }
     if (url.startsWith('/api/data-cards/recycle-owned?')) return Response.json({ success: true, accountFenceVersion: 1, ownerUserId: 7, cards: [row], total: 1, filteredCount: 1, nextOffset: null });
     throw new Error(`非预期请求 ${url}`);
   });
