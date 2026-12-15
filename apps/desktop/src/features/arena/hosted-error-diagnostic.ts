@@ -1,3 +1,11 @@
+import { ARENA_METADATA_TRUNCATED_MESSAGE, ARENA_OUTPUT_TRUNCATED_MESSAGE } from '@mahoshojo/domain/narrative-drafts';
+
+// Never display arbitrary server or provider text. Older servers use the generic explanation.
+export const hostedTruncationMessage = (data?: { status: string; code?: string; message?: string }): string | null =>
+  data?.status === 'failed' && data.code === 'AI_OUTPUT_TRUNCATED'
+    ? data.message === ARENA_METADATA_TRUNCATED_MESSAGE ? ARENA_METADATA_TRUNCATED_MESSAGE : ARENA_OUTPUT_TRUNCATED_MESSAGE
+    : null;
+
 // A presentation allowlist, not a wire-schema restriction. New server codes remain
 // recoverable/exportable, but never become user-facing text until reviewed here.
 const publicDiagnosticCodes = new Set([

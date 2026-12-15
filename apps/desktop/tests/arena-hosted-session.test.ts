@@ -8,6 +8,7 @@ import type { CardRepository } from '@mahoshojo/local-library/repository';
 import type { LocalCardRecordV1 } from '@mahoshojo/local-library/record';
 import type { DesktopArenaHostedChannelEvent, DesktopArenaHostedOperation } from '@mahoshojo/contracts/desktop-arena-hosted';
 import { DesktopArenaSession, createInitialArenaDraft, type ArenaDraft } from '../src/features/arena/session';
+import { ARENA_METADATA_TRUNCATED_MESSAGE, ARENA_OUTPUT_TRUNCATED_MESSAGE } from '@mahoshojo/domain/narrative-drafts';
 import { ARENA_HOSTED_RECOVERY_KEYS } from '../src/features/arena/hosted-recovery';
 
 const generationId = `arena_${'b'.repeat(64)}`;
@@ -23,7 +24,7 @@ function storage() {
   return { data, get length() { return data.size; }, key: (index: number) => [...data.keys()][index] ?? null, fail: () => { fail = true; }, recover: () => { fail = false; }, getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => { if (fail) throw new Error('disk failed'); data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } };
 }
-function fixture(product: 'battle' | 'arena' = 'battle', saved = storage(), feedback: { ranking?: unknown; nativeEvents?: DesktopArenaHostedChannelEvent[]; rejectAfterDone?: boolean; omitDone?: boolean; lateRanking?: unknown; failureCode?: string; duplicateCursor?: boolean } = {}) {
+function fixture(product: 'battle' | 'arena' = 'battle', saved = storage(), feedback: { ranking?: unknown; nativeEvents?: DesktopArenaHostedChannelEvent[]; rejectAfterDone?: boolean; omitDone?: boolean; lateRanking?: unknown; failureCode?: string; failureMessage?: string; duplicateCursor?: boolean } = {}) {
   const records = new Map<string, LocalCardRecordV1>(); let failSave = false, hold = false, release: (() => void) | undefined;
   const repository = { get: async (id: string) => records.get(id) ?? null, putIfAbsent: vi.fn(async (record: LocalCardRecordV1) => {
     if (failSave) throw new Error('disk failed'); if (records.has(record.id)) return { alreadyPresent: true }; records.set(record.id, record); return { written: true };
@@ -50,7 +51,7 @@ function fixture(product: 'battle' | 'arena' = 'battle', saved = storage(), feed
     if ('lateRanking' in feedback) send({ kind: 'sse-fragment', final: true, text: `id: 1-2\nevent: ranking\ndata: ${JSON.stringify(feedback.lateRanking)}\n\n` });
     if (feedback.omitDone) { send({ kind: 'stream-end' }); return; }
     send({ kind: 'sse-fragment', final: true, text: feedback.failureCode
-      ? `id: 2-0\nevent: error\ndata: ${JSON.stringify({ status: 'failed', code: feedback.failureCode })}\n\n`
+      ? `id: 2-0\nevent: error\ndata: ${JSON.stringify({ status: 'failed', code: feedback.failureCode, message: feedback.failureMessage })}\n\n`
       : 'id: 2-0\nevent: done\ndata: {"status":"completed","ok":true}\n\n' }); send({ kind: 'stream-end' });
     if (feedback.rejectAfterDone) throw new Error('late-native-secret-canary');
   }));
@@ -63,6 +64,7 @@ describe('same Arena session with Hosted completion ownership', () => {
       const f = fixture('battle', storage(), { failureCode }); const source = draft(); f.session.updateDraft(source);
       await f.session.generateHosted({ invoke: f.invoke }, source, intent, actor);
       const state = f.session.getSnapshot(); expect(state.phase).toBe('failed');
+      if (failureCode === 'AI_OUTPUT_TRUNCATED') expect(state.message).toContain('生成达到输出上限');
       expect(state.draft.narrativeDrafts).toHaveLength(1); expect(state.narrativeDraftStatus).toBe('stored');
       expect(state.draft.narrativeDrafts?.[0]).toMatchObject({ requestId: 'hosted-session-1', markdown: body, source: 'hosted', completion: { kind: 'server-failed', code: failureCode } });
       expect(state.draft.narrativeHistoryEntries).toEqual([]); expect(state.draft.combatants).toEqual(source.combatants);
@@ -72,6 +74,16 @@ describe('same Arena session with Hosted completion ownership', () => {
       expect(reopened.session.getSnapshot().draft.narrativeDrafts).toEqual(state.draft.narrativeDrafts); reopened.session.dispose();
     },
   );
+  it.each([
+    [ARENA_METADATA_TRUNCATED_MESSAGE, ARENA_METADATA_TRUNCATED_MESSAGE],
+    ['untrusted-provider-detail', ARENA_OUTPUT_TRUNCATED_MESSAGE],
+  ])('only displays a known truncation explanation for %s', async (failureMessage, expected) => {
+    const f = fixture('battle', storage(), { failureCode: 'AI_OUTPUT_TRUNCATED', failureMessage });
+    f.session.updateDraft(draft());
+    await f.session.generateHosted({ invoke: f.invoke }, draft(), intent, actor);
+    expect(f.session.getSnapshot()).toMatchObject({ phase: 'failed', message: expected, rawText: body });
+    f.session.dispose();
+  });
   it.each(['AI_OUTPUT_FILTERED', 'CONTENT_POLICY', 'UNKNOWN'])( 'does not retain rejected %s failures', async failureCode => {
     const f = fixture('battle', storage(), { failureCode }); f.session.updateDraft(draft());
     await f.session.generateHosted({ invoke: f.invoke }, draft(), intent, actor);

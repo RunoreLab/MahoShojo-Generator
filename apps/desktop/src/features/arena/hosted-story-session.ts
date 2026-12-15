@@ -7,6 +7,7 @@ import {
   type StoryPendingFundingSnapshot, type StoryPendingAbandonOutcome, type StoryPendingExportOutcome, type StoryReceipt, type StorySessionHead,
 } from '@mahoshojo/contracts/desktop-arena-story';
 import { DesktopArenaHostedStoryRecoveryPointerSchema, type DesktopArenaHostedStoryRecoveryPointer } from '@mahoshojo/contracts/desktop-arena-story-transport';
+import { hostedTruncationMessage } from './hosted-error-diagnostic';
 import type { DesktopArenaHostedActor } from '@mahoshojo/contracts/desktop-arena-hosted';
 import type { DesktopHostedSystemConfig, DesktopHostedPresetConfig } from '@mahoshojo/contracts/desktop-cloud';
 import {
@@ -296,7 +297,7 @@ export class DesktopHostedStorySession {
       const settled = await fence.settle(controller.signal);
       assertCurrent(); controller.signal.throwIfAborted();
       if (settled.status !== 'succeeded') throw settled.status === 'failed' ? settled.error : new Error('本机订阅已脱离，尚无成功完成证明。');
-      if (output.terminal?.event !== 'done' || !output.terminal.data.ok || output.terminal.data.status !== 'completed') throw new Error('未取得合格完成终态；最新正文仅在当前窗口，原请求仍可恢复。');
+      if (output.terminal?.event !== 'done' || !output.terminal.data.ok || output.terminal.data.status !== 'completed') throw new Error(hostedTruncationMessage(output.terminal?.data) ?? '未取得合格完成终态；最新正文仅在当前窗口，原请求仍可恢复。');
       if (!preservesWindow()) throw new Error('回放与当前窗口保留原文不同，原窗口全文仍保留；请先导出，再重新打开原候选核对。');
       const original = await this.freshActive(); assertCurrent(); controller.signal.throwIfAborted();
       const generationId = live.generationId ?? original.createClaim?.observedGeneration?.generationId ?? null;

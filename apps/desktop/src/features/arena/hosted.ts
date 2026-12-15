@@ -3,7 +3,7 @@ import { parseGenerationRankingResponse, type GenerationRankingResponse } from '
 import { ARENA_COMPANION_PROTOCOL_VERSION, ArenaCompanionEnvelopeSchema, type ArenaCompanionEnvelope } from '@mahoshojo/contracts/arena-companion';
 import { DesktopArenaHostedJsonCreateRequestSchema } from '@mahoshojo/contracts/desktop-arena-hosted-json';
 import { runArenaHostedJson } from './hosted-json';
-import { sanitizeArenaHostedErrorCode } from './hosted-error-diagnostic';
+import { hostedTruncationMessage, sanitizeArenaHostedErrorCode } from './hosted-error-diagnostic';
 import { validateHostedOutput, sameHostedPackageRef as sameRef } from './hosted-output';
 import { DesktopArenaHostedAnyRecoveryPointerSchema as DesktopArenaHostedRecoveryPointerSchema, type DesktopArenaHostedAnyRecoveryPointer as DesktopArenaHostedRecoveryPointer } from '@mahoshojo/contracts/desktop-arena-hosted-json';
 import { collectArenaHostedStreamOutput, createArenaHostedStreamOutput } from './hosted-stream-output';
@@ -302,7 +302,7 @@ const runHosted = async (
       ? details.connectionState === 'cancelled' ? '服务器已受理停止请求，最终状态仍以恢复查询为准。' : '停止尚未确认，服务器仍可能运行；可按原请求恢复。'
       : '已停止本机订阅，服务器仍可能运行；可按原请求恢复。' };
     if (details.terminal?.event !== 'done' || details.terminal.data.status !== 'completed' || !details.terminal.data.ok) {
-      return { ...common(), status: 'failed', message: '未取得服务器合格完成终态，原文已保留；可按原请求查询或恢复。' };
+      return { ...common(), status: 'failed', message: hostedTruncationMessage(details.terminal?.data) ?? '未取得服务器合格完成终态，原文已保留；可按原请求查询或恢复。' };
     }
     const terminal = details.terminal;
     const parsedMeta = StreamUpdateMetaSchema.safeParse(details.metaEvent?.event === 'meta' ? details.metaEvent.data.meta : null);

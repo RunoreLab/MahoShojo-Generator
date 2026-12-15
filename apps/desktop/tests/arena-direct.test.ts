@@ -136,6 +136,19 @@ describe('typed Arena Direct adapter', () => {
     expect(active.invoke.mock.calls.filter(([cmd]) => cmd.startsWith('stream_'))).toHaveLength(1);
     expect(active.invoke.mock.calls.filter(([cmd]) => cmd === 'cancel_direct_ai')).toHaveLength(1);
   });
+  it('keeps only the body as a draft when the update trailer is cut', async () => {
+    const raw = '# 正文\n\n<!-- MAHOSHOJO_ARENA_META {"impacts":[';
+    const native = harness(raw, events => {
+      const terminal = events.at(-1)!;
+      if (terminal.type === 'result' && terminal.result.status === 'completed') terminal.result.finishReason = 'length';
+      return events;
+    });
+    const outcome = await executeArenaDirect(native.options, input(), task('stream'), host(), new AbortController().signal);
+    expect(outcome).toMatchObject({ status: 'invalid-output', markdown: '# 正文', rawText: raw,
+      draftCompletion: { kind: 'trusted-length' }, message: expect.stringContaining('元数据未写完') });
+    expect(outcome).not.toHaveProperty('historyCandidate');
+    expect(native.invoke).toHaveBeenCalledOnce();
+  });
   it.each([
     ['length', '输出 Token 上限'],
     ['content-filter', '内容过滤机制'],

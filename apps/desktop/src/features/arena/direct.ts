@@ -22,7 +22,7 @@ import {
 import { buildStructuredJsonInstructionFromZodSchema, parseStructuredJsonWithSchema, StructuredJsonParseError } from '@mahoshojo/ai-core/structured-json';
 import { RepairNormalizeError } from '@mahoshojo/ai-core/repair-pipeline';
 import { AiStreamProtocolError, collectAiStreamResult, looksLikeTrivialEmptyOutput, type AiStreamEvent } from '@mahoshojo/ai-core/stream-events';
-import type { NarrativeDraftCompletion } from '@mahoshojo/domain/narrative-drafts';
+import { ARENA_METADATA_TRUNCATED_MESSAGE, type NarrativeDraftCompletion } from '@mahoshojo/domain/narrative-drafts';
 import { findAiProviderPreset } from '@mahoshojo/ai-core/provider-catalog';
 import { ARENA_CANONICAL_RESOURCE_LIMITS } from '@mahoshojo/contracts/arena-capabilities';
 import { AiExecutionRequestSchema, validateArenaAiInputJson, type AiExecutionFinishReason, type AiExecutionResult, type AiExecutionUsage } from '@mahoshojo/contracts/ai-execution';
@@ -319,8 +319,14 @@ export const executeArenaDirect = async (
   reasoning = terminal.output.reasoning ?? reasoning;
   usage = terminal.usage ? { ...usage, ...terminal.usage } : usage;
   if (presentation) presentation = { ...presentation, aiModel: terminal.resolvedModelId ?? task.modelId };
-  if (terminal.finishReason !== 'stop') return failed('incomplete-output', incompleteOutputMessages[terminal.finishReason], true,
-    terminal.finishReason === 'length' ? { kind: 'trusted-length' } : undefined);
+  if (terminal.finishReason !== 'stop') {
+    const length = terminal.finishReason === 'length';
+    const split = length && streaming && !web ? splitStreamMeta(rawText) : null;
+    const last = split?.updateMetaBlocks.at(-1);
+    const truncatedMeta = split?.markdown.trim() && last && !last.rawComment.includes('-->');
+    return failed('incomplete-output', truncatedMeta ? ARENA_METADATA_TRUNCATED_MESSAGE : incompleteOutputMessages[terminal.finishReason],
+      true, length ? { kind: 'trusted-length' } : undefined);
+  }
   let report: ArenaBattleReport;
   let impacts: ArenaBattleAiImpact[] = [];
   let markdown: string;
