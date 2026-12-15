@@ -1,4 +1,5 @@
 // Pure framing only. Completion, output budgets and authority remain host-owned.
+import { META_COMMENT_START as META_START, RECOVERY_LIMIT, recoverArenaTrailer, recoveryStart } from './stream-recovery';
 export type ArenaStreamMetaEvent = {
   type: 'meta' | 'meta_error';
   data: Record<string, unknown>;
@@ -6,7 +7,6 @@ export type ArenaStreamMetaEvent = {
 
 const META_GUARD_CHARS = 256;
 const META_RAW_LIMIT = 8_000;
-const META_START = /<!---*\s*(MAHOSHOJO_ARENA_META|MAHOSHOJO_META|MAHOSHOJO_STREAM_META)\b/iu;
 
 export type ArenaStreamProjectionResult = {
   metaEvent: ArenaStreamMetaEvent | null;
@@ -17,13 +17,17 @@ export type ArenaStreamProjectionResult = {
 export type ArenaStreamProjector = {
   // eslint-disable-next-line no-unused-vars -- Type-only parameter documents the chunk contract.
   push(_chunk: string): string[];
-  finish(): { markdown: string[] };
+  // eslint-disable-next-line no-unused-vars -- EOF alone is not evidence of a normal provider stop.
+  finish(_completed?: boolean): { markdown: string[] };
   result(): ArenaStreamProjectionResult;
 };
 
 export const createArenaStreamProjector = (
-  options: { expectsMeta: boolean; strictTrailer?: boolean },
+  options: { expectsMeta: boolean; strictTrailer?: boolean; recoverMarkdown?: boolean; combatants?: unknown },
 ): ArenaStreamProjector => {
+  const recover = options.expectsMeta && options.recoverMarkdown && !options.strictTrailer;
+  let held = '';
+  let context = '';
   let pending = '';
   let metaBuffer: string | null = null;
   let trailing = '';
@@ -53,7 +57,8 @@ export const createArenaStreamProjector = (
     pending += chunk;
     const match = META_START.exec(pending);
     if (match && typeof match.index === 'number') {
-      const markdown = pending.slice(0, match.index);
+      const markdown = held + pending.slice(0, match.index);
+      held = '';
       metaBuffer = pending.slice(match.index);
       pending = '';
       const end = metaBuffer.indexOf('-->');
@@ -65,7 +70,20 @@ export const createArenaStreamProjector = (
     }
 
     if (pending.length <= META_GUARD_CHARS) return [];
-    const safe = pending.slice(0, pending.length - META_GUARD_CHARS);
+    let safe = pending.slice(0, pending.length - META_GUARD_CHARS);
+    if (recover) {
+      // Scan only the fresh window per push. A possible trailer stays private until EOF.
+      const start = held ? 0 : recoveryStart((context ? 'x' : '') + pending) - (context ? 1 : 0);
+      if (start >= 0 && start < safe.length) {
+        held += safe.slice(start);
+        safe = safe.slice(0, start);
+        if (held.length > RECOVERY_LIMIT) {
+          safe += held.slice(0, -RECOVERY_LIMIT);
+          held = held.slice(-RECOVERY_LIMIT);
+        }
+      }
+      if (safe) context = (context + safe).slice(-64);
+    }
     pending = pending.slice(-META_GUARD_CHARS);
     return safe ? [safe] : [];
   };
@@ -122,13 +140,35 @@ export const createArenaStreamProjector = (
 
   return Object.freeze({
     push,
-    finish(): { markdown: string[] } {
+    finish(completed = true): { markdown: string[] } {
       if (finished) return { markdown: [] };
       finished = true;
       rawTail = (metaBuffer ?? '') + trailing;
       metaEvent = options.expectsMeta ? parseMeta() : null;
       if (options.strictTrailer && trailing.trim()) {
         metaEvent = { type: 'meta_error', data: { parseOk: false, error: 'MAHOSHOJO_ARENA_META 必须位于输出结尾' } };
+      }
+      if (recover && !metaBuffer) {
+        pending = held + pending;
+        const candidate = completed ? recoverArenaTrailer(context + pending, options.combatants) : null;
+        if (candidate && candidate.strippedMarkdown.length >= context.length) {
+          pending = candidate.strippedMarkdown.slice(context.length);
+          rawTail = candidate.rawComment;
+          const raw = rawTail.slice(0, META_RAW_LIMIT);
+          const rawTruncated = rawTail.length > META_RAW_LIMIT;
+          metaEvent = candidate.meta
+            ? { type: 'meta', data: { parseOk: true, meta: candidate.meta, raw, rawTruncated } }
+            : { type: 'meta_error', data: { parseOk: false, error: candidate.error, raw, rawTruncated } };
+        }
+      } else if (recover && completed && metaBuffer && !trailing.trim()) {
+        const meta = metaEvent?.data.meta as Record<string, unknown> | undefined;
+        if (!meta || (!meta.report && !meta.impacts && (meta.data || meta.meta || meta.payload))) {
+          const candidate = recoverArenaTrailer(metaBuffer, options.combatants, true);
+          if (candidate?.meta) {
+            metaEvent = { type: 'meta', data: { parseOk: true, meta: candidate.meta,
+              raw: metaBuffer.slice(0, META_RAW_LIMIT), rawTruncated: metaBuffer.length > META_RAW_LIMIT } };
+          }
+        }
       }
       const markdown = [pending, ...(options.strictTrailer ? [] : [trailing])].filter(Boolean);
       pending = '';

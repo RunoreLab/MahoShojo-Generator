@@ -5,6 +5,7 @@ export * from './input-snapshot';
 export * from './result';
 export * from './prompt-assembly';
 export * from './stream-meta';
+export { recoverArenaTrailer, describeArenaRecovery } from './stream-recovery';
 export * from './web-output';
 export * from './display-title';
 export * from './stream-projector';

@@ -685,6 +685,8 @@ export const createArenaGenerationRuntime = (
     const projector = createArenaStreamProjector({
       expectsMeta: prepared.metadata.expectsMeta === true,
       strictTrailer: Boolean(prepared.metadata.webPackageRef),
+      recoverMarkdown: prepared.metadata.outputContract === 'stream-markdown',
+      combatants: input.payload.combatants,
     });
 
     const consumeOutputBudget = (text: string): void => {
@@ -872,7 +874,7 @@ export const createArenaGenerationRuntime = (
       } finally {
         reader.releaseLock();
       }
-      for (const projected of projector.finish().markdown) {
+      for (const projected of projector.finish(telemetry.finishReason === 'stop').markdown) {
         markdown += projected;
         await emit({ type: 'markdown', data: { chunk: projected } });
       }
@@ -985,7 +987,7 @@ export const createArenaGenerationRuntime = (
       }
       if (!finalizationStarted && !input.signal.aborted) {
         // Flush the projector's guarded tail on upstream failure as well as normal EOF.
-        for (const chunk of projector.finish().markdown) {
+        for (const chunk of projector.finish(false).markdown) {
           markdown += chunk;
           await emit({ type: 'markdown', data: { chunk } }).catch(() => undefined);
         }

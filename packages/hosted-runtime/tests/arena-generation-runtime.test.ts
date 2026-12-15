@@ -60,6 +60,33 @@ const createDependencies = (
 });
 
 describe('Arena generation runtime', () => {
+  it('recovers the original misspelling before SSE emission and authoritative finalization', async () => {
+    const meta = { version: 1, report: { headline: '湖面', winner: 'A' },
+      impacts: [{ characterName: 'A', impact: '疲惫'.repeat(180) }] };
+    const raw = '<!-- MAHOSHOHO_ARENA_META ' + JSON.stringify(meta) + ' -->';
+    const dependencies = createDependencies({
+      buildPrompt: vi.fn(async () => ({ prompt: 'test', metadata: { expectsMeta: true, outputContract: 'stream-markdown' } })),
+      generate: vi.fn(async () => ({ body: stream('正文\n', raw.slice(0, 12), raw.slice(12)), telemetry: { finishReason: 'stop' } })),
+    });
+    const runtime = createArenaGenerationRuntime(dependencies);
+    const prepared = await runtime.prepare!({
+      request: new Request('https://example.test/api/arena/generate-stream'),
+      actorKey: 'user:42', generationRequestId: 'request-recovery', payload,
+    });
+    if (prepared instanceof Response || isArenaGenerationAuditableRejection(prepared)) throw new Error('prepare failed');
+    const events: unknown[] = [];
+    const terminal = await runtime.execute({
+      generationId: 'generation-recovery', generationRequestId: 'request-recovery', actorKey: 'user:42',
+      producerToken: 'producer', payloadHash: 'hash', payload: prepared.executionPayload,
+      signal: new AbortController().signal, emit: async event => { events.push(event); },
+      claimFinalization: async () => ({ kind: 'claimed' as const }),
+    });
+    expect(terminal.status).toBe('completed');
+    expect(events).toContainEqual({ type: 'meta', data: { parseOk: true, meta, raw, rawTruncated: false } });
+    expect(dependencies.finalize).toHaveBeenCalledWith(expect.objectContaining({
+      markdown: '正文\n', metadata: expect.objectContaining({ streamMeta: meta }),
+    }));
+  });
   it.each([false, true])('retains the guarded tail on upstream failure with replay unavailable=%s', async (replayUnavailable) => {
     let pulls = 0;
     const dependencies = createDependencies({
