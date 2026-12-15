@@ -520,6 +520,8 @@ const buildExtraJson = async (
     generationTerminalStatus: input.status,
     finalizationCompleted: false,
     completion: completionDiagnostics(input.telemetry),
+    ...(input.errorCode === 'AI_OUTPUT_TRUNCATED' && input.metadata.metadataTruncated === true
+      ? { metadataTruncated: true } : {}),
     usageDetails: normalizeUsage(input.telemetry.usage),
     partialOutput: canArchivePartialOutput(input) && Boolean(input.markdown.trim()),
     resultRef: boundedString(input.resultRef, 512),
@@ -906,6 +908,7 @@ const materializeStoredTerminal = async (input: {
         cachedTokens: input.row.cached_tokens,
       }),
     },
+    ...(extra.metadataTruncated === true && markdown.trim() ? { metadataTruncated: true } : {}),
     errorCode: stableErrorCodeOf(extra.finalizationFailureCode)
       ?? stableErrorCodeOf(extra.errorCode)
       ?? stableErrorCodeOf(extra.rejectionCode),

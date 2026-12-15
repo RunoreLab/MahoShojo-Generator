@@ -208,7 +208,7 @@ describe('Arena D1/R2 finalization ports', () => {
     const ports = createNodeArenaGenerationFinalizationPorts({ getD1Client: () => writer });
     await ports.claimTerminal({
       ...claimInput, status: 'failed', errorCode: 'AI_OUTPUT_TRUNCATED',
-      markdown: 'partial body',
+      markdown: 'partial body', metadata: { ...claimInput.metadata, metadataTruncated: true },
       telemetry: { finishReason: 'length', usage: { completionTokens: 20, reasoningTokens: 15, textTokens: 5 },
         streamCompletion: { sdkFinishEvent: true, maxOutputTokens: 20, textChars: 12,
           lastTextMs: 100, apiKey: 'must-not-persist' }, providerBaseUrl: 'must-not-persist' },
@@ -219,7 +219,7 @@ describe('Arena D1/R2 finalization ports', () => {
     expect(extra).toMatchObject({
       completion: { finishReason: 'length', sdkFinishEvent: true, maxOutputTokens: 20 },
       usageDetails: { completionTokens: 20, reasoningTokens: 15, textTokens: 5 },
-      partialOutput: true,
+      partialOutput: true, metadataTruncated: true,
     });
     expect(JSON.stringify(extra)).not.toContain('must-not-persist');
     const reader = sequentialD1([result([{
@@ -232,7 +232,7 @@ describe('Arena D1/R2 finalization ports', () => {
       objectStore: { put: vi.fn(), getText: vi.fn(async () => ({ kind: 'found' as const, text: 'partial body' })) },
     }).readOwnedTerminal({ generationId: claimInput.generationId, actorKey: claimInput.actorKey });
     expect(terminal).toMatchObject({
-      status: 'failed', markdown: 'partial body', errorCode: 'AI_OUTPUT_TRUNCATED',
+      status: 'failed', markdown: 'partial body', errorCode: 'AI_OUTPUT_TRUNCATED', metadataTruncated: true,
       roomSafeResult: null, telemetry: { usage: { textTokens: 5 } },
     });
   });

@@ -97,14 +97,17 @@ describe('Arena generation runtime', () => {
     expect(events).toContainEqual({ type: 'markdown', data: { chunk: 'short buffered partial' } });
   });
   it.each([
-    ['length', 'AI_OUTPUT_TRUNCATED'],
+    ['length', 'AI_OUTPUT_TRUNCATED', ''],
+    ['length', 'AI_OUTPUT_TRUNCATED', '<!-- MAHOSHOJO_ARENA_META {"impacts":['],
+    ['length', 'AI_OUTPUT_TRUNCATED', '<!-- MAHOSHOJO_ARENA_META {} -->'],
     ['content-filter', 'AI_OUTPUT_FILTERED'],
     ['unknown', 'AI_STREAM_INCOMPLETE'],
     ['error', 'AI_STREAM_INCOMPLETE'],
-  ])('does not mark nonempty %s output as completed', async (finishReason, code) => {
+  ])('does not mark nonempty %s output as completed', async (finishReason, code, tail = '') => {
     const dependencies = createDependencies({
+      buildPrompt: vi.fn(async () => ({ prompt: 'test', metadata: { expectsMeta: true, outputContract: 'stream-markdown' } })),
       generate: vi.fn(async () => ({
-        body: stream('# partial body'),
+        body: stream('# partial body', tail),
         telemetry: { finishReason, usage: { completionTokens: 20, reasoningTokens: 15 } },
       })),
     });
@@ -123,6 +126,13 @@ describe('Arena generation runtime', () => {
       claimFinalization: async () => ({ kind: 'claimed' as const }),
     });
     expect(terminal).toMatchObject({ status: 'failed', code });
+    const cutMeta = !!tail && !tail.endsWith('-->');
+    expect(terminal.publicError?.message.includes('元数据')).toBe(cutMeta);
+    expect(emitted).not.toContainEqual(expect.objectContaining({ type: 'meta' }));
+    expect(emitted).not.toContainEqual(expect.objectContaining({ type: 'ranking' }));
+    if (cutMeta) expect(dependencies.finalize).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ metadataTruncated: true }),
+    }));
     expect(dependencies.finalize).toHaveBeenCalledWith(expect.objectContaining({
       status: 'failed', errorCode: code, markdown: '# partial body',
     }));

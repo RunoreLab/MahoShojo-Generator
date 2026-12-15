@@ -5,6 +5,9 @@ import { normalizeNarrativeHistoryTitleFallback } from './narrative-history-oper
 
 export const NARRATIVE_DRAFT_ARCHIVE_KIND = 'arena-narrative-draft-archive' as const;
 export const MAX_NARRATIVE_DRAFT_ARCHIVE_CHARS = 4 * 1024 * 1024;
+export const ARENA_METADATA_TRUNCATED_MESSAGE = '生成达到输出上限，末尾的元数据未写完。已保留收到的正文，未更新角色或结算排位。可调高“最大输出 Tokens”或缩短战报后手动重试。';
+export const ARENA_OUTPUT_TRUNCATED_MESSAGE = '生成达到输出上限，无法确认战报完整。可调高“最大输出 Tokens”或缩短战报后手动重试。';
+
 export const NARRATIVE_DRAFT_FAILURE_CODES = [
   'AI_OUTPUT_TRUNCATED', 'AI_STREAM_INCOMPLETE', 'AI_UPSTREAM_REQUEST_FAILED', 'AI_UPSTREAM_TIMEOUT',
 ] as const;

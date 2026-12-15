@@ -426,6 +426,7 @@ export type ArenaGenerationTerminalRecord = {
   markdown: string;
   reasoning: string;
   errorCode?: string | null;
+  metadataTruncated?: boolean;
   payloadHash?: string | null;
   persistenceWarning?: ArenaGenerationPersistenceWarning | null;
   contentAvailable?: boolean;
@@ -1339,6 +1340,8 @@ export const createArenaGenerationService = (
           ok: terminal.status === 'completed',
           status: terminal.status,
           ...(terminalCode ? { code: terminalCode } : {}),
+          ...(terminalCode === 'AI_OUTPUT_TRUNCATED'
+            ? { message: getPublicAiErrorMessage(terminalCode, record.metadataTruncated) } : {}),
           ...(terminal.resultRef ? { resultRef: terminal.resultRef } : {}),
           ...(terminal.webPackage ? { webPackage: terminal.webPackage } : {}),
           ...(terminal.persistenceWarning ? {
@@ -2031,6 +2034,7 @@ export const createArenaGenerationService = (
       type: 'snapshot',
       data: snapshot,
     };
+    const message = getPublicAiErrorMessage(terminal.errorCode, terminal.metadataTruncated);
     const terminalEvent: GenerationStreamEvent = {
       id: terminalId,
       type: terminal.status === 'failed' || terminal.status === 'producer_lost'
@@ -2039,8 +2043,7 @@ export const createArenaGenerationService = (
       data: {
         ok: terminal.status === 'completed',
         status: terminal.status,
-        ...(getPublicAiErrorMessage(terminal.errorCode)
-          ? { message: getPublicAiErrorMessage(terminal.errorCode) } : {}),
+        ...(message ? { message } : {}),
         ...(
           terminal.status === 'failed' || terminal.status === 'producer_lost'
             ? {

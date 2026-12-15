@@ -874,7 +874,14 @@ export const createArenaGenerationRuntime = (
       }
       await flushReasoningEvents();
       let { metaEvent } = projector.result();
-      assertStreamCompletion(telemetry);
+      const { rawTail } = projector.result();
+      // Only an actual, unclosed control marker distinguishes a cut trailer from a cut body.
+      const metadataTruncated = telemetry.finishReason === 'length'
+        && prepared.metadata.outputContract === 'stream-markdown'
+        && metaEvent?.type === 'meta_error' && rawTail.length > 0 && !rawTail.includes('-->')
+        && Boolean(markdown.trim());
+      if (metadataTruncated) executionMetadata.metadataTruncated = true;
+      assertStreamCompletion(telemetry, metadataTruncated);
       if (prepared.metadata.webPackageRef) {
         const eventData = metaEvent?.type === 'meta' ? metaEvent.data as Record<string, unknown> : null;
         try {

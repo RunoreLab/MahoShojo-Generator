@@ -3759,14 +3759,14 @@ describe('Arena generation lifecycle service', () => {
     expect(replay).not.toMatch(/message|余额不足|provider/u);
   });
 
-  test('durable truncated terminal replays partial text, usage and a fixed explanation without redispatch', async () => {
+  test.each([false, true])('durable truncated terminal replays partial text and usage without redispatch, metadata cut=%s', async (metadataTruncated) => {
     const execute = vi.fn(async () => ({ status: 'completed' as const }));
     const terminalStore: ArenaGenerationTerminalStore = {
       readOwnedTerminal: vi.fn(async () => ({
         generationId: 'generation-1', generationRequestId: 'request-1',
         status: 'failed' as const, updatedAt: '2026-09-28T00:00:00Z',
         resultRef: 'r2:partial', markdown: 'partial body', reasoning: '',
-        errorCode: 'AI_OUTPUT_TRUNCATED', payloadHash: 'hash', contentAvailable: true,
+        errorCode: 'AI_OUTPUT_TRUNCATED', metadataTruncated, payloadHash: 'hash', contentAvailable: true,
         telemetry: { usage: { completionTokens: 20, reasoningTokens: 15, textTokens: 5 } },
       })),
     };
@@ -3777,6 +3777,7 @@ describe('Arena generation lifecycle service', () => {
     expect(replay).toContain('partial body');
     expect(replay).toContain('"textTokens":5');
     expect(replay).toContain('生成达到输出上限');
+    expect(replay.includes('元数据未写完')).toBe(metadataTruncated);
     expect(replay).toContain('event: error');
     expect(replay).not.toContain('event: done');
     expect(execute).not.toHaveBeenCalled();
