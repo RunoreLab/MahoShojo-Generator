@@ -24,6 +24,7 @@ const completionResponse = () => new Response(JSON.stringify({
   object: 'chat.completion',
   created: 1,
   model: provider.model,
+  usage: { prompt_tokens: 5, completion_tokens: 8, total_tokens: 13, completion_tokens_details: { reasoning_tokens: 3 } },
   choices: [{
     index: 0,
     message: { role: 'assistant', content: '{"ok":true}' },
@@ -36,7 +37,12 @@ describe('Structured AI real SDK outbound message roles', () => {
     const fetchImpl = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) => completionResponse());
     const runtime = createNodeStructuredAiRuntime({ providers: [provider], fetch: fetchImpl });
 
-    await expect(runtime.generateWithAI('input', config)).resolves.toEqual({ ok: true });
+    const telemetry = {};
+    await expect(runtime.generateWithAI('input', config, { telemetry })).resolves.toEqual({ ok: true });
+    expect(telemetry).toMatchObject({
+      usage: { reasoningTokens: 3 },
+      reasoning: { status: 'unavailable', reasoningTokens: 3 },
+    });
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
@@ -54,7 +60,12 @@ describe('Structured AI real SDK outbound message roles', () => {
     }), { status: 400, headers: { 'content-type': 'application/json' } }));
     const runtime = createNodeStructuredAiRuntime({ providers: [provider], fetch: fetchImpl });
 
-    await expect(runtime.generateWithAI('input', config)).resolves.toEqual({ ok: true });
+    const telemetry = {};
+    await expect(runtime.generateWithAI('input', config, { telemetry })).resolves.toEqual({ ok: true });
+    expect(telemetry).toMatchObject({
+      usage: { reasoningTokens: 3 },
+      reasoning: { status: 'unavailable', reasoningTokens: 3 },
+    });
 
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     const bodies = fetchImpl.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));

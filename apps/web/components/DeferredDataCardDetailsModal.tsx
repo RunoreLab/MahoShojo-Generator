@@ -10,7 +10,7 @@ const DataCardDetailsModal = createDeferredRenderer<ComponentProps<typeof Detail
   {
     label: '数据卡详情',
     wrapFallback: (content, props) => (
-      <BaseModal isOpen={props.isOpen} onClose={props.onClose} title="数据卡详情" maxWidthClassName="max-w-md">
+      <BaseModal isOpen={props.isOpen} fallbackFocusRef={props.fallbackFocusRef} onClose={props.onClose} title="数据卡详情" maxWidthClassName="max-w-md">
         {content}
       </BaseModal>
     ),
