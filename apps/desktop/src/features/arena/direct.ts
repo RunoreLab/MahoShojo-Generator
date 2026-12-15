@@ -1,5 +1,6 @@
 import type { ArenaReportPresentationSnapshot } from './report-presentation';
 import { normalizeUsage } from '@mahoshojo/ai-core/token-usage';
+import { resolveArenaDefaultMaxOutputTokens } from '@mahoshojo/ai-core/generation-settings';
 import {
   assembleArenaGenerationPrompt,
   buildArenaGenerationInputSnapshot,
@@ -252,6 +253,9 @@ export const executeArenaDirect = async (
     adjudicationResults: host.adjudicationResults,
     ...(payload.readNarrativeHistory ? { narrativeHistoryReadCount: 'narrativeHistory' in payload && Array.isArray(payload.narrativeHistory) ? payload.narrativeHistory.length : 0 } : {}),
   };
+  // Native 直连不发送思考开关，只按目标模型实际默认模式判断。
+  const maxOutputTokens = task.maxOutputTokens ?? (target?.kind === 'preset'
+    ? resolveArenaDefaultMaxOutputTokens(target.providerId, task.modelId) : undefined);
   const parsedRequest = AiExecutionRequestSchema.safeParse({
     requestId: task.requestId, contractVersion: 1, mode: task.mode, requestKind: 'arena', arenaInputJson,
     modelId: task.modelId,
@@ -262,7 +266,7 @@ export const executeArenaDirect = async (
       { role: 'user', content: prompt.prompt },
     ],
     ...(task.temperature === undefined ? {} : { temperature: task.temperature }),
-    ...(task.maxOutputTokens === undefined ? {} : { maxOutputTokens: task.maxOutputTokens }),
+    ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
     responseFormat: 'text',
   });
   if (!parsedRequest.success) return failed('invalid-request', 'Arena 输入或请求参数未通过资源校验。');

@@ -42,6 +42,19 @@ const harness = (text = streamText, configure?: (events: AiStreamEvent[], reques
 };
 
 describe('typed Arena Direct adapter', () => {
+  it.each([
+    ['deepseek-chat', undefined, 32_768],
+    ['deepseek-chat', 2048, 2048],
+    ['deepseek-flash', undefined, undefined],
+  ] as const)('直连 %s 最大输出 %s 仅在非思考默认模式下补齐', async (modelId, maxOutputTokens, expected) => {
+    const native = harness();
+    const result = await executeArenaDirect(
+      { ...native.options, providerTarget: { kind: 'preset', providerId: 'deepseek' } },
+      input(), { ...task(), modelId, maxOutputTokens }, host(), new AbortController().signal,
+    );
+    expect(result.status).toBe('completed');
+    expect(native.request?.maxOutputTokens).toBe(expected);
+  });
   it.each(['classic', 'kizuna', 'daily', 'scenario'] as const)('%s reuses the real shared consumer for both output forms', async mode => {
     for (const generationMode of ['stream', 'non-stream'] as const) {
       const value = input(mode); const context = host(); const intent = task(generationMode);
