@@ -3,7 +3,7 @@ name = "mahoshojo-desktop"
 version = "0.2.1"
 description = "MahoShojo Generator 本地桌面客户端"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.92"
 publish = false
 
 # 只构建桌面二进制。V1 明确不覆盖移动端，因此不引入 staticlib/cdylib，
