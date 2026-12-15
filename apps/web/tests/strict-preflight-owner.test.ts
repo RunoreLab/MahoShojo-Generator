@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import fixture from '@mahoshojo/contracts/fixtures/arena-strict-preflight.json';
 import { DesktopStrictPreflightResponseSchema } from '@mahoshojo/contracts/arena-strict-preflight';
+import { formatStrictReason } from '@mahoshojo/domain/arena-strict-setup';
 const mocks = vi.hoisted(() => ({ user: { id: 42 } as { id: number } | null, daily: vi.fn(), pair: vi.fn(), cards: vi.fn(), db: vi.fn(), season: vi.fn() }));
 vi.mock('@/lib/auth/request-auth-user', () => ({ createRequestAuthUserResolver: () => ({ getUser: async () => mocks.user }) }));
 vi.mock('@/lib/db/drizzle', () => ({ getDrizzleDbFromRuntime: mocks.db }));
@@ -25,12 +26,15 @@ describe('Strict preflight bounded Desktop owner/version handshake', () => {
     const response = await request({ ...fixture.request.body, expectedUserId: fixture.request.expectedUserId });
     expect(response.status).toBe(200);
     const body = DesktopStrictPreflightResponseSchema.parse(await response.json());
-    expect(body).toMatchObject({ success: true, viewerUserId: 42, preflightVersion: 'desktop-strict-preflight-v1', willCount: true });
+    expect(body).toMatchObject({ success: true, viewerUserId: 42, preflightVersion: 'desktop-strict-preflight-v1', willCount: false,
+      reasons: ['严格排位已改为随机匹配，请更新桌面客户端或刷新网页后使用。'] });
+    expect(formatStrictReason(body.reasons[0])).toBe(body.reasons[0]);
     expect(mocks.daily).toHaveBeenCalledWith(42); expect(mocks.pair).toHaveBeenCalledWith(42, 'synthetic-pair');
   });
   it('keeps legacy Web requests and response shape compatible', async () => {
     const response = await request(fixture.request.body), body = await response.json();
-    expect(response.status).toBe(200); expect(body).toMatchObject({ success: true, willCount: true });
+    expect(response.status).toBe(200); expect(body).toMatchObject({ success: true, willCount: false,
+      reasons: ['严格排位已改为随机匹配，请更新桌面客户端或刷新网页后使用。'] });
     expect(body).not.toHaveProperty('preflightVersion'); expect(body).not.toHaveProperty('viewerUserId');
   });
   it('does not read private daily/pair state for a stale asserted viewer or missing login', async () => {
@@ -64,8 +68,10 @@ describe('strict preflight requires an owned participant', () => {
     sourceDataCardId: isPreset ? null : id, characterGuidance: null });
 
   it('allows one owned public card for random matching without reading pair state', async () => {
-    const result = await ownedRule([card('a')], [42], true);
-    expect(result).toMatchObject({ willCount: true, reasons: [] });
+    for (const guarded of [false, true]) {
+      const result = await ownedRule([card('a')], [42], guarded);
+      expect(result).toMatchObject({ willCount: true, reasons: [] });
+    }
     expect(mocks.cards).toHaveBeenCalledWith({}, ['a']);
     expect(mocks.pair).not.toHaveBeenCalled();
   });
@@ -80,7 +86,8 @@ describe('strict preflight requires an owned participant', () => {
   ])('applies ownership rule for %s in legacy and guarded requests', async (_label, combatants, owners, expected) => {
     for (const guarded of [false, true]) {
       const result = await ownedRule(combatants, owners, guarded);
-      expect(result.willCount).toBe(expected);
+      expect(result.willCount).toBe(false);
+      expect(result.reasons).toContain('严格排位已改为随机匹配，请更新桌面客户端或刷新网页后使用。');
       if (expected) expect(result.reasons).not.toContain('strict-no-owned-combatant');
       else expect(result.reasons).toContain('strict-no-owned-combatant');
     }
@@ -95,7 +102,7 @@ describe('strict preflight requires an owned participant', () => {
       { ...body, expectedUserId: 42 },
       { ...body, combatants: body.combatants.map(c => ({ ...c, isMine: true, userId: 42, author: '42' })) },
     ]) {
-      expect(await (await request(input)).json()).toMatchObject({ willCount: false, reasons: ['strict-no-owned-combatant'] });
+      expect(await (await request(input)).json()).toMatchObject({ willCount: false, reasons: expect.arrayContaining(['strict-no-owned-combatant']) });
     }
   });
 

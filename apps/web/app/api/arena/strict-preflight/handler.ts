@@ -306,6 +306,14 @@ async function handler(req: NextRequest) {
       reasons.push('daily-limit');
     }
 
+    // Desktop 0.2.0 and cached older Web clients prepare a self-selected pair.
+    // Their reason formatter displays unknown strings verbatim, so return a
+    // readable message in the existing v1 receipt rather than a new code that
+    // those clients cannot translate. They must not be told this pair can score.
+    if (Array.isArray(combatants) && combatants.length === 2) {
+      reasons.push('严格排位已改为随机匹配，请更新桌面客户端或刷新网页后使用。');
+    }
+
     const response: ApiSuccessResponse = {
       success: true,
       ...(guarded ? { preflightVersion: STRICT_PREFLIGHT_VERSION, viewerUserId: user!.id } : {}),
