@@ -37,7 +37,7 @@
     "@mahoshojo/multiplayer-core": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
     "dotenv": "^17.4.2",
-    "hono": "^4.13.27",
+    "hono": "^5.0.3",
     "redis": "^6.4.0",
     "ws": "^8.23.2"
   },

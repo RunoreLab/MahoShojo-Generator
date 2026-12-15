@@ -77,8 +77,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/hosted-runtime
       hono:
-        specifier: ^4.13.27
-        version: 4.13.27
+        specifier: ^5.0.3
+        version: 5.0.3
       jose:
         specifier: ^6.3.1
         version: 6.3.1
@@ -124,7 +124,7 @@ importers:
     dependencies:
       '@hono/node-server':
         specifier: ^2.1.12
-        version: 2.1.12(hono@4.13.27)
+        version: 2.1.12(hono@5.0.3)
       '@mahoshojo/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -147,8 +147,8 @@ importers:
         specifier: ^17.4.2
         version: 17.4.2
       hono:
-        specifier: ^4.13.27
-        version: 4.13.27
+        specifier: ^5.0.3
+        version: 5.0.3
       redis:
         specifier: ^6.4.0
         version: 6.4.0(@opentelemetry/api@1.9.1)
@@ -4706,9 +4706,9 @@ packages:
   hermes-parser@0.25.1:
     resolution: {integrity: sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA==}
 
-  hono@4.13.27:
-    resolution: {integrity: sha512-5C6wX4P3eIpQpE7bLNu5ED904q9OrKPP4DkXBlu/PAW20332ttTi/bbZF9j5PC60g7jkSxe6BOzkB6XLciq2mQ==}
-    engines: {node: '>=16.9.0'}
+  hono@5.0.3:
+    resolution: {integrity: sha512-2xMH6gh8+aX9cAOtx+IflNZIwEHP5tvs7ENACWW07kyAIAdSqKl3XkfcTvZLfIgmAuPvhOSVcCW6toMOMpHANw==}
+    engines: {node: '>=22.12.0'}
 
   html-encoding-sniffer@6.0.0:
     resolution: {integrity: sha512-CV9TW3Y3f8/wT0BRFc1/KAVQ3TUHiXmaAb6VW9vtiMFf7SLoMd1PdAc4W3KFOFETBJUb90KatHqlsZMWV+R9Gg==}
@@ -7795,9 +7795,9 @@ snapshots:
 
   '@hexagon/base64@1.1.28': {}
 
-  '@hono/node-server@2.1.12(hono@4.13.27)':
+  '@hono/node-server@2.1.12(hono@5.0.3)':
     dependencies:
-      hono: 4.13.27
+      hono: 5.0.3
 
   '@hookform/resolvers@5.4.0(react-hook-form@7.93.0(@types/react@19.3.4)(react@19.3.1))':
     dependencies:
@@ -10356,7 +10356,7 @@ snapshots:
     dependencies:
       hermes-estree: 0.25.1
 
-  hono@4.13.27: {}
+  hono@5.0.3: {}
 
   html-encoding-sniffer@6.0.0(@noble/hashes@2.5.0):
     dependencies:
