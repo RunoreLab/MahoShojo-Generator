@@ -123,7 +123,7 @@ export const AiProviderSelectorForm = ({
 
       {advancedFootnote === null ? null : (
         <p className="battle-lite-subtle-text mt-1 text-xs">
-          {advancedFootnote ?? '高级设置按「供应商 + 模型」分别保存；留空表示跟随模型 / 供应商默认。'}
+          {advancedFootnote ?? '高级设置按「供应商 + 模型」分别保存；留空时按当前任务和模型自动设置。'}
         </p>
       )}
     </div>

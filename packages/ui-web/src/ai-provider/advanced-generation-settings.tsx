@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 import {
   MAX_CUSTOM_PROVIDER_OUTPUT_TOKENS,
@@ -26,7 +26,7 @@ export interface AdvancedGenerationSettingsProps {
   maxOutputTokensMax?: number;
   /** 当前模型 thinking 支持状态。 */
   thinkingSupport?: ThinkingSupport;
-  /** 当前模型可用的 thinking 档位（未提供则展示全部档位）。 */
+  /** 当前模型可用的 thinking 档位（未提供则只支持开关）。 */
   thinkingEfforts?: ThinkingEffort[];
   /** 当前模型是否支持显式关闭 thinking。 */
   canDisableThinking?: boolean;
@@ -42,7 +42,7 @@ export const AdvancedGenerationSettings = ({
   thinkingHint,
   temperatureMax,
   maxOutputTokensMax,
-  thinkingSupport = 'supported',
+  thinkingSupport = 'unknown',
   thinkingEfforts,
   canDisableThinking = true,
 }: AdvancedGenerationSettingsProps) => {
@@ -57,11 +57,7 @@ export const AdvancedGenerationSettings = ({
   };
 
   const efforts = thinkingEfforts ?? [];
-  const hasThinkingEffortControl = efforts.length > 0;
-  const defaultThinkingEffort: ThinkingEffort = efforts.includes('medium')
-    ? 'medium'
-    : efforts[0] ?? 'medium';
-
+  const thinkingGroup = useId();
   const maxOutputTokens = value?.maxOutputTokens;
   const temperature = value?.temperature;
   const effectiveMaxOutputTokensMax = Math.min(
@@ -75,9 +71,17 @@ export const AdvancedGenerationSettings = ({
     ? 'default'
     : rawThinkingMode;
   const storedEffort = thinking?.mode === 'enabled' ? thinking.effort : undefined;
-  const thinkingEffort = storedEffort && efforts.includes(storedEffort)
-    ? storedEffort
-    : defaultThinkingEffort;
+  const activeEffort = storedEffort && efforts.includes(storedEffort) ? storedEffort : undefined;
+  const thinkingOptions: { label: string; choice: UserThinkingOverride }[] = [
+    { label: '跟随默认', choice: { mode: 'default' } },
+    ...(canDisableThinking ? [{ label: '关闭', choice: { mode: 'disabled' as const } }] : []),
+    // 旧配置中未指定档位的开启状态，不应误标成某个具体强度。
+    ...(!efforts.length || (thinkingMode === 'enabled' && !activeEffort)
+      ? [{ label: '开启', choice: { mode: 'enabled' as const } }] : []),
+    ...efforts.map(effort => ({
+      label: THINKING_EFFORT_LABELS[effort], choice: { mode: 'enabled' as const, effort },
+    })),
+  ];
 
   const modifiedCount = useMemo(() => {
     let count = 0;
@@ -127,8 +131,44 @@ export const AdvancedGenerationSettings = ({
 
   return (
     <div className="mt-3">
+      <fieldset className="mb-2 min-w-0">
+        <legend className="battle-lite-muted-text mb-1 text-xs font-semibold">
+          {thinkingUncontrollable || !efforts.length ? '推理模式' : '推理强度'}
+        </legend>
+        {thinkingUncontrollable ? (
+          <p className="battle-lite-subtle-text text-xs">
+            {thinkingHint ?? (thinkingSupport === 'unsupported'
+              ? '当前模型不支持自定义推理设置。'
+              : '当前模型的推理能力尚未确认，使用模型默认设置。')}
+          </p>
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-2">
+              {thinkingOptions.map(({ label, choice }) => {
+                const effort = choice.mode === 'enabled' ? choice.effort : undefined;
+                const selected = thinkingMode === choice.mode && activeEffort === effort;
+                return (
+                  <label key={effort ?? choice.mode}
+                    className={`flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-sm ${selected
+                      ? 'border-(--app-accent) bg-current/5' : 'border-(--app-border)'}`}>
+                    <input type="radio" aria-label={label} className="h-4 w-4" name={thinkingGroup}
+                      value={effort ?? choice.mode} checked={selected} onChange={() => updateThinking(choice)} />
+                    <span>{label}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="battle-lite-subtle-text mt-1 text-xs">
+              {!canDisableThinking && '当前模型不支持关闭推理。'}
+              {efforts.length ? '选择强度即可开启推理。' : ''}
+              开启推理可能增加生成时间和用量。
+            </p>
+          </>
+        )}
+      </fieldset>
       <button
         type="button"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
         className="battle-lite-muted-text flex items-center gap-1 text-sm font-semibold hover:underline"
       >
@@ -146,10 +186,11 @@ export const AdvancedGenerationSettings = ({
         >
           {/* 最大输出 Tokens */}
           <div>
-            <label className="battle-lite-muted-text mb-1 block text-xs font-semibold">
+            <label htmlFor={thinkingGroup + "-tokens"} className="battle-lite-muted-text mb-1 block text-xs font-semibold">
               最大输出 Tokens
             </label>
             <input
+              id={thinkingGroup + "-tokens"} aria-label="最大输出 Tokens"
               className="input-field font-mono"
               type="number"
               min={1}
@@ -175,17 +216,18 @@ export const AdvancedGenerationSettings = ({
               }}
             />
             <p className="battle-lite-subtle-text mt-1 text-xs">
-              {maxOutputTokensHint ?? '留空则使用模型 / 供应商默认。'}
+              {maxOutputTokensHint ?? '留空时按当前任务和模型自动设置。'}
               {typeof maxOutputTokensMax === 'number' && `当前模型上限 ${maxOutputTokensMax}。`}
             </p>
           </div>
 
           {/* Temperature */}
           <div>
-            <label className="battle-lite-muted-text mb-1 block text-xs font-semibold">
+            <label htmlFor={thinkingGroup + "-temperature"} className="battle-lite-muted-text mb-1 block text-xs font-semibold">
               Temperature
             </label>
             <input
+              id={thinkingGroup + "-temperature"} aria-label="Temperature"
               className="input-field font-mono"
               type="number"
               min={0}
@@ -218,77 +260,6 @@ export const AdvancedGenerationSettings = ({
               {temperatureHint ?? <>留空则使用模型 / 供应商默认。
                 {!temperatureSupported && ' 当前模型可能不支持 temperature，超出的设置会被忽略。'}</>}
             </p>
-          </div>
-
-          {/* Thinking / 推理 */}
-          <div>
-            <label className="battle-lite-muted-text mb-1 block text-xs font-semibold">
-              Thinking / 推理
-            </label>
-            {thinkingUncontrollable ? (
-              <p className="battle-lite-subtle-text text-xs">
-                {thinkingHint ?? (thinkingSupport === 'unsupported'
-                  ? '当前模型不支持自定义推理设置。'
-                  : '未知模型，无法确定推理参数格式，将跟随模型默认。')}
-              </p>
-            ) : (
-              <>
-                <div className="flex flex-wrap gap-3">
-                  {([
-                    { key: 'default', label: '跟随模型默认' },
-                    ...(canDisableThinking ? [{ key: 'disabled', label: '关闭' } as const] : []),
-                    { key: 'enabled', label: '开启' },
-                  ] as const).map((option) => (
-                    <label key={option.key} className="flex items-center gap-1 text-sm cursor-pointer">
-                      <input
-                        type="radio"
-                        name="thinking-mode"
-                        checked={thinkingMode === option.key}
-                        onChange={() =>
-                          updateThinking(
-                            option.key === 'enabled'
-                              ? hasThinkingEffortControl
-                                ? { mode: 'enabled', effort: thinkingEffort }
-                                : { mode: 'enabled' }
-                              : { mode: option.key },
-                          )
-                        }
-                        className="h-4 w-4"
-                      />
-                      <span>{option.label}</span>
-                    </label>
-                  ))}
-                </div>
-                {!canDisableThinking && (
-                  <p className="battle-lite-subtle-text mt-1 text-xs">
-                    当前模型支持调整推理，但不支持完全关闭。
-                  </p>
-                )}
-                {thinkingMode === 'enabled' && hasThinkingEffortControl && (
-                  <div className="mt-2">
-                    <label className="battle-lite-muted-text mb-1 block text-xs font-semibold">强度</label>
-                    <select
-                      className="input-field"
-                      value={thinkingEffort}
-                      onChange={(event) =>
-                        updateThinking({ mode: 'enabled', effort: event.target.value as ThinkingEffort })
-                      }
-                    >
-                      {efforts.map((effort) => (
-                        <option key={effort} value={effort}>
-                          {THINKING_EFFORT_LABELS[effort]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                {thinkingMode === 'enabled' && !hasThinkingEffortControl && (
-                  <p className="battle-lite-subtle-text mt-1 text-xs">
-                    当前接入仅支持开启 / 关闭或跟随默认，不提供可靠的强度档位。
-                  </p>
-                )}
-              </>
-            )}
           </div>
 
           <hr className="border-t border-current/10" />

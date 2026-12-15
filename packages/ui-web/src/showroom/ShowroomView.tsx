@@ -5,7 +5,8 @@ import { buildQuestionnaireAnswerExportText, collectQuestionnaireAnswerExportIte
 import { Download, ExternalLink, LogIn, RefreshCw, RotateCw, X } from 'lucide-react';
 
 import { CHARACTER_CARD_EXPORTER_LABEL, MAGICAL_GIRL_CARD_GRADIENT, MagicalGirlCard } from '../character-card';
-import { AiProviderCustomSelect } from '../ai-provider';
+import type { UserGenerationOverrides } from '@mahoshojo/ai-core/generation-settings';
+import { AdvancedGenerationSettings, AiProviderCustomSelect } from '../ai-provider';
 import { Button } from '../card-library/Button';
 import { CardForgeThemeEditor, CardForgeSourceFields } from '../card-forge';
 import { BattleReportCardWidthSettings } from '../arena/BattleReportCardWidthSettings';
@@ -308,6 +309,7 @@ function BulkAnswerToolsSample() {
 }
 
 function FormsSection() {
+  const [overrides, setOverrides] = useState<UserGenerationOverrides>();
   const [forgeSource, setForgeSource] = useState('{"name":"蔷薇"}');
   const [forgeInstructions, setForgeInstructions] = useState('');
   const [forgeColor, setForgeColor] = useState('#ff6b9d');
@@ -336,6 +338,8 @@ function FormsSection() {
       <NovelAISettingsSample />
       <ModelScopeSettingsSample />
       <AiSelectScrollSample />
+      <AdvancedGenerationSettings value={overrides} onChange={setOverrides}
+        thinkingSupport="supported" thinkingEfforts={['low', 'medium', 'high', 'xhigh']} />
       <BulkAnswerToolsSample />
       <div className="flex flex-col gap-2 border-t border-(--app-border) pt-4">
         <h3 className="text-sm font-medium text-(--app-text-muted)">battle-lite 共享类</h3>
