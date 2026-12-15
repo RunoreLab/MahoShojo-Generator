@@ -17,8 +17,8 @@
     "jose": "^6.3.1",
     "@mahoshojo/contracts": "workspace:*",
     "@mahoshojo/hosted-runtime": "workspace:*",
-    "react": "^19.2.1",
-    "react-dom": "^19.2.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@typescript-eslint/parser": "^8.50.0",
@@ -27,8 +27,8 @@
     "typescript": "^5",
     "vitest": "^4.1.12",
     "wrangler": "^4.173.1",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "miniflare": "5.20261208.1",
     "@types/node": "^20"
   }

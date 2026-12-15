@@ -31,20 +31,20 @@
     "@tanstack/react-router": "1.171.0",
     "@tauri-apps/api": "^2.13.0",
     "lucide-react": "^0.511.0",
-    "react": "^19.2.1",
-    "react-dom": "^19.2.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@mahoshojo/hosted-runtime": "workspace:*",
-    "@tailwindcss/vite": "^4.3.3",
+    "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^8.50.0",
     "@typescript-eslint/parser": "^8.50.0",
     "eslint": "^9",
     "eslint-plugin-jsx-a11y": "^6.10.2",
-    "tailwindcss": "^4",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5",
     "vite": "^8.4.3",
     "vitest": "^4.1.12"

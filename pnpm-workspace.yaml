@@ -51,3 +51,4 @@ minimumReleaseAgeExclude:
   - '@hono/node-server@2.1.12'
   - hono@4.13.27
   - vite@8.4.3
+  - '@types/react@19.3.4'
