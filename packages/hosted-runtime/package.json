@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./admin/strict-match": {
+      "types": "./src/admin/strict-match.ts",
+      "import": "./src/admin/strict-match.ts",
+      "default": "./src/admin/strict-match.ts"
+    },
     "./admin/audit-text": {
       "types": "./src/admin/audit-text.ts",
       "import": "./src/admin/audit-text.ts",
