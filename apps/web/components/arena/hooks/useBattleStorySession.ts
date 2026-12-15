@@ -376,6 +376,7 @@ export function useBattleStorySession() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatingAction, setGeneratingAction] = useState<BattleStorySessionAction | null>(null);
   const [streamingMarkdown, setStreamingMarkdown] = useState('');
+  const [truncatedChapterText, setTruncatedChapterText] = useState('');
   const resultSectionRef = useRef<HTMLDivElement | null>(null);
   const beginResultNavigation = useGeneratedResultAutoScroll(resultSectionRef);
   const [streamSoftTimeoutWarning, setStreamSoftTimeoutWarning] = useState<string | null>(null);
@@ -667,6 +668,7 @@ export function useBattleStorySession() {
     }, {
       list: setSessions,
       selection: (snapshot) => {
+        setTruncatedChapterText('');
         setActiveSession(snapshot.session);
         setChapters(snapshot.chapters);
         setCheckpoints(snapshot.checkpoints);
@@ -847,6 +849,7 @@ export function useBattleStorySession() {
     const identity = () => { const auth = getAuthSnapshot(); return `${auth.user?.id ?? 'anonymous'}:${auth.authSource ?? ''}`; };
     let currentIdentity = identity();
     const detachActor = () => {
+      setTruncatedChapterText('');
       actorEpochRef.current += 1;
       const pending = pendingRoleOutcomeRef.current;
       if (!pending || pending.role.status !== 'unresolved') return;
@@ -900,6 +903,7 @@ export function useBattleStorySession() {
       setIsGenerating(true);
       setGeneratingAction(input.action);
       setStreamingMarkdown('');
+      setTruncatedChapterText('');
       setStreamSoftTimeoutWarning(null);
       setStreamChapterIndex(input.chapterIndexHint ?? null);
       const fallbackCharacterGuidances = extractChapterGuidancesFromWorkingCombatants(
@@ -1054,6 +1058,8 @@ export function useBattleStorySession() {
           patchStreamCardSnapshot(headerMeta.snapshot);
         }
 
+        // SSE 可能在同一批次传来末段正文和失败终态，不能从上次渲染读取正文。
+        let receivedText = '';
         const result = await readTextAndReasoningStreamFromResponse(response, {
           label: '连续战报章节生成',
           timeoutMode: 'soft',
@@ -1061,6 +1067,7 @@ export function useBattleStorySession() {
             setStreamSoftTimeoutWarning(buildStreamSoftTimeoutMessage(event));
           },
           onText: (text) => {
+            receivedText = text;
             setStreamingMarkdown(text);
             if (text.trim()) revealGeneratedResult?.();
           },
@@ -1099,6 +1106,12 @@ export function useBattleStorySession() {
             }
           },
           onEvent: (event, payload) => {
+            if (payload && typeof payload === 'object' && 'code' in payload && payload.code === 'AI_OUTPUT_TRUNCATED'
+              && (event === 'error' || (event === 'done' && 'ok' in payload && payload.ok === false))
+              && receivedText.trim() && mountedRef.current && !generationController.signal.aborted
+              && selectionEpoch === viewEpochRef.current && isActorCurrent()) {
+              setTruncatedChapterText(receivedText);
+            }
             if (event === 'session_meta' && payload && typeof payload === 'object') {
               sessionMeta = payload as Record<string, unknown>;
               const generationId = readStringField(sessionMeta, 'generationId');
@@ -2088,6 +2101,7 @@ export function useBattleStorySession() {
   const handleSelectSession = useCallback(
     async (sessionId: string) => {
       viewEpochRef.current += 1;
+      setTruncatedChapterText('');
       setPendingStartSession(null);
       setActionError(null);
       setNotice(null);
@@ -2147,10 +2161,11 @@ export function useBattleStorySession() {
     selectedChapter: displaySelectedChapter,
     selectedChapterIsLatest,
     selectedChapterId,
-    setSelectedChapterId: (id: string | null) => { viewEpochRef.current += 1; sessionReaderRef.current?.invalidate(); setSelectedChapterId(id); },
+    setSelectedChapterId: (id: string | null) => { viewEpochRef.current += 1; setTruncatedChapterText(''); sessionReaderRef.current?.invalidate(); setSelectedChapterId(id); },
     isGenerating,
     generatingAction,
     streamingMarkdown,
+    truncatedChapterText,
     resultSectionRef,
     streamSoftTimeoutWarning,
     streamCardSnapshot,

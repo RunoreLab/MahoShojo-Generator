@@ -182,6 +182,35 @@ afterEach(async () => {
 });
 
 describe('Battle story generated-result navigation through the real session hook and SSE reader', () => {
+  it.each(['error', 'done'])('截断 %s 只保留本次正文，切换章节后清除', async (terminal) => {
+    addHistory();
+    await mount();
+    let pending!: Promise<void>;
+    await act(async () => { pending = session.handleContinueSession(); });
+    await act(async () => {
+      send(event('reasoning', { chunk: '独立推理' }) + event('markdown', { chunk: '正文' })
+        + event('markdown', { chunk: '末段' })
+        + event(terminal, { ok: false, status: 'failed', code: 'AI_OUTPUT_TRUNCATED', error: '元数据未完成' }));
+      stream.close(); await pending;
+    });
+    expect(session.truncatedChapterText).toBe('正文末段');
+    expect(session.actionError).toBe('元数据未完成');
+    expect(fixture.chapters.size).toBe(2);
+    expect(session.pendingCompletedChapter).toBeFalsy();
+    expect(session.pendingRoleOutcome).toBeFalsy();
+    if (terminal === 'error') {
+      await act(async () => session.setSelectedChapterId(session.chapters[0]!.id));
+    } else {
+      const next = await start();
+      expect(session.truncatedChapterText).toBe('');
+      await act(async () => {
+        send(event('markdown', { chunk: '不可作为截断预览的正文' })
+          + event('error', { code: 'AI_OUTPUT_FILTERED', error: '输出被拦截' }));
+        stream.close(); await next.pending;
+      });
+    }
+    expect(session.truncatedChapterText).toBe('');
+  });
   it('首章占位及仅 reasoning 不滚，首正文一次，增量和 done 不重复', async () => {
     await mount();
     const { pending } = await start();
@@ -253,6 +282,7 @@ describe('Battle story generated-result navigation through the real session hook
       stream.close(); await pending;
     });
     expect(session.actionError).toBe('完成阶段失败');
+    expect(session.truncatedChapterText).toBe('');
     expect(session.isGenerating).toBe(false);
     expect(requestSignal.aborted).toBe(false);
     expect(container.textContent).toBe(withHistory ? '历史正文2' : '');

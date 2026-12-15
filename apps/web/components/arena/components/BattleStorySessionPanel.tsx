@@ -1,6 +1,9 @@
 'use client';
 
 import { ErrorMessageBox } from '@mahoshojo/ui-web/details-controls';
+import { copyTextToClipboard, downloadBlob } from '@mahoshojo/ui-web/client';
+import { GenerationActionButton } from '@mahoshojo/ui-web/generation-actions';
+import { Copy, Download } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   BattleStoryActions, BattleStoryBranchChainButton, BattleStoryChapterPlanControl,
@@ -39,6 +42,31 @@ import {
   resolveBattleStoryScenarioName,
 } from '../utils/battleStorySession';
 import { resolveBattleReportCardManualWidthPx } from '../utils/battleReportCardWidth';
+
+function TruncatedChapterPreview({ text }: { text: string }) {
+  const [copyStatus, setCopyStatus] = useState('');
+  return (
+    <section className="input-group space-y-3" aria-label="未保存的截断正文">
+      <h3 className="font-semibold">本次收到的正文</h3>
+      <p className="text-sm">本章未保存，角色状态未更新。切换章节或重新生成前，请先复制或下载正文。</p>
+      <pre tabIndex={0} className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-sm">{text}</pre>
+      <div className="flex flex-wrap items-center gap-2">
+        <GenerationActionButton onClick={async (event) => {
+          const button = event.currentTarget;
+          const copied = await copyTextToClipboard(text, () => button.isConnected);
+          setCopyStatus(copied ? '正文已复制' : '复制失败，请手动选择正文或下载。');
+        }}>
+          <Copy aria-hidden="true" size={16} />复制正文
+        </GenerationActionButton>
+        <GenerationActionButton onClick={() =>
+          downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), '连续战报-未保存正文.txt')}>
+          <Download aria-hidden="true" size={16} />下载纯文本
+        </GenerationActionButton>
+        <span role="status" className="text-sm">{copyStatus}</span>
+      </div>
+    </section>
+  );
+}
 
 const actionLabelMap = {
   start: '首章',
@@ -221,6 +249,7 @@ export function BattleStorySessionPanel(props: {
     isGenerating,
     generatingAction,
     streamingMarkdown,
+    truncatedChapterText,
     resultSectionRef,
     streamSoftTimeoutWarning,
     streamCardSnapshot,
@@ -518,6 +547,7 @@ export function BattleStorySessionPanel(props: {
           {actionError ? (
             <div className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{actionError}</div>
           ) : null}
+          {!isGenerating && truncatedChapterText ? <TruncatedChapterPreview text={truncatedChapterText} /> : null}
 
           {chapterDeletionNotice ? (
             <div role="status" className="rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-700">

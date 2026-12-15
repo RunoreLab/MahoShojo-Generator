@@ -3,11 +3,16 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BattleStorySessionPanel } from '@/components/arena/components/BattleStorySessionPanel';
+import { copyTextToClipboard, downloadBlob } from '@mahoshojo/ui-web/client';
 import type { useBattleStorySession } from '@/components/arena/hooks/useBattleStorySession';
 import type { BattleStoryChapterRecord, BattleStorySessionRecord } from '@/lib/ai-session/battle-story/types';
 
 // 真 Web panel + 共享视图；只在宿主 hook 边界注入状态，不模拟存储读取或为共享视图追加 props。
 const fixture = vi.hoisted(() => ({ hook: {} as Partial<ReturnType<typeof useBattleStorySession>>, card: vi.fn(), download: vi.fn() }));
+vi.mock('@mahoshojo/ui-web/client', async importOriginal => ({
+  ...await importOriginal<typeof import('@mahoshojo/ui-web/client')>(),
+  copyTextToClipboard: vi.fn().mockResolvedValue(true), downloadBlob: vi.fn(),
+}));
 vi.mock('@/components/arena/hooks/useBattleStorySession', () => ({ useBattleStorySession: () => fixture.hook }));
 vi.mock('@/components/arena/stores/useBattleStore', () => ({ useBattleStore: (selector: (value: unknown) => unknown) => selector({ settings: { battleReportCardWidthMode: 'manual', battleReportCardWidthPx: 760 } }) }));
 vi.mock('@/components/shared/CollapsibleSection', () => ({ CollapsibleSection: ({ children }: { children: ReactNode }) => <section>{children}</section> }));
@@ -57,6 +62,19 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
 
 describe('Web panel consumes the shared controlled story views', () => {
+  it('截断正文按纯文本显示、复制和下载，不渲染模型标签', async () => {
+    const text = '<img src=x onerror=alert(1)>未保存的正文';
+    fixture.hook.truncatedChapterText = text;
+    await render();
+    const preview = container.querySelector('[aria-label="未保存的截断正文"]')!;
+    expect(preview.querySelector('pre')?.textContent).toBe(text);
+    expect(preview.querySelector('img')).toBeNull();
+    await act(async () => button('复制正文').click());
+    expect(copyTextToClipboard).toHaveBeenCalledWith(text, expect.any(Function));
+    expect(preview.textContent).toContain('正文已复制');
+    await act(async () => button('下载纯文本').click());
+    expect(downloadBlob).toHaveBeenCalledWith(expect.objectContaining({ type: 'text/plain;charset=utf-8' }), '连续战报-未保存正文.txt');
+  });
   it('keeps storage failures in the host alert without inventing directory or reader errors', async () => {
     await render();
     const refresh = button('刷新故事目录'); refresh.focus();
