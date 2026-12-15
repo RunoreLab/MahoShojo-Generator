@@ -6,6 +6,8 @@ packages:
 patchedDependencies:
   zod@4.6.7: patches/zod@4.6.7.patch
 overrides:
+  # Align Next's lint preset with the workspace parser (minimatch 11 security fixes).
+  'eslint-config-next@16>typescript-eslint': 8.75.0
   # GHSA-w3gc-668g-rf8f and GHSA-37g9-w4hg-h9qr (Windows tooling and WebSockets).
   cross-spawn@7: 7.1.2
   ws@8: 8.23.2

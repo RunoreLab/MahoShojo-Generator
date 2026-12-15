@@ -116,7 +116,7 @@
   },
   "devDependencies": {
     "@types/node": "^20",
-    "@typescript-eslint/parser": "^8.50.0",
+    "@typescript-eslint/parser": "^8.75.0",
     "esbuild": "^0.28.2",
     "eslint": "^9",
     "typescript": "^5",
