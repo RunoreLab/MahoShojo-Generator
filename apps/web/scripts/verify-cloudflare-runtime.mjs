@@ -19,6 +19,16 @@ const passkeyOrigin = production.vars?.PASSKEY_ORIGIN;
 const temporary = await mkdtemp(path.join(tmpdir(), 'mahoshojo-worker-smoke-'));
 const isolatedEnv = {
   PATH: process.env.PATH,
+  // Windows Node needs SystemRoot to initialize its random number generator.
+  // Keep Wrangler's profile and scratch files inside this disposable directory.
+  ...(process.platform === 'win32' ? {
+    SystemRoot: process.env.SystemRoot,
+    USERPROFILE: temporary,
+    LOCALAPPDATA: temporary,
+    APPDATA: temporary,
+    TEMP: temporary,
+    TMP: temporary,
+  } : {}),
   HOME: temporary,
   XDG_CONFIG_HOME: temporary,
   XDG_CACHE_HOME: temporary,
