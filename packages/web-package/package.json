@@ -42,19 +42,19 @@
     "build": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@cfworker/json-schema": "^4.1.1",
+    "@cfworker/json-schema": "^4.1.8",
     "@mahoshojo/contracts": "workspace:*",
-    "acorn": "8.18.0",
+    "acorn": "8.19.2",
     "css-tree": "3.2.1",
-    "fflate": "^0.8.3",
-    "parse5": "8.0.1",
+    "fflate": "^0.8.4",
+    "parse5": "8.1.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/css-tree": "2.3.11",
     "@types/node": "^20",
     "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "typescript": "^5",
     "vitest": "^4.1.12"

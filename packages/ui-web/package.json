@@ -269,7 +269,7 @@
     "clsx": "^2.1.1",
     "katex": "^0.19.1",
     "lucide-react": "^0.511.0",
-    "mdast-util-from-markdown": "^2.0.2",
+    "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-math": "^3.0.0",
     "micromark-extension-math": "^3.1.0",
     "react-markdown": "^10.1.0",
@@ -278,7 +278,7 @@
     "remark-math": "^6.0.0",
     "tailwind-merge": "^3.7.3",
     "unified": "^11.0.5",
-    "unist-util-visit": "^5.0.0"
+    "unist-util-visit": "^5.1.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",
@@ -290,7 +290,7 @@
     "@types/react-dom": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^8.50.0",
     "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react": "^7.37.0",

@@ -66,13 +66,13 @@
   "dependencies": {
     "@mahoshojo/contracts": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
-    "fflate": "^0.8.3",
+    "fflate": "^0.8.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^20",
     "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "typescript": "^5",
     "vitest": "^4.1.12"

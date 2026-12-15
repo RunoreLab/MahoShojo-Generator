@@ -45,9 +45,9 @@
     "@types/node": "^20",
     "@types/ws": "^8.18.1",
     "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.16",
     "typescript": "^5",
     "vitest": "^4.1.12"
   }

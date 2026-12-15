@@ -299,15 +299,15 @@
   "dependencies": {
     "@mahoshojo/contracts": "workspace:*",
     "zod": "4.6.7",
-    "fflate": "^0.8.2",
-    "@noble/hashes": "2.3.0",
-    "pinyin-pro": "^3.27.0"
+    "fflate": "^0.8.4",
+    "@noble/hashes": "2.5.0",
+    "pinyin-pro": "^3.29.5"
   },
   "devDependencies": {
     "@types/node": "^20",
     "@typescript-eslint/eslint-plugin": "^8.50.0",
     "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "typescript": "^5",
     "vitest": "^4.1.12"
