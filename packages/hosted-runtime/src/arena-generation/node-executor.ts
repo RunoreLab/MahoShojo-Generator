@@ -1,4 +1,5 @@
-import { STRICT_RANKED_MODEL_FALLBACKS } from '@mahoshojo/domain/arena-ranked-model-policy';
+import { strictGenerationHooks } from './strict-generation';
+import { STRICT_RANKED_MODEL_FALLBACKS, isStrictRankedModelBlacklisted } from '@mahoshojo/domain/arena-ranked-model-policy';
 import {
   WebPackagePromptProjectionSchema,
   WebPackageRefSchema,
@@ -86,6 +87,7 @@ export type NodeArenaSafetyInput = {
 };
 
 export type NodeArenaGenerationExecutorOptions = {
+  strictPreset?(_id: string): unknown;
   getD1Client?(): NodeDataD1Client | null;
   resolveRatingAuthentication?: AuthenticationResolver;
   env?: Readonly<Record<string, string | undefined>>;
@@ -564,7 +566,16 @@ export const createNodeArenaGenerationExecutor = (
   const safetyPolicy = readSafetyPolicy(env);
   const enableBundle = readBoolean(env, 'NEXT_PUBLIC_ENABLE_BUNDLE_SAFETY_CHECK', true);
 
+  const strict = strictGenerationHooks(options);
   return createArenaGenerationRuntime({
+    ...(options.strictPreset ? {
+      finishStrictMatch: strict.finishStrictMatch,
+      matchStrict: async (input) => {
+        const rejection = await strict.matchStrict(input);
+        if (!rejection) await normalizeNativeAuthority(input.payload, signatures);
+        return rejection;
+      },
+    } : {}),
     observer: options.observer,
     preparePayload: async ({ request, actorKey, generationRequestId, payload }) => {
       const readinessFailure = await options.readinessCheck?.() ?? null;
@@ -676,6 +687,21 @@ export const createNodeArenaGenerationExecutor = (
         ? 'hosted-byok'
         : 'hosted-system';
       const ipAnonymized = anonymizeIp(requestIp(request));
+      if (normalized.strictRandomMatch === true) {
+        if (!options.strictPreset) return jsonResponse({code: 'STRICT_UNAVAILABLE', error: '当前服务暂不支持严格排位'}, 503);
+        const roster = normalized.combatants;
+        const own = Array.isArray(roster) && roster.length === 1 ? roster[0] : null;
+        const cardId = readString(own?.sourceDataCardId);
+        if (!cardId || own.isPreset || cardId.length > 256 || trustedPvpContext || trustedGuidance
+          || normalized.multiplayerGenerationSnapshot || normalized.webPackageRef || normalized.webPackagePromptProjection
+          || normalized.isDowngrade === true || fundingMode !== 'hosted-system'
+          || isStrictRankedModelBlacklisted(customProviderResolution.value?.modelId)
+          || !mayRequestArenaRating({ actorKey, ipAnonymized, season,
+            payload: { ...normalized, arenaFreeRankingEnabled: false, combatants: [own, {}] } })) {
+          return jsonResponse({code: 'STRICT_INVALID', error: '严格排位需一张自有角色卡及符合赛季要求的生成设置'}, 400);
+        }
+        normalized.combatants = [{ sourceDataCardId: cardId }];
+      }
       const ratingEntityBinding = mayRequestArenaRating({ payload: normalized, actorKey, ipAnonymized, season })
         ? await bindArenaRatingEntities({
           payload: normalized, request, getD1Client: options.getD1Client,

@@ -180,6 +180,7 @@ export interface GenerationReplayStore {
     now: string;
     leaseExpiresAt: string;
     mode?: string;
+    strictRandomMatch?: boolean;
   }): Promise<
     | {
       kind: 'created';
@@ -388,6 +389,7 @@ export type MaterializedArenaGeneration = Omit<
 >;
 
 export interface ArenaGenerationExecutor {
+  finishStrictMatch?(_generationId: string): Promise<void>;
   materializationVersion?: string;
   preflight?(_input: {
     request: Request;
@@ -396,6 +398,7 @@ export interface ArenaGenerationExecutor {
     payload: Record<string, unknown>;
   }): Promise<PreflightedArenaGeneration | ArenaGenerationAuditableRejection | Response>;
   materialize?(_input: {
+    reservedGenerationId?: string;
     request: Request;
     actorKey: string;
     generationRequestId: string;
@@ -2721,6 +2724,9 @@ export const createArenaGenerationService = (
       } finally {
         if (heartbeat) clearInterval(heartbeat);
         activeProducers.delete(input.generationId);
+        if (input.payload.strictRandomMatch === true) {
+          await dependencies.executor.finishStrictMatch?.(input.generationId).catch(() => undefined);
+        }
       }
     })();
 
@@ -3266,6 +3272,7 @@ export const createArenaGenerationService = (
       try {
         reservation = await dependencies.store.reserve({
           ...(roomContext ? { roomAdmission: roomContext.admission, producerTokenDigest } : {}),
+          ...(semanticPayload.strictRandomMatch === true ? { strictRandomMatch: true } : {}),
           multiplayerParticipation: extractArenaMultiplayerParticipation(semanticPayload.multiplayerGenerationSnapshot, actor.actorKey),
           actorKey: actor.actorKey,
           generationRequestId: parsed.generationRequestId,
@@ -3482,7 +3489,16 @@ export const createArenaGenerationService = (
             : withActorSubscriptionHeaders(fallback, actor);
         }
       }
-      if (splitMaterialization) {
+      const randomMatch = semanticPayload.strictRandomMatch === true;
+      const closeFailedMatch = async () => {
+        if (randomMatch && reservation.kind === 'created') {
+          await dependencies.executor.finishStrictMatch?.(reservation.generationId).catch(() => undefined);
+        }
+      };
+      if (splitMaterialization && randomMatch && reservation.kind !== 'created') {
+        // A duplicate may subscribe but must never draw again or dispatch a second provider.
+        prepared = { executionPayload: materializationPayload! };
+      } else if (splitMaterialization) {
         const reservedSeed = reservation.preparationSeed ?? null;
         const reservedVersion = reservation.preparationVersion ?? null;
         if (
@@ -3506,6 +3522,7 @@ export const createArenaGenerationService = (
         } else {
           try {
             const materialized = await dependencies.executor.materialize!({
+              ...(randomMatch ? { reservedGenerationId: reservation.generationId } : {}),
               request,
               actorKey: actor.actorKey,
               generationRequestId: parsed.generationRequestId,
@@ -3527,6 +3544,7 @@ export const createArenaGenerationService = (
               });
             }
             if (materialized instanceof Response) {
+              await closeFailedMatch();
               if (reservation.kind === 'created') {
                 const releaseResult = await dependencies.store.releaseReservation({
                   generationId: reservation.generationId,
@@ -3539,6 +3557,7 @@ export const createArenaGenerationService = (
               prepared = materialized;
             }
           } catch {
+            await closeFailedMatch();
             if (reservation.kind === 'created') {
               const releaseResult = await dependencies.store.releaseReservation({
                 generationId: reservation.generationId,
@@ -3573,6 +3592,7 @@ export const createArenaGenerationService = (
             ...(roomContext ? { roomContext } : {}),
           });
         } catch (error) {
+          await closeFailedMatch();
           if (roomContext?.admission.version === ROOM_GENERATION_START_GATE_VERSION || error instanceof ArenaGenerationFinalizationPendingError) {
             return jsonResponse({ code: 'GENERATION_FINALIZATION_PENDING', error: 'Room admission or durable cancellation remains unconfirmed' }, 503);
           }

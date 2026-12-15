@@ -149,11 +149,10 @@ describe('Strict and Free share server entity binding', () => {
       markdown: 'synthetic result', telemetry: {}, status: 'completed', errorCode: null, resultRef: null });
     const encoded = writes.flat().find((value) => typeof value === 'string' && value.includes('generationOwnerHash'));
     Object.keys(f.extra).forEach((key) => delete f.extra[key]); Object.assign(f.extra, JSON.parse(encoded as string));
-    expect(f.extra.arenaStrictPolicy).toBe('1+3:v2');
+    expect(f.extra.arenaStrictPolicy).toBe('free:v1');
     f.snapshot.winner = cause === 'body-mismatch' ? 'IMPOSTOR' : 'A'; f.combatants.splice(0); // Exercise the actual persisted fallback roster.
     await settleArenaRatingsForGeneration('binding-test');
-    expect(f.events.get('binding-test:strict')).toMatchObject({ status: 'skipped',
-      skip_reason: cause === 'body-mismatch' ? 'entity-body-mismatch' : 'strict-no-owned-combatant' });
+    expect(f.events.has('binding-test:strict')).toBe(false); // new self-selected games never enter strict
     expect(f.events.get('binding-test:free')?.status).toBe(cause === 'body-mismatch' ? 'skipped' : 'applied');
     if (cause === 'body-mismatch') expect(f.repo.applyArenaRatingsUpdateIfBothMatch).not.toHaveBeenCalled();
   });

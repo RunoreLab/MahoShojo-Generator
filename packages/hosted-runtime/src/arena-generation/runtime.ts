@@ -81,6 +81,8 @@ export type ArenaGenerationFinalizationResult = {
 };
 
 export interface ArenaGenerationRuntimeDependencies {
+  finishStrictMatch?: ArenaGenerationExecutor['finishStrictMatch'];
+  matchStrict?(_input: { generationId: string; request: Request; actorKey: string; payload: Record<string, unknown> }): Promise<Response | null>;
   preparePayload?(_input: {
     request: Request;
     actorKey: string;
@@ -205,7 +207,7 @@ const validateInfrastructureBudget = (
 const validatePayload = (payload: Record<string, unknown>): ArenaPayloadValidationFailure | null => {
   const mode = typeof payload.mode === 'string' ? payload.mode : 'classic';
   const combatants = payload.combatants;
-  const minimum = mode === 'daily' || mode === 'scenario' ? 1 : 2;
+  const minimum = payload.strictRandomMatch === true || mode === 'daily' || mode === 'scenario' ? 1 : 2;
   if (!Array.isArray(combatants) || combatants.length < minimum) {
     return validationFailure(
       'ARENA_PARTICIPANTS_INVALID',
@@ -455,6 +457,11 @@ export const createArenaGenerationRuntime = (
     }
     const materializationPayload = { ...authorizedPayload };
     delete materializationPayload.adjudicationResults;
+    if (materializationPayload.strictRandomMatch === true) {
+      if (!dependencies.matchStrict) return jsonResponse({code: 'STRICT_UNAVAILABLE', error: '当前环境不支持严格排位'}, 503);
+      // Check safety on the authoritative pair once, after winning the reservation.
+      return { semanticPayload: redactArenaGenerationSemanticPayload(authorizedPayload), materializationPayload };
+    }
     const safetyStartedAt = performance.now();
     let safetyResponse: Response | null;
     try {
@@ -497,6 +504,8 @@ export const createArenaGenerationRuntime = (
   };
 
   const materialize: NonNullable<ArenaGenerationExecutor['materialize']> = async ({
+    request,
+    reservedGenerationId,
     actorKey,
     payload,
     preparationSeed,
@@ -511,6 +520,13 @@ export const createArenaGenerationRuntime = (
     const random = await createSeededRandom(preparationSeed);
     const executionPayload = { ...payload };
     delete executionPayload.adjudicationResults;
+    if (payload.strictRandomMatch === true) {
+      if (!reservedGenerationId || !dependencies.matchStrict) return jsonResponse({code: 'STRICT_UNAVAILABLE', error: '缺少可信排位请求'}, 503);
+      const rejection = await dependencies.matchStrict({ generationId: reservedGenerationId, request, actorKey, payload: executionPayload });
+      if (rejection) return rejection;
+      const safety = await dependencies.checkSafety({ request, actorKey, payload: executionPayload });
+      if (safety) return safety;
+    }
     if (
       Array.isArray(payload.adjudicationEvents)
       && payload.adjudicationEvents.length > 0
@@ -1014,6 +1030,7 @@ export const createArenaGenerationRuntime = (
   };
 
   return Object.freeze({
+    finishStrictMatch: dependencies.finishStrictMatch,
     materializationVersion: ARENA_GENERATION_MATERIALIZATION_VERSION,
     preflight,
     materialize,

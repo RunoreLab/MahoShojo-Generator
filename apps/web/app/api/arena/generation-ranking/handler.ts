@@ -84,7 +84,8 @@ const buildStrictIneligibleReasons = (snapshot: ArenaEligibilitySnapshot, combat
   const strictPolicy = typeof parsedExtraJson?.arenaStrictPolicy === 'string'
     ? parsedExtraJson.arenaStrictPolicy.trim()
     : '';
-  const isNewStrictPolicy = isSelfSelectedStrictPolicy(strictPolicy);
+  if (strictPolicy === 'free:v1') return ['need-ranked-match'];
+  const isNewStrictPolicy = strictPolicy === 'random:v1' || isSelfSelectedStrictPolicy(strictPolicy);
 
   const rankedMatchOkRaw = parsedExtraJson?.rankedMatchOk;
   const rankedMatchOk = typeof rankedMatchOkRaw === 'boolean'

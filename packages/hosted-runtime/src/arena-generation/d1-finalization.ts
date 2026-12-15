@@ -1,5 +1,4 @@
 import { hasArenaWebPackageMeta, hasArenaWebPackageReport } from '@mahoshojo/ai-core/arena-generation';
-import { ARENA_STRICT_POLICY } from '@mahoshojo/domain/arena-strict-setup';
 import type {
   ArenaGenerationRejectedTerminalRecorder,
   ArenaGenerationNoProviderCancellationRecorder,
@@ -529,7 +528,7 @@ const buildExtraJson = async (
   };
   const candidate = {
     ...authority,
-    arenaStrictPolicy: seasonAuthorityAvailable ? ARENA_STRICT_POLICY : null,
+    arenaStrictPolicy: seasonAuthorityAvailable && serverContext?.strictRandomMatch === true ? 'random:v1' : 'free:v1',
     seasonId: seasonAuthorityAvailable ? boundedString(season?.seasonId, 128) : null,
     seasonMode: seasonAuthorityAvailable && boundedString(season?.mode, 64) !== 'classic'
       ? boundedString(season?.mode, 64)

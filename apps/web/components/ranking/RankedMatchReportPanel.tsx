@@ -62,7 +62,7 @@ const formatIneligibleReasons = (reasons: string[]): string => {
     'mode-not-classic': '需经典模式',
     'mode-not-season': '模式不符合赛季规则',
     'need-login': '需登录',
-    'need-ranked-match': '需先进行排位匹配',
+    'need-ranked-match': '未开启严格随机排位',
     'ranked-match-missing': '未进行排位匹配',
     'ranked-match-invalid': '排位匹配票据无效',
     'ranked-match-expired': '排位匹配已过期',

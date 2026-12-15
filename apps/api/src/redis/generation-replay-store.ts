@@ -73,6 +73,7 @@ export type RedisGenerationReplayStoreOptions = {
 };
 
 type StoredGenerationState = Omit<GenerationReplayStoreState, 'actorKey'> & {
+  strictRandomMatch?: boolean;
   actorHash: string;
   reservationKey: string;
   storageVersion?: 1 | 2;
@@ -530,7 +531,7 @@ end
 if state.terminal ~= nil and state.terminal ~= cjson.null then
   return 'terminal:' .. state.terminal.status
 end
-if state.status == 'finalizing' then return 'finalizing' end
+if state.status == 'finalizing' or state.strictRandomMatch == true then return 'finalizing' end
 if state.cancelRequested == true then
   if state.cancelReason ~= 'content_policy' then state.cancelReason = 'user' end
 else
@@ -1029,6 +1030,7 @@ export const createRedisGenerationReplayStore = (
         generationRequestId: input.generationRequestId,
         payloadHash: input.payloadHash,
         mode: input.mode ?? null,
+        ...(input.strictRandomMatch ? { strictRandomMatch: true } : {}),
         ...(input.multiplayerParticipation ? {
           multiplayerParticipation: ArenaMultiplayerParticipationSchema.parse(input.multiplayerParticipation),
         } : {}),
