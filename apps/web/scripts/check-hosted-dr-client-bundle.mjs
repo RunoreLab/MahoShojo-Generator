@@ -123,8 +123,13 @@ const isAllowedSyntheticUrl = (relativePath, source, candidate, matchIndex) => {
   }
   if (candidate !== 'http://localhost/') return false;
   const prefix = source.slice(Math.max(0, matchIndex - 64), matchIndex);
+  const tail = source.slice(matchIndex + candidate.length, matchIndex + candidate.length + 80);
   return prefix.endsWith('location&&location.href?location.href:"')
-    || prefix.endsWith('location?.href??"');
+    || prefix.endsWith('location?.href??"')
+    // SnapDOM 3 的两处 URL parser fallback；只识别已知表达式，不放行 localhost 请求地址。
+    || (prefix.endsWith('(document.baseURI||document.location?.href)||"')
+      && /^";return new URL\([\w$]+,[\w$]+\)\.href\b/u.test(tail))
+    || (prefix.endsWith('globalThis.location?.href||"') && tail.startsWith('").origin'));
 };
 const isAllowedPublicUrlMetadata = (candidate, parsed) => {
   if (!candidate.toLowerCase().startsWith('https://')) return false;

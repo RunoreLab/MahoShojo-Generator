@@ -59,12 +59,10 @@ fn push(state: &mut State, name: &'static str, raw: Option<(&rusqlite::Error, bo
         return;
     }
     let (primary, extended, autocommit, index) = match raw {
-        Some((rusqlite::Error::SqliteFailure(code, _), autocommit, index)) => (
-            Some(code.extended_code & 255),
-            Some(code.extended_code),
-            Some(autocommit),
-            index,
-        ),
+        Some((rusqlite::Error::SqliteFailure(code, _), autocommit, index)) => {
+            let extended = code.extended_code.get();
+            (Some(extended & 255), Some(extended), Some(autocommit), index)
+        }
         Some((_, autocommit, index)) => (None, None, Some(autocommit), index),
         None => (None, None, None, None),
     };
