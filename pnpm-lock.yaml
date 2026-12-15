@@ -289,17 +289,17 @@ importers:
   apps/web:
     dependencies:
       '@ai-sdk/deepseek':
-        specifier: ^2.0.81
-        version: 2.0.81(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+        specifier: ^2.0.84
+        version: 2.0.84(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@ai-sdk/google':
-        specifier: ^3.0.146
-        version: 3.0.146(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+        specifier: ^3.0.155
+        version: 3.0.155(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@ai-sdk/openai':
-        specifier: ^3.0.142
-        version: 3.0.142(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+        specifier: ^3.0.149
+        version: 3.0.149(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@ai-sdk/react':
-        specifier: ^3.0.334
-        version: 3.0.334(react@19.2.3)(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+        specifier: ^3.0.350
+        version: 3.0.350(react@19.2.3)(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@hookform/resolvers':
         specifier: ^5.2.2
         version: 5.4.0(react-hook-form@7.68.0(react@19.2.3))
@@ -349,8 +349,8 @@ importers:
         specifier: ^1.9.7
         version: 1.9.14
       ai:
-        specifier: ^6.0.331
-        version: 6.0.331(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+        specifier: ^6.0.347
+        version: 6.0.347(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       aws4fetch:
         specifier: ^1.0.20
         version: 1.0.20
@@ -373,8 +373,8 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0
       jsonrepair:
-        specifier: ^3.13.1
-        version: 3.14.0
+        specifier: ^3.15.0
+        version: 3.15.0
       katex:
         specifier: ^0.19.1
         version: 0.19.1
@@ -533,8 +533,8 @@ importers:
         specifier: workspace:*
         version: link:../domain
       jsonrepair:
-        specifier: ^3.13.1
-        version: 3.14.0
+        specifier: ^3.15.0
+        version: 3.15.0
       zod:
         specifier: 4.6.7
         version: 4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd)
@@ -706,14 +706,14 @@ importers:
   packages/hosted-runtime:
     dependencies:
       '@ai-sdk/deepseek':
-        specifier: ^2.0.81
-        version: 2.0.81(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+        specifier: ^2.0.84
+        version: 2.0.84(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@ai-sdk/google':
-        specifier: ^3.0.146
-        version: 3.0.146(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+        specifier: ^3.0.155
+        version: 3.0.155(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@ai-sdk/openai':
-        specifier: ^3.0.142
-        version: 3.0.142(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+        specifier: ^3.0.149
+        version: 3.0.149(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@mahoshojo/ai-core':
         specifier: workspace:*
         version: link:../ai-core
@@ -730,8 +730,8 @@ importers:
         specifier: workspace:*
         version: link:../web-package
       ai:
-        specifier: ^6.0.331
-        version: 6.0.331(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+        specifier: ^6.0.347
+        version: 6.0.347(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       aws4fetch:
         specifier: ^1.0.20
         version: 1.0.20
@@ -995,32 +995,32 @@ importers:
 
 packages:
 
-  '@ai-sdk/deepseek@2.0.81':
-    resolution: {integrity: sha512-t1yoA0lmAOEk7oUtUQjcsO9U5S1d5DDktQ/Vb7HXSXMhJ4xAGZAikEXC/p34DNR4hYIGZ0GvWz4sEIMeSalrFg==}
+  '@ai-sdk/deepseek@2.0.84':
+    resolution: {integrity: sha512-qxBe81wV/S9eVZi1At8ihI1TKoEsvZT3HsaGCQh15Oh0VjggoZvExnYl95NxJXM9h1L1uk0xd6U9RJCIoQEhhw==}
     engines: {node: '>=18'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/gateway@3.0.236':
-    resolution: {integrity: sha512-ng0HofoeM794Q4J1+j3I3FFDA7Mj84mM9rn1q0SAe2rPGUXNW7gNmbkLITsZUoOr+/BbePsknwe1pMykiOrv2A==}
+  '@ai-sdk/gateway@3.0.252':
+    resolution: {integrity: sha512-TEw+hiKhWwlB+0209t+6bEW6W/aFsqqI56onXWyso9i5JbYxoVU2zRI8MjiknFqyCA+ULjW9TXu3+uME3NneZQ==}
     engines: {node: '>=18'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/google@3.0.146':
-    resolution: {integrity: sha512-EF3soV6PNvi9y3wARNS5zVSk2VyCGZ5/S8EcZ19odGaa4V7BXBqPeLHGObEu73bH5KenVDGkK4srYal3TV0MvQ==}
+  '@ai-sdk/google@3.0.155':
+    resolution: {integrity: sha512-+zq+EpkJojlu04Sn3G478m2omx3xCwXOOvnw9Ux3j4blcBB3UrsToFX9gphAE+OLXMrBX2Q8kQVf2l3YOcCDJw==}
     engines: {node: '>=18'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/openai@3.0.142':
-    resolution: {integrity: sha512-vuJjlMS3I0J6pr1KIy03aUMP0rDRAkA4t9yLlrjwmQGGNCKAgU3NkRMKdOtSqgkEWdfH3hgaJaxhb52RaQxNIQ==}
+  '@ai-sdk/openai@3.0.149':
+    resolution: {integrity: sha512-RzoO13bn85Su4M48NxdfQxrE+ab2BgkkQUFTIbLlfHebDzqNE5tImDzfafVCfqnsIolXouv2k/3YErgfjBfAgA==}
     engines: {node: '>=18'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
 
-  '@ai-sdk/provider-utils@4.0.66':
-    resolution: {integrity: sha512-tITCIYBJlxD4PmDIAI2VXb67yEbWRepvJBJrv2pIY5vMRUta51AFRxLlxm0IexRGdIBGuQ10+ClClZMXtawkbA==}
+  '@ai-sdk/provider-utils@4.0.69':
+    resolution: {integrity: sha512-j4coUNodGSDug1pGqmBOdRJKSoJ+QwbVs+gsfufLUx6YPuO87b3Q5ryUfsk1G5xL7IvGLFH+SNih26Oh8Ucv2Q==}
     engines: {node: '>=18.17'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -1029,8 +1029,8 @@ packages:
     resolution: {integrity: sha512-5lWq7zSfRaU5ylDESn3sDQjgGl2AI1vjZKO/6JY3aFW70ct4zcP1kN+ZUYOuTXr28fVsYbyu2YFhddLdIgQFZQ==}
     engines: {node: '>=18'}
 
-  '@ai-sdk/react@3.0.334':
-    resolution: {integrity: sha512-/dn4MTIE1B/Phum5aeHpk9tfFthEfUknmJq2ZjeIQJKr5LMdusAcqhFay2YAjkDnF/T3MMaM5qK8qKv4lvkvpw==}
+  '@ai-sdk/react@3.0.350':
+    resolution: {integrity: sha512-UZbH9MY2poEOlHv72W20OaGAO0YUShNMQ9BdZgyTeMCS//H0CkcxuHcVLaLxqEPeE5DO2t0p5xF9urBx3raeBw==}
     engines: {node: '>=18'}
     peerDependencies:
       react: ^18 || ~19.0.1 || ~19.1.2 || ^19.2.1
@@ -3630,8 +3630,8 @@ packages:
     resolution: {integrity: sha512-kja8j7PjmncONqaTsB8fQ+wE2mSU2DJ9D4XKoJ5PFWIdRMa6SLSN1ff4mOr4jCbfRSsxR4keIiySJU0N9T5hIQ==}
     engines: {node: '>= 8.0.0'}
 
-  ai@6.0.331:
-    resolution: {integrity: sha512-v9ZgKsyBa5zrHp9tPZYN3T87CYuxGDDAzBEwagVs6zxSCio+Iom90h+58fMKIITDlWuVfB6QH2H8ejQHwfjtSg==}
+  ai@6.0.347:
+    resolution: {integrity: sha512-ddiQrEs7SUFz69d6T5EN4lhWjTC9+lwY9ahKPhWSf9JE7QQ750Zd6ccy6aH00EpA0xpodUEYnooFjazm23BP2w==}
     engines: {node: '>=18'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
@@ -4480,8 +4480,8 @@ packages:
     resolution: {integrity: sha512-i/2XbnSz/uxRCU6+NdVJgKWDTM427+MqYbkQzD321DuCQJUqOuJKIA0IM2+W2xtYHdKOmZ4dR6fExsd4SXL+WQ==}
     engines: {node: '>=6'}
 
-  eventsource-parser@3.0.8:
-    resolution: {integrity: sha512-70QWGkr4snxr0OXLRWsFLeRBIRPuQOvt4s8QYjmUlmlkyTZkRqS7EDVRZtzU3TiyDbXSzaOeF0XUKy8PchzukQ==}
+  eventsource-parser@3.1.1:
+    resolution: {integrity: sha512-EKN1vKAMcZ8MlYMpaNuxN6R9yakzH6uajHcHVTqWJzvu5pWw9DyhbP35HH8MVBQ+dZjAfDxk+A8NiR9KWaXiyQ==}
     engines: {node: '>=18.0.0'}
 
   expand-template@2.0.3:
@@ -5006,8 +5006,8 @@ packages:
     engines: {node: '>=6'}
     hasBin: true
 
-  jsonrepair@3.14.0:
-    resolution: {integrity: sha512-tWPGKMZf/8UPim+fcW2EfcQ/d/7aKUrP6IECz9G3Tu6Q5dX0orSleqJ9z6sSw7qrQkjF8/Edo4DvsWBZ8H+HNg==}
+  jsonrepair@3.15.0:
+    resolution: {integrity: sha512-wy8OTjwsJwQRnQJkKnMJJ9vcytRdBPAgIF/Hy6+s1dAj42BHMKiyL8JzEieIl3JY7idt8eyHwBWTO8mh/+mtwA==}
     hasBin: true
 
   jsx-ast-utils@3.3.5:
@@ -6665,36 +6665,36 @@ packages:
 
 snapshots:
 
-  '@ai-sdk/deepseek@2.0.81(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
+  '@ai-sdk/deepseek@2.0.84(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
     dependencies:
       '@ai-sdk/provider': 3.0.19
-      '@ai-sdk/provider-utils': 4.0.66(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+      '@ai-sdk/provider-utils': 4.0.69(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       zod: 4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd)
 
-  '@ai-sdk/gateway@3.0.236(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
+  '@ai-sdk/gateway@3.0.252(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
     dependencies:
       '@ai-sdk/provider': 3.0.19
-      '@ai-sdk/provider-utils': 4.0.66(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+      '@ai-sdk/provider-utils': 4.0.69(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@vercel/oidc': 3.2.0
       zod: 4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd)
 
-  '@ai-sdk/google@3.0.146(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
+  '@ai-sdk/google@3.0.155(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
     dependencies:
       '@ai-sdk/provider': 3.0.19
-      '@ai-sdk/provider-utils': 4.0.66(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+      '@ai-sdk/provider-utils': 4.0.69(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       zod: 4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd)
 
-  '@ai-sdk/openai@3.0.142(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
+  '@ai-sdk/openai@3.0.149(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
     dependencies:
       '@ai-sdk/provider': 3.0.19
-      '@ai-sdk/provider-utils': 4.0.66(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+      '@ai-sdk/provider-utils': 4.0.69(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       zod: 4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd)
 
-  '@ai-sdk/provider-utils@4.0.66(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
+  '@ai-sdk/provider-utils@4.0.69(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@standard-schema/spec': 1.1.0
-      eventsource-parser: 3.0.8
+      eventsource-parser: 3.1.1
       undici: 6.29.1
       zod: 4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd)
 
@@ -6702,10 +6702,10 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
-  '@ai-sdk/react@3.0.334(react@19.2.3)(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
+  '@ai-sdk/react@3.0.350(react@19.2.3)(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))':
     dependencies:
-      '@ai-sdk/provider-utils': 4.0.66(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
-      ai: 6.0.331(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+      '@ai-sdk/provider-utils': 4.0.69(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+      ai: 6.0.347(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       react: 19.2.3
       swr: 2.3.8(react@19.2.3)
       throttleit: 2.1.0
@@ -9297,11 +9297,11 @@ snapshots:
     dependencies:
       humanize-ms: 1.2.1
 
-  ai@6.0.331(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd)):
+  ai@6.0.347(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd)):
     dependencies:
-      '@ai-sdk/gateway': 3.0.236(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+      '@ai-sdk/gateway': 3.0.252(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@ai-sdk/provider': 3.0.19
-      '@ai-sdk/provider-utils': 4.0.66(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
+      '@ai-sdk/provider-utils': 4.0.69(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
       '@opentelemetry/api': 1.9.1
       zod: 4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd)
 
@@ -10267,7 +10267,7 @@ snapshots:
 
   event-target-shim@5.0.1: {}
 
-  eventsource-parser@3.0.8: {}
+  eventsource-parser@3.1.1: {}
 
   expand-template@2.0.3: {}
 
@@ -10872,7 +10872,7 @@ snapshots:
 
   json5@2.2.3: {}
 
-  jsonrepair@3.14.0: {}
+  jsonrepair@3.15.0: {}
 
   jsx-ast-utils@3.3.5:
     dependencies:

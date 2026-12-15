@@ -110,7 +110,7 @@
   },
   "dependencies": {
     "@mahoshojo/contracts": "workspace:*",
-    "jsonrepair": "^3.13.1",
+    "jsonrepair": "^3.15.0",
     "zod": "4.6.7",
     "@mahoshojo/domain": "workspace:*"
   },
