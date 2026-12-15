@@ -347,6 +347,19 @@ it('hands the existing pure history consumer one deduplicated candidate without 
   expect(first.appended).toBe(true); expect(second.appended).toBe(false); expect(second.entries).toHaveLength(1);
 });
 
+it.each(['<!-- ARENA_META %s -->', '%s'])('recovers Markdown trailers in direct mode: %s', async template => {
+  const json = JSON.stringify({ version: 1, report: { headline: '新标题', winner: '甲' },
+    impacts: [{ characterName: '甲', impact: '疲惫'.repeat(150) }] });
+  const raw = '# 正文\n' + template.replace('%s', json);
+  const native = harness(raw);
+  const partials: string[] = [];
+  const result = await executeArenaDirect(native.options, input(), task(), host(), new AbortController().signal,
+    partial => partials.push(partial.markdown));
+  expect(partials.join('')).not.toContain('impacts');
+  expect(result).toMatchObject({ status: 'completed', rawText: raw, markdown: '# 正文', metaStatus: 'valid',
+    report: { headline: '新标题', officialReport: { winner: '甲' } }, impacts: [{ characterName: '甲' }] });
+});
+
 it('uses the last source metadata block even after an earlier complete block', async () => {
   const old = '<!-- MAHOSHOJO_ARENA_META {"report":{"winner":"旧胜者"},"impacts":[{"characterName":"甲","impact":"旧影响"}]} -->';
   const latest = '<!-- MAHOSHOJO_ARENA_META {"report":{"winner":"新胜者"},"impacts":[{"characterName":"甲","impact":"新影响"}]}';

@@ -9,6 +9,7 @@ import {
   buildArenaStoryGenerationInputSnapshot,
   buildArenaStructuredReportSchema,
   createArenaStreamProjector,
+  recoverArenaTrailer,
   qualifyArenaWebPackageOutput,
   StreamUpdateMetaSchema,
   extractStreamUpdateMeta,
@@ -161,7 +162,7 @@ export const executeArenaDirect = async (
   let usage: AiExecutionUsage | undefined;
   let presentation: ArenaReportPresentationSnapshot | undefined;
   let terminal: AiExecutionResult | null = null;
-  const partial = (): ArenaDirectPartial => ({ rawText, markdown: splitStreamMeta(rawText).markdown, reasoning, usage, ...(presentation ? { presentation: { ...presentation, aiUsage: normalizeUsage(usage) } } : {}) });
+  const partial = (displayText = rawText): ArenaDirectPartial => ({ rawText, markdown: splitStreamMeta(displayText).markdown, reasoning, usage, ...(presentation ? { presentation: { ...presentation, aiUsage: normalizeUsage(usage) } } : {}) });
   const common = (): CommonOutcome => ({ ...partial(), requestId: task.requestId, scopeKey: host.scopeKey, mode: task.mode, terminal });
   const cancelled = (): ArenaDirectOutcome => ({ ...common(), status: 'cancelled', reason: 'aborted' });
   let failureStage: ArenaFailureStage = 'request';
@@ -277,6 +278,10 @@ export const executeArenaDirect = async (
   const request = parsedRequest.data;
   task.requestId = request.requestId;
   const port = createDesktopAiExecutionPort(executionOptions);
+  const preview = onPartial && streaming && !web && prompt.metadata.expectsMeta
+    ? createArenaStreamProjector({ expectsMeta: true, recoverMarkdown: true, combatants: payload.combatants })
+    : null;
+  let visible = '';
   failureStage = 'native-stream';
   let sourceFailureCode: DirectFailureCode | undefined;
   const source = async function* (): AsyncGenerator<AiStreamEvent> {
@@ -285,10 +290,15 @@ export const executeArenaDirect = async (
         yield event;
         // Only retain events after the common collector accepted identity, order,
         // single terminal and the fixed byte policy. A rejected event is never resumed.
-        if (event.type === 'text-delta') rawText += event.delta;
+        if (event.type === 'text-delta') {
+          rawText += event.delta;
+          if (preview) visible += preview.push(event.delta).join('');
+        }
         if (event.type === 'reasoning-delta') reasoning += event.delta;
         if (event.type === 'usage') usage = { ...usage, ...event.usage };
-        if (onPartial && event.type !== 'result' && !signal.aborted) onPartial(partial());
+        if (onPartial && event.type !== 'result' && !signal.aborted) {
+          onPartial(partial(preview ? visible : rawText));
+        }
       }
     } catch (cause) {
       // The shared collector deliberately hides source exceptions. Preserve the
@@ -365,14 +375,21 @@ export const executeArenaDirect = async (
         ...(renderSnapshot.webPackage ? { webPackage: renderSnapshot.webPackage } : {}) };
     } else if (streaming) {
       const split = splitStreamMeta(rawText);
-      markdown = split.markdown;
+      const recovered = !split.updateMetaBlocks.length && prompt.metadata.expectsMeta
+        ? recoverArenaTrailer(split.markdown, payload.combatants) : null;
+      markdown = recovered?.strippedMarkdown.trimEnd() ?? split.markdown;
+      if (recovered && !recovered.meta) {
+        return { ...failed('invalid-output', recovered.error ?? '战报元数据无法解析，原文已保留。', true), markdown };
+      }
       if (looksLikeTrivialEmptyOutput(markdown)) return failed('empty-output', '未收到有效战报正文。', true);
       // Latest source block wins, even if it is unclosed. Never repair an older
       // closed block as a fallback when the newest update is invalid.
       const latestMeta = split.updateMetaBlocks.at(-1);
       let extracted: Awaited<ReturnType<typeof extractStreamUpdateMeta>>;
-      try { extracted = latestMeta ? await extractStreamUpdateMeta(latestMeta.rawComment) : null; }
-      catch (cause) {
+      try {
+        extracted = latestMeta ? await extractStreamUpdateMeta(latestMeta.rawComment)
+          : recovered?.meta ? { ...recovered, meta: recovered.meta } : null;
+      } catch (cause) {
         if (signal.aborted) return cancelled();
         // Classification only: never substitutes for the legacy parser or changes completion.
         const metadataFailure = cause instanceof RepairNormalizeError && latestMeta
