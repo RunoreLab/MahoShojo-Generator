@@ -13,7 +13,7 @@ name = "mahoshojo_desktop_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 # 标准 base64 编解码。MIT / Apache-2.0，纯 Rust，无额外传递依赖。
@@ -34,7 +34,7 @@ log = { version = "0.4.34", default-features = false, features = ["max_level_inf
 percent-encoding = "2.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json", "http2", "charset"] }
 rusqlite = { version = "0.41", features = ["bundled", "blob", "fallible_uint"] }
-rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 # raw_value 让本地卡 document 的自由载荷以原始文本保留，而不是实例化成 String。
@@ -54,10 +54,10 @@ tempfile = "3"
 # 最低版本约束覆盖 GHSA-w28w-mhc8-qvjv：<=2.11.5 的 Channel 取回使用全应用共享的
 # 可预测 ID，未获 capability 的 webview 可猜 ID 窃取可信 webview 的 Channel 数据
 # （ADR-desktop-tauri-v1 §2）。
-tauri = { version = "2.11.6", features = [] }
+tauri = { version = "2.13.1", features = [] }
 # Official signed updater, MIT/Apache-2.0. Rust-only API; no plugin IPC grant.
 # v2 NSIS uses the installer directly, so legacy v1 archive support is unnecessary.
-tauri-plugin-updater = { version = "2.14.0", default-features = false, features = ["rustls-tls", "system-proxy"] }
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 # RFC3339 解析，用于把本地卡 updatedAt 规范化成 UTC epoch 毫秒的 keyset 排序键。
 # 不自己写日期解析：闰年、世纪闰年、offset 边界这类错误极难靠肉眼保证，而排序键算错会
 # 直接表现为 keyset 漏读。MIT / Apache-2.0，纯 Rust。
@@ -74,10 +74,10 @@ open = "5"
 getrandom = "0.3"
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 uuid = { version = "1", features = ["v4"] }
-zeroize = "1"
+zeroize = "1.9.2"
 
 [target.'cfg(windows)'.dependencies]
-# Wry 0.57 already locks this MIT crate. Direct access installs the native page-close
+# Wry 0.58 already locks this MIT crate. Direct access installs the native page-close
 # callback before any untrusted document loads; no plugin or additional dependency tree.
 webview2-com = "=0.39.1"
 # Already locked, MIT/Apache-2.0. LOCAL-2 uses narrow native trust, process/job and
@@ -106,8 +106,8 @@ windows-sys = { version = "=0.61.2", features = [
 incremental = true
 
 [dev-dependencies]
-aws-lc-rs = "1"
+aws-lc-rs = "1.20.0"
 # The test feature only exposes Tauri's in-process IPC harness; no new dependency.
-tauri = { version = "2.11.6", features = ["test"] }
+tauri = { version = "2.13.1", features = ["test"] }
 # test-util 提供 time::advance / #[tokio::test(start_paused)]，仅限测试构建。
 tokio = { version = "1", features = ["test-util"] }
