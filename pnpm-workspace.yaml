@@ -2,10 +2,21 @@ packages:
   - apps/*
   - packages/*
 overrides:
-  # GHSA-3jxr-9vmj-r5cp: stay inside parent semver ranges.
-  brace-expansion@1: 1.1.18
+  # GHSA-w3gc-668g-rf8f and GHSA-37g9-w4hg-h9qr (Windows tooling and WebSockets).
+  cross-spawn@7: 7.1.2
+  ws@8: 8.23.2
+  # Keep the Markdown renderer and shared KaTeX stylesheet on the same patched version.
+  'rehype-katex@7>katex': 0.19.1
+  'micromark-extension-math@3>katex': 0.19.1
+  js-yaml@4: 4.3.2
+  seroval@1: 1.6.11
+  qs@6: 6.17.1
+  terser@5: 5.51.3
+  fast-xml-parser@5: 5.12.1
+  # GHSA-q2hr-2g5m-vwhr: stay inside parent major versions.
+  brace-expansion@1: 1.1.21
   # GHSA-rgw5-rvv9-x895: follow-up fix for the 2.x line.
-  brace-expansion@2: 2.1.4
+  brace-expansion@2: 2.1.7
   # GHSA-q2hr-2g5m-vwhr: keep 5.x consumers on the patched line.
   brace-expansion@5: 5.0.12
   # GHSA-m7jm-9gc2-mpf2: keep transitive AWS clients on the patched 4.x line.

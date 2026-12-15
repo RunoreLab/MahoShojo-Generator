@@ -267,7 +267,7 @@
     "@types/mdast": "^4.0.4",
     "@zumer/snapdom": "^1.9.7",
     "clsx": "^2.1.1",
-    "katex": "^0.16.27",
+    "katex": "^0.19.1",
     "lucide-react": "^0.511.0",
     "mdast-util-from-markdown": "^2.0.2",
     "mdast-util-math": "^3.0.0",
@@ -300,6 +300,6 @@
     "react-dom": "^19.2.1",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^4.1.12"
   }
 }

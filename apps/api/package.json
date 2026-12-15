@@ -39,7 +39,7 @@
     "dotenv": "^17.4.2",
     "hono": "^4.13.18",
     "redis": "^6.2.1",
-    "ws": "^8.21.3"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/node": "^20",
@@ -49,6 +49,6 @@
     "eslint": "^9",
     "tsx": "^4.21.0",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^4.1.12"
   }
 }

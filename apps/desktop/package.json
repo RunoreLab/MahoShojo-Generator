@@ -47,6 +47,6 @@
     "tailwindcss": "^4",
     "typescript": "^5",
     "vite": "^8.1.6",
-    "vitest": "^4.1.7"
+    "vitest": "^4.1.12"
   }
 }

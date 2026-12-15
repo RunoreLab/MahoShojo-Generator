@@ -434,7 +434,7 @@
     "esbuild": "^0.28.1",
     "eslint": "^9",
     "typescript": "^5",
-    "vitest": "^4.1.7",
+    "vitest": "^4.1.12",
     "miniflare": "5.20261006.1-alpha"
   }
 }

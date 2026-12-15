@@ -55,7 +55,7 @@
     "fflate": "^0.8.2",
     "jieba-wasm": "^2.4.0",
     "jsonrepair": "^3.13.1",
-    "katex": "^0.16.27",
+    "katex": "^0.19.1",
     "lucide-react": "^0.511.0",
     "mdast-util-from-markdown": "^2.0.2",
     "mdast-util-math": "^3.0.0",
@@ -104,7 +104,7 @@
     "tailwindcss": "^4",
     "typescript": "^5",
     "miniflare": "5.20261006.1-alpha",
-    "vitest": "^4.1.7",
+    "vitest": "^4.1.12",
     "wrangler": "^4.149.0"
   }
 }
