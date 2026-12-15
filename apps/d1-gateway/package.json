@@ -13,7 +13,7 @@
   "devDependencies": {
     "@typescript-eslint/parser": "^8.75.0",
     "esbuild": "^0.28.2",
-    "eslint": "^9",
+    "eslint": "^10.17.0",
     "typescript": "^5",
     "vitest": "^4.1.12",
     "wrangler": "^4.173.1"
