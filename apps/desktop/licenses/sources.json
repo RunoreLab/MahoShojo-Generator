@@ -1,4 +1,8 @@
 {
+  "@cloudflare/workers-types": {
+    "files": ["Apache-2.0-LICENSE.txt"],
+    "source": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+  },
   "@ai-sdk/provider-utils": {
     "files": ["ai-sdk-LICENSE.txt", "Apache-2.0-LICENSE.txt"],
     "source": "https://raw.githubusercontent.com/vercel/ai/main/LICENSE"
