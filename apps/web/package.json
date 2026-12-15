@@ -83,7 +83,7 @@
     "@next/env": "16.5.1",
     "@next/eslint-plugin-next": "16.5.1",
     "@tailwindcss/postcss": "^4.3.5",
-    "@types/better-sqlite3": "^7.6.13",
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

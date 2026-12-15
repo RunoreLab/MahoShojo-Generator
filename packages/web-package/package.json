@@ -51,7 +51,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/css-tree": "2.3.11",
+    "@types/css-tree": "3.2.0",
     "@types/node": "^22",
     "@typescript-eslint/parser": "^8.75.0",
     "esbuild": "^0.28.2",
