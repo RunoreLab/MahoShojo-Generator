@@ -129,6 +129,11 @@ export const DesktopAiProviderPanel = ({ controlsSlot, management = false, onDir
   });
   const scope = preset?.id ?? (isSystem ? DESKTOP_SYSTEM_OVERRIDES_SCOPE : profile?.id);
   const capabilities = scope && target.modelId ? getDesktopGenerationCapabilities(scope, target.modelId, target.location === 'client' ? profile?.adapter : undefined) : undefined;
+  // 原生直连尚未下发推理参数，不能照搬服务器侧同名模型的控制能力。
+  const thinking = target.location === 'client'
+    ? { support: 'unsupported' as const, hint: capabilities?.thinking.hint ??
+      '客户端直连暂不发送推理设置，模型自行决定是否推理。已保存的偏好仍可用于服务器生成。' }
+    : capabilities?.thinking;
   const status = presetId ? state.presetSecretStatus[presetId] : profile ? state.secretStatus[profile.id] : undefined;
   const statusLabel = status === 'present' ? '已配置 API Key'
     : status === 'error' ? '系统凭据读取失败'
@@ -202,7 +207,7 @@ export const DesktopAiProviderPanel = ({ controlsSlot, management = false, onDir
         if (!target.modelId) return;
         if (presetId) store.setPresetGenerationOverrides(presetId, target.modelId, next);
         else if (scope) store.setGenerationOverrides(scope, target.modelId, next);
-      })} temperatureSupported={capabilities ? capabilities.temperature.support !== 'unsupported' : true} temperatureMax={capabilities?.temperature.max} temperatureDisabled={capabilities?.temperature.disabled} temperatureHint={capabilities?.temperature.hint} maxOutputTokensHint={capabilities?.maxOutputTokens.hint} thinkingHint={capabilities?.thinking.hint} maxOutputTokensMax={capabilities?.maxOutputTokens.max} thinkingSupport={capabilities?.thinking.support ?? 'unknown'} thinkingEfforts={capabilities?.thinking.efforts} canDisableThinking={capabilities ? capabilities.thinking.support === 'supported' && capabilities.thinking.canDisable !== false : true} />}
+      })} temperatureSupported={capabilities ? capabilities.temperature.support !== 'unsupported' : true} temperatureMax={capabilities?.temperature.max} temperatureDisabled={capabilities?.temperature.disabled} temperatureHint={capabilities?.temperature.hint} maxOutputTokensHint={capabilities?.maxOutputTokens.hint} thinkingHint={thinking?.hint} maxOutputTokensMax={capabilities?.maxOutputTokens.max} thinkingSupport={thinking?.support ?? 'unknown'} thinkingEfforts={capabilities?.thinking.efforts} canDisableThinking={capabilities ? capabilities.thinking.support === 'supported' && capabilities.thinking.canDisable !== false : true} />}
     >
       {showConnectionTest && profile && target.mode && <ConnectionTestSection target={target} />}
     </AiProviderSelectorForm>

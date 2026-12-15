@@ -158,6 +158,8 @@ describe('DesktopAiProviderPanel', () => {
     expect(container.textContent).toContain('一号');
     expect(container.textContent).toContain('接收方：http://127.0.0.1:11434/v1');
     expect(container.textContent).toContain('模型：m1');
+    expect(container.textContent).toContain('客户端直连暂不发送推理设置');
+    expect(container.querySelector('fieldset input[type=radio]')).toBeNull();
     expect(container.textContent).not.toContain('服务器 · 云端');
     expect(button('测试当前连接')).toBeTruthy();
     // 高级参数区块（折叠标题由 AdvancedGenerationSettings 渲染）。
@@ -171,6 +173,7 @@ describe('DesktopAiProviderPanel', () => {
     await settle();
     expect(getDesktopAiConfigStore().getSnapshot().selection.executionPreference).toBe('server');
     expect(container.textContent).toContain('使用系统默认配置');
+    expect(container.textContent).not.toContain('客户端直连暂不发送推理设置');
     expect(container.textContent).not.toContain('接收方：');
     // 服务器位置生效时系统模型行与高级参数照常呈现（systemConfig 下发）。
     const modelTrigger = triggers()[1]!;
