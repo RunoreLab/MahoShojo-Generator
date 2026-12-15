@@ -147,7 +147,7 @@ const checkFailedChild = async (stage: string, code: string, options: { args?: s
   } finally { await monitor.close(); await rm(stateRoot, { recursive: true, force: true }); }
 };
 
-describe.sequential('Desktop Room acceptance real TLS producer', () => {
+describe('Desktop Room acceptance real TLS producer', { concurrent: false }, () => {
   it('collects a real child final diagnostic from inherited stderr after exit', async () => {
     const diagnostic = 'ROOM_ACCEPTANCE_FAILURE stage=listen code=EADDRINUSE\n';
     // 两个 Windows 特有坑：子进程默认挂在 kill-on-job-close 的 Job 上，父进程退出
@@ -724,7 +724,7 @@ describe.sequential('Desktop Room acceptance real TLS producer', () => {
   });
 });
 
-describe.sequential('Desktop current generation acceptance fixture', () => {
+describe('Desktop current generation acceptance fixture', { concurrent: false }, () => {
   it('runs a separately opted-in cancellation self-check with no generation start or model dispatch', async () => {
     const runtime = await start();
     expect(await selfCheckRoomAcceptanceMock(runtime, pki, true)).toMatchObject({ generationCancel: true, generationReadOnly: false, roomGenerationRead: true });
