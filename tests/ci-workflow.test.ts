@@ -91,7 +91,7 @@ describe('repository CI workflow', () => {
       expect(job.concurrency).toBeUndefined();
       expect(job['continue-on-error']).toBeUndefined();
       for (const step of job.steps) expect(step['continue-on-error']).toBeUndefined();
-      expect(job.steps.find((step: { uses?: string }) => step.uses === 'actions/setup-node@v6').with.cache).toBe('pnpm');
+      expect(job.steps.find((step: { uses?: string }) => step.uses === 'actions/setup-node@v7').with.cache).toBe('pnpm');
       expect(job.steps.find((step: { run?: string }) => step.run === 'pnpm install --frozen-lockfile')).toBeTruthy();
     }
     const desktop = parse(read('.github/workflows/desktop-ci.yml'));

@@ -36,7 +36,7 @@ jobs:
     outputs:
       current: ${{ steps.head.outputs.current }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Skip superseded candidate before deployment
         id: head
         env:
@@ -68,7 +68,7 @@ jobs:
       VPS_USER: ${{ vars.VPS_USER }}
     steps:
       - name: Checkout deployment files
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Configure SSH
         env:
@@ -112,7 +112,7 @@ jobs:
     environment: production
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -120,7 +120,7 @@ jobs:
           version: 11.29.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 24.24.0
           cache: pnpm
@@ -129,7 +129,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Download verified Web build
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ inputs.web_artifact_id }}
           merge-multiple: true

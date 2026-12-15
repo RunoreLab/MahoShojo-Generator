@@ -79,7 +79,7 @@ describe('production deployment pipeline', () => {
     expect(buildStep.run).toContain('run build:cf');
     const deploySteps = publish.jobs['deploy-web'].steps;
     expect(JSON.stringify(deploySteps)).not.toContain('run build');
-    expect(deploySteps.find((step: { uses?: string }) => step.uses === 'actions/download-artifact@v5').with['artifact-ids']).toBe('${{ inputs.web_artifact_id }}');
+    expect(deploySteps.find((step: { uses?: string }) => step.uses === 'actions/download-artifact@v8').with['artifact-ids']).toBe('${{ inputs.web_artifact_id }}');
     expect(deploySteps.find((step: { name?: string }) => step.name === 'Deploy production without rebuilding').run).toContain('wrangler deploy --config wrangler.jsonc --env production --keep-vars');
     const pull = publish.jobs['deploy-hono'].steps.find((step: { name?: string }) => step.name === 'Pull release on VPS');
     expect(pull.env.ARTIFACT_ID).toBe('${{ inputs.hono_artifact_id }}');

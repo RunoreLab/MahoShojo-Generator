@@ -44,7 +44,7 @@ jobs:
       RELEASE_COMMIT: ${{ github.sha }}
     steps:
       - name: Checkout exact candidate source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -55,7 +55,7 @@ jobs:
           version: 11.29.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 22.24.0
           cache: pnpm
@@ -125,7 +125,7 @@ jobs:
         run: Copy-Item -LiteralPath "$env:ATTESTATION_BUNDLE_PATH" -Destination .tmp/desktop-release-candidate/provenance.jsonl
 
       - name: Upload candidate for installation acceptance
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ inputs.version }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .tmp/desktop-release-candidate/*

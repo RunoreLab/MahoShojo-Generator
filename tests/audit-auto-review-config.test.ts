@@ -250,8 +250,8 @@ test('核查工作流仅手动运行，凭据只传给固定的 Node 核查步�
     environment: { name: 'production', deployment: false },
     'timeout-minutes': 3,
     steps: [
-      { uses: 'actions/checkout@v6', with: { 'persist-credentials': false } },
-      { uses: 'actions/setup-node@v6', with: { 'node-version': '24.24.0', 'package-manager-cache': false } },
+      { uses: 'actions/checkout@v7', with: { 'persist-credentials': false } },
+      { uses: 'actions/setup-node@v7', with: { 'node-version': '24.24.0', 'package-manager-cache': false } },
       {
         name: '读取审核配置并输出脱敏摘要',
         env: {

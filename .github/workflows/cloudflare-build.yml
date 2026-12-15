@@ -27,7 +27,7 @@ jobs:
       bundle_sha256: ${{ steps.bundle.outputs.sha256 }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -35,7 +35,7 @@ jobs:
           version: 11.29.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 24.24.0
           cache: pnpm
@@ -65,7 +65,7 @@ jobs:
 
       - name: Upload Cloudflare bundle
         id: artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cloudflare-production-${{ github.sha }}-${{ github.run_attempt }}
           path: web-bundle.tar.gz
