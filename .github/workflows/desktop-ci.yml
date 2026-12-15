@@ -14,7 +14,10 @@ on:
       - 'content/**'
       - 'scripts/generate-encyclopedia-content.mjs'
       - 'tests/desktop-offline-content.test.ts'
+      - '.node-version'
       - '.github/workflows/desktop-ci.yml'
+      - '.github/workflows/desktop-package.yml'
+      - '.github/workflows/desktop-release-candidate.yml'
   push:
     branches:
       - refactor/platform-rearchitecture
@@ -24,7 +27,10 @@ on:
       - 'content/**'
       - 'scripts/generate-encyclopedia-content.mjs'
       - 'tests/desktop-offline-content.test.ts'
+      - '.node-version'
       - '.github/workflows/desktop-ci.yml'
+      - '.github/workflows/desktop-package.yml'
+      - '.github/workflows/desktop-release-candidate.yml'
   workflow_dispatch:
 
 permissions:

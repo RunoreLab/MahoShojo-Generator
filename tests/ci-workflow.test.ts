@@ -111,6 +111,11 @@ describe('repository CI workflow', () => {
     }
     const desktop = parse(read('.github/workflows/desktop-ci.yml'));
     expect(desktop.concurrency).toEqual({ group: 'desktop-ci-${{ github.workflow }}-${{ github.ref }}', 'cancel-in-progress': true });
+    for (const event of ['pull_request', 'push']) {
+      expect(desktop.on[event].paths).toEqual(expect.arrayContaining([
+        '.node-version', '.github/workflows/desktop-package.yml', '.github/workflows/desktop-release-candidate.yml',
+      ]));
+    }
     expect(desktop.jobs['verify-rust'].strategy.matrix.os).toEqual(['ubuntu-latest', 'windows-latest']);
     const text = read('.github/workflows/ci.yml');
     for (const forbidden of ['services:', 'verify:hosted-dr:redis', 'wrangler deploy', 'scp ', 'ssh ']) {
