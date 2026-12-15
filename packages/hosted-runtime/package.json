@@ -413,15 +413,15 @@
     "build": "node scripts/generate-questionnaire-assets.mjs --check && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@ai-sdk/deepseek": "^2.0.84",
-    "@ai-sdk/google": "^3.0.155",
-    "@ai-sdk/openai": "^3.0.149",
+    "@ai-sdk/deepseek": "3.0.98",
+    "@ai-sdk/google": "4.0.139",
+    "@ai-sdk/openai": "4.0.134",
     "@mahoshojo/ai-core": "workspace:*",
     "@mahoshojo/contracts": "workspace:*",
     "@mahoshojo/domain": "workspace:*",
     "@mahoshojo/hosted-api": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
-    "ai": "^6.0.347",
+    "ai": "7.1.5",
     "aws4fetch": "^1.0.20",
     "drizzle-orm": "^0.45.4",
     "pinyin-pro": "^3.29.5",
@@ -429,12 +429,12 @@
     "jose": "^6.3.1"
   },
   "devDependencies": {
-    "@types/node": "^20",
+    "@types/node": "^22",
     "@typescript-eslint/parser": "^8.75.0",
     "esbuild": "^0.28.2",
-    "eslint": "^9",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.2",
     "miniflare": "5.20261208.1"
   }
 }

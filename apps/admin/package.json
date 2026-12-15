@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@mahoshojo/ai-core": "workspace:*",
-    "hono": "^4.13.27",
+    "hono": "^5.0.3",
     "jose": "^6.3.1",
     "@mahoshojo/contracts": "workspace:*",
     "@mahoshojo/hosted-runtime": "workspace:*",
@@ -23,13 +23,13 @@
   "devDependencies": {
     "@typescript-eslint/parser": "^8.75.0",
     "esbuild": "^0.28.2",
-    "eslint": "^9",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.2",
     "wrangler": "^4.173.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "miniflare": "5.20261208.1",
-    "@types/node": "^20"
+    "@types/node": "^22"
   }
 }

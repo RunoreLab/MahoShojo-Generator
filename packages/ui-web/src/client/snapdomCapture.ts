@@ -208,7 +208,7 @@ export async function capturePngBlob(
 
   try {
     return await snapdom.toBlob(element, {
-      type: 'png',
+      format: 'png',
       scale,
       dpr,
       fast: options?.fast,

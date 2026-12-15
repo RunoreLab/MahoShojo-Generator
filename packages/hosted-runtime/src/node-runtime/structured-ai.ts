@@ -441,10 +441,6 @@ async function generateWithAIUsing<T, I = string>(
         const model = withModelReasoning(provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel));
 
         const buildPromptMessages = (promptText: string) => ([
-          ...(useSystemUserMessages ? [{
-            role: 'system' as const,
-            content: generationConfig.systemPrompt,
-          }] : []),
           {
             role: 'user' as const,
             content: promptText,
@@ -475,6 +471,7 @@ async function generateWithAIUsing<T, I = string>(
         const tryGenerateObject = async () => {
           return await generateObject({
             model,
+            ...(useSystemUserMessages ? { instructions: generationConfig.systemPrompt } : {}),
             prompt: buildPromptMessages(requestPrompt),
             schema: generationConfig.schema,
             maxRetries: 0,
@@ -494,6 +491,7 @@ async function generateWithAIUsing<T, I = string>(
 
             const textResult = await generateText({
               model,
+              ...(useSystemUserMessages ? { instructions: generationConfig.systemPrompt } : {}),
               prompt: buildPromptMessages(guidedPrompt),
               maxRetries: 0,
               ...(options?.abortSignal ? { abortSignal: options.abortSignal } : {}),
