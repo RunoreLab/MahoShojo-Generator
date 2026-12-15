@@ -1,6 +1,6 @@
 services:
   hono:
-    image: node:22-alpine@sha256:ce8d97f7cfc7c5386421eb932df20a29df99b1a7f469f6157d5c9956702ffadc
+    image: node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
     container_name: ${HONO_CONTAINER_NAME:-mahoshojo-hono}
     init: true
     restart: unless-stopped
