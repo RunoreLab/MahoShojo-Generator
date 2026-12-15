@@ -1,4 +1,5 @@
 'use client';
+import { formatStreamMetaStatus } from '@/lib/arena/stream-meta';
 
 import { ErrorMessageBox } from '@mahoshojo/ui-web/details-controls';
 import { copyTextToClipboard, downloadBlob } from '@mahoshojo/ui-web/client';
@@ -88,7 +89,7 @@ const buildMetaDebugSummary = (
 ): string | null => {
   if (!debug) return null;
   const sourceLabel = debug.source === 'sse' ? 'SSE' : '内联回填';
-  const parseLabel = debug.parseOk ? '解析成功' : '解析失败';
+  const parseLabel = formatStreamMetaStatus(debug);
   const rawLabel = debug.raw ? (debug.rawTruncated ? 'raw 已截断' : 'raw 可用') : 'raw 缺失';
   return `${sourceLabel}｜${parseLabel}｜${rawLabel}`;
 };

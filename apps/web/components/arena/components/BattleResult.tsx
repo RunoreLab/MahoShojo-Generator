@@ -1,4 +1,5 @@
 'use client';
+import { formatStreamMetaStatus } from '@/lib/arena/stream-meta';
 import { CombatantRepairPanel } from '@mahoshojo/ui-web/arena-report-views';
 
 import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
@@ -133,7 +134,7 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
   const streamMetaDebugSummary = useMemo(() => {
     if (!streamUpdateMetaDebug) return null;
     const sourceLabel = streamUpdateMetaDebug.source === 'sse' ? 'SSE' : '注释解析';
-    const okLabel = streamUpdateMetaDebug.parseOk ? '解析成功' : '解析失败';
+    const okLabel = formatStreamMetaStatus(streamUpdateMetaDebug);
     const rawLabel = streamUpdateMetaDebug.raw ? (streamUpdateMetaDebug.rawTruncated ? 'raw 已截断' : 'raw 可用') : 'raw 缺失';
     return `${sourceLabel}｜${okLabel}｜${rawLabel}`;
   }, [streamUpdateMetaDebug]);

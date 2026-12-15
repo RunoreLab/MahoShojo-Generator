@@ -3,7 +3,7 @@
 import {
   ARENA_WEB_PACKAGE_META_ABSENT_MESSAGE, buildArenaGenerationInputSnapshot, normalizeBattleAiImpacts, extractTitleFromBattleMarkdown,
   hasArenaWebPackageMeta, hasArenaWebPackageReport,
-  projectArenaBattleReport, projectArenaUpdatedRoster,
+  projectArenaBattleReport, projectArenaUpdatedRoster, recoverArenaTrailer,
 } from '@mahoshojo/ai-core/arena-generation';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1347,6 +1347,7 @@ export const useBattleEngine = () => {
 	          let sseEndedWithoutDone = false;
           let authoritativeStreamDone = false;
           let streamUpdateMeta: unknown = null;
+          let missingSseMeta = false;
           let pendingRanking: GenerationRankingResponse | null = null;
           const presentGeneratedContent = (content: string) => authoritativeWebContract || reportFormat === 'web'
             ? content
@@ -1627,6 +1628,7 @@ export const useBattleEngine = () => {
               }
 
               if (event === 'meta') {
+                missingSseMeta = false;
                 streamUpdateMeta = payload?.parseOk ? payload?.meta : null;
                 if (payload?.webPackage) {
                   authoritativeWebContract = true;
@@ -1657,6 +1659,7 @@ export const useBattleEngine = () => {
               }
 
               if (event === 'meta_error') {
+                missingSseMeta = !payload?.raw;
                 streamUpdateMeta = null;
                 if (authoritativePackage) metaOverrideFromSse = undefined;
                 setStreamUpdateMetaDebug({
@@ -1953,7 +1956,8 @@ export const useBattleEngine = () => {
               const allowStreamMeta = settings.writeArenaHistory || settings.writeCurrentState;
 
               if (allowStreamMeta) {
-                const extracted = await extractStreamUpdateMeta(markdownForUi);
+                const extracted = await extractStreamUpdateMeta(markdownForUi)
+                  ?? (reportFormat === 'markdown' ? recoverArenaTrailer(markdownForUi, freshCombatants) : null);
                 beforeDispatch();
                 streamUpdateMeta = extracted?.meta ?? null;
                 if (extracted?.meta && (extracted.meta.report || (extracted.meta.impacts && extracted.meta.impacts.length > 0))) {
@@ -1979,10 +1983,10 @@ export const useBattleEngine = () => {
                   setStreamUpdateMetaDebug({
                     source: 'inline',
                     parseOk: false,
-                    error: '未检测到 MAHOSHOJO_*_META（模型可能漏写或格式不匹配）',
+                    error: (extracted && 'error' in extracted && extracted.error) || '未检测到 MAHOSHOJO_*_META（模型可能漏写或格式不匹配）',
                     meta: null,
-                    raw: null,
-                    rawTruncated: false,
+                    raw: extracted?.rawComment.slice(0, 8000) ?? null,
+                    rawTruncated: (extracted?.rawComment.length ?? 0) > 8000,
                   });
                 }
                 if (extracted && typeof extracted.strippedMarkdown === 'string') {
@@ -2014,6 +2018,17 @@ export const useBattleEngine = () => {
             const stripped = stripStreamUpdateMetaComment(markdownForUi);
             if (stripped && typeof stripped.strippedMarkdown === 'string') {
               markdownForUi = stripped.strippedMarkdown;
+            } else if (missingSseMeta && !authoritativeWebContract && reportFormat === 'markdown') {
+              // Older producers may have sent the trailer as markdown. Preserve evidence only.
+              const local = recoverArenaTrailer(markdownForUi, freshCombatants);
+              if (local) {
+                markdownForUi = local.strippedMarkdown;
+                setStreamUpdateMetaDebug({
+                  source: 'sse', parseOk: false, meta: null,
+                  error: local.error ?? '服务端未确认元数据，已从正文分离，可手动修复。',
+                  raw: local.rawComment.slice(0, 8000), rawTruncated: local.rawComment.length > 8000,
+                });
+              }
             }
           }
 

@@ -42,6 +42,7 @@ vi.mock('@/lib/arena/resumable-generation-client', async (importOriginal) => ({
 
 import { useBattleEngine } from '@/components/arena/hooks/useBattleEngine';
 import { useBattleStore } from '@/components/arena/stores/useBattleStore';
+import { formatStreamMetaStatus } from '@/lib/arena/stream-meta';
 import { BUILTIN_ARENA_NEWS_PACKAGE_REF, createWebPackageOverlay } from '@mahoshojo/web-package';
 import { buildArenaRoomHostWorkspaceBundleFromBattleState } from '@/lib/arena-room/shared-config';
 import { arenaRoomHostWorkspaceAuthorityFromSession } from '@/lib/arena-room/host-workspace';
@@ -87,6 +88,26 @@ afterEach(async () => {
 });
 
 describe('Markdown completion follows the authoritative terminal', () => {
+  it.each([true, false])('separates recovered evidence from Markdown, server confirmed=%s', async confirmed => {
+    await act(async () => useBattleStore.setState({ reportFormat: 'markdown' }));
+    const body = '# 正文\n' + '完整的故事。'.repeat(40) + '\n';
+    const meta = { version: 1, report: { headline: '故事', winner: '角色甲' },
+      impacts: [{ characterName: '角色甲', impact: '疲惫' }] };
+    const raw = '<!-- MAHOSHOHO_ARENA_META ' + JSON.stringify(meta) + ' -->';
+    mocks.openStream.mockResolvedValue(new Response(
+      sse('markdown', { chunk: confirmed ? body : body + raw }) +
+      (confirmed ? sse('meta', { parseOk: true, raw, meta, rawTruncated: false })
+        : sse('meta_error', { parseOk: false, error: '未检测到 MAHOSHOJO_ARENA_META' })) +
+      sse('done', { status: 'completed', ok: true }), { headers: { 'Content-Type': 'text/event-stream' } },
+    ));
+    await act(async () => current.handleGenerate());
+    const state = useBattleStore.getState();
+    expect(state.streamingMarkdown).toBe(body);
+    expect(state.streamUpdateMetaDebug).toMatchObject({ parseOk: confirmed, raw, meta: confirmed ? meta : null });
+    expect(formatStreamMetaStatus(state.streamUpdateMetaDebug!)).toBe(confirmed
+      ? '容错恢复成功（MAHOSHOHO_ARENA_META → MAHOSHOJO_ARENA_META）' : '解析失败');
+  });
+
   it('accepts completed text without inventing a Markdown heading requirement', async () => {
     const initial = useBattleStore.getState();
     await act(async () => useBattleStore.setState({ reportFormat: 'markdown',
