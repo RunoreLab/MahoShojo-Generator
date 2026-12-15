@@ -565,8 +565,8 @@ describe('Arena generation lifecycle service', () => {
       expect(cancelled.status).toBe(202);
       expect(await cancelled.json()).toMatchObject({ generationId: 'generation-1', status: 'cancelled', cancelled: true });
       expect(testCase.confirmPreCancel).toHaveBeenCalledOnce();
-      expect(testCase.trace.filter((step) => ['identity', 'requestCancel', 'terminal', 'confirm'].includes(step)).slice(0, 4))
-        .toEqual(['requestCancel', 'identity', 'terminal', 'confirm']);
+      expect(testCase.trace)
+        .toEqual(['requestCancel', 'identity', 'terminal', 'terminal', 'terminal', 'confirm']);
       const latePost = await testCase.service.create(createRequest('request-1'));
       expect(latePost.status).toBe(200);
       expect(await latePost.text()).toContain('"status":"cancelled"');
@@ -655,6 +655,30 @@ describe('Arena generation lifecycle service', () => {
       expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
         identityCheckPending: true, status: 'reserved', terminal: null,
       });
+    });
+
+    test('only replays an exact durable result behind a pending pre-cancel fence', async () => {
+      const t = await setup();
+      t.identity.mockResolvedValue(lostStrictIdentity());
+      expect((await t.service.cancelRequest(t.request())).status).toBe(503);
+      const status = () => t.service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      const terminal: ArenaGenerationTerminalRecord = {
+        generationId: 'generation-1', generationRequestId: 'request-1', status: 'completed',
+        updatedAt: '2026-08-25T03:00:00.000Z', resultRef: 'r2:finished', markdown: 'done', reasoning: '',
+        payloadHash: strictRequestHash, contentAvailable: true,
+      };
+      t.terminal.mockResolvedValue({ kind: 'terminal', terminal });
+      t.identity.mockResolvedValue(lostStrictIdentity({ payloadHash: 'different' }));
+      expect((await status()).status).toBe(503);
+      expect((await t.service.create(createStrictRequest('request-1'))).status).toBe(503);
+      t.identity.mockResolvedValue(lostStrictIdentity());
+      expect((await status()).status).toBe(200);
+      expect((await t.service.create(createRequest('request-1'))).status).toBe(503);
+      const replay = await t.service.create(createStrictRequest('request-1'));
+      expect(replay.status).toBe(200);
+      expect(await replay.text()).toContain('completed');
+      expect(t.execute).not.toHaveBeenCalled();
+      expect(t.confirmPreCancel).not.toHaveBeenCalled();
     });
 
     test('still cancels an active ordinary producer when D1 is unavailable', async () => {

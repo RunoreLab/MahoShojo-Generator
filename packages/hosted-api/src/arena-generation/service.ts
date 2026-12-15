@@ -1772,6 +1772,24 @@ export const createArenaGenerationService = (
     };
   };
 
+  // An unconfirmed pre-cancel is not a producer. It may outlive a completed
+  // D1 write, so allow read-only replay without removing the Redis fence.
+  const readPreCancelTerminal = async (actorKey: string, generationId: string, requestId: string) => {
+    if (!dependencies.executor.readStrictMatchIdentity) return null;
+    try {
+      const durable = await inspectOwnedFinalization(generationId, actorKey);
+      if (durable.kind !== 'terminal') return null;
+      const record = durable.terminal;
+      if (record.generationId !== generationId || record.generationRequestId !== requestId || !record.payloadHash) return null;
+      const match = await dependencies.executor.readStrictMatchIdentity(generationId);
+      if (match && (match.generationId !== generationId || actorKey !== `user:${match.userId}`
+        || match.generationRequestId !== requestId || match.payloadHash !== record.payloadHash)) return null;
+      return record;
+    } catch {
+      return null;
+    }
+  };
+
   const resolveOwnedStateForActor = async (
     actor: ArenaGenerationActor,
     generationId: string,
@@ -1815,6 +1833,11 @@ export const createArenaGenerationService = (
       state = null;
     }
 
+    if (state?.identityCheckPending && state.payloadHash === '__PRE_CANCELLED__'
+      && state.actorKey === actor.actorKey && state.generationId === generationId) {
+      terminalFallback = await readPreCancelTerminal(actor.actorKey, generationId, state.generationRequestId);
+      if (terminalFallback) state = null;
+    }
     if (!state) {
       if (!terminalFallback) {
         const durable = await inspectOwnedFinalization(generationId, actor.actorKey)
@@ -3500,6 +3523,13 @@ export const createArenaGenerationService = (
       }
 
       if (reservation.kind === 'pre-cancel-pending') {
+        const terminal = await readPreCancelTerminal(actor.actorKey, generationId, parsed.generationRequestId);
+        if (terminal && matchesPayloadHash(terminal.payloadHash)) {
+          const fallback = createTerminalFallbackSubscription(terminal);
+          return fallback instanceof Response
+            ? withActorHeaders(fallback, actor)
+            : withActorSubscriptionHeaders(fallback, actor);
+        }
         return jsonResponse({ code: 'GENERATION_RESERVATION_UNAVAILABLE', error: 'Generation cancellation verification pending' }, 503);
       }
       if (reservation.kind === 'conflict' && splitMaterialization) {
