@@ -382,7 +382,7 @@ try {
   const strictStateAfterCancel = await store.readState({ generationId: strictGenerationId, actorKey: strictActorKey });
   if (strictCreated.kind !== 'created' || !strictRunning.owned || strictRunning.cancelRequested
     || strictState?.strictRandomMatch !== true || strictState.status !== 'running'
-    || strictCancel.kind !== 'finalizing' || !strictHeartbeat.owned || strictHeartbeat.cancelRequested
+    || strictCancel.kind !== 'strict-active' || !strictHeartbeat.owned || strictHeartbeat.cancelRequested
     || strictStateAfterCancel?.status !== 'running' || strictStateAfterCancel.cancelRequested) {
     throw new Error('ARENA_REDIS_STRICT_CANCEL_OR_MARKER_FAILED');
   }
@@ -489,7 +489,7 @@ try {
   });
   if (pendingCreated.kind !== 'created' || !pendingRaw || pendingState?.identityCheckPending !== true
     || pendingWrongToken.owned || pendingExpired.owned || pendingStart.owned
-    || pendingCancel.kind !== 'finalizing' || pendingReaper.kind !== 'not-expired'
+    || pendingCancel.kind !== 'strict-active' || pendingReaper.kind !== 'not-expired'
     || pendingTerminal.owned || pendingTerminal.applied || await cleanup.get(pendingStateKey) !== pendingRaw) {
     throw new Error('ARENA_REDIS_IDENTITY_PENDING_FENCE_FAILED');
   }
@@ -555,6 +555,104 @@ try {
   if (!pendingReleased.released || await store.readState({ generationId: pendingReleaseId, actorKey: strictActorKey }) !== null) {
     throw new Error('ARENA_REDIS_IDENTITY_PENDING_RELEASE_FAILED');
   }
+  // Pre-cancel stays provisional until its owner has verified durable identity.
+  for (const reason of ['user', 'content_policy'] as const) {
+    const id = `generation-guarded-cancel-${reason}-${token}`;
+    const requestId = `request-guarded-cancel-${reason}-${token}`;
+    const cancelToken = `producer-guarded-cancel-${reason}-${token}`;
+    const stateKey = `mahoshojo:gen:v1:${id}:state`;
+    const eventsKey = `mahoshojo:gen:v1:${id}:events`;
+    const pending = await store.requestCancel({
+      generationId: id, actorKey: strictActorKey, reason, now, preCancelRequestId: requestId,
+      preCancelCheck: { producerToken: cancelToken, leaseExpiresAt },
+    });
+    const before = await cleanup.get(stateKey);
+    const pendingState = await store.readState({ generationId: id, actorKey: strictActorKey });
+    const pendingIdentityKey = before ? JSON.parse(before).reservationKey as string : '';
+    const pendingIdentity = pendingIdentityKey ? await cleanup.get(pendingIdentityKey) : null;
+    const genericConfirmation = await store.confirmIdentity!({ generationId: id, producerToken: cancelToken, now });
+    const pendingPost = await writerStore.reserve({
+      generationId: id, generationRequestId: requestId, actorKey: strictActorKey,
+      payloadHash: 'synthetic-guarded-payload', producerToken: `producer-post-${reason}-${token}`,
+      now, leaseExpiresAt, identityCheckPending: true,
+    });
+    const wrongOwner = await store.confirmPreCancel!({ generationId: id, actorKey: 'user:other', producerToken: cancelToken, now });
+    const wrongToken = await store.confirmPreCancel!({ generationId: id, actorKey: strictActorKey, producerToken: `wrong-${token}`, now });
+    const expired = await store.confirmPreCancel!({ generationId: id, actorKey: strictActorKey, producerToken: cancelToken, now: leaseExpiresAt });
+    if (pending.kind !== 'pre-cancel-pending' || !before || !pendingIdentity
+      || pendingState?.identityCheckPending !== true || pendingState.status !== 'reserved' || pendingState.terminal !== null
+      || genericConfirmation.owned || pendingPost.kind !== 'pre-cancel-pending'
+      || wrongOwner.owned || wrongToken.owned || expired.owned || await cleanup.exists(eventsKey)
+      || await cleanup.get(stateKey) !== before || await cleanup.get(pendingIdentityKey) !== pendingIdentity) {
+      throw new Error('ARENA_REDIS_PRE_CANCEL_PENDING_FAILED');
+    }
+    const confirmed = await store.confirmPreCancel!({ generationId: id, actorKey: strictActorKey, producerToken: cancelToken, now });
+    const repeated = await store.confirmPreCancel!({ generationId: id, actorKey: strictActorKey, producerToken: cancelToken, now });
+    const terminalState = await store.readState({ generationId: id, actorKey: strictActorKey });
+    const event = terminalState?.lastEventId ? await store.readEvent({ generationId: id, eventId: terminalState.lastEventId }) : null;
+    const eventData = event?.data as { status?: unknown; code?: unknown } | undefined;
+    const expectedCode = reason === 'user' ? 'USER_CANCELLED' : 'CONTENT_POLICY_CANCELLED';
+    const latePost = await writerStore.reserve({
+      generationId: id, generationRequestId: requestId, actorKey: strictActorKey,
+      payloadHash: 'synthetic-guarded-payload', producerToken: `producer-post-${reason}-${token}`,
+      now, leaseExpiresAt, identityCheckPending: true,
+    });
+    if (!confirmed.owned || confirmed.cancelReason !== reason || repeated.owned
+      || terminalState?.status !== 'cancelled' || terminalState.identityCheckPending !== undefined
+      || terminalState.terminal?.code !== expectedCode || event?.type !== 'done' || eventData?.status !== 'cancelled'
+      || eventData.code !== expectedCode || latePost.kind !== 'reused' || latePost.generationId !== id) {
+      throw new Error('ARENA_REDIS_PRE_CANCEL_CONFIRM_FAILED');
+    }
+  }
+
+  // Existing identity or orphan replay data is evidence of uncertainty, not
+  // permission to overwrite a possibly active generation with a tombstone.
+  const remnantId = `generation-guarded-remnant-${token}`;
+  const remnantRequestId = `request-guarded-remnant-${token}`;
+  await store.reserve({
+    generationId: remnantId, generationRequestId: remnantRequestId, actorKey: strictActorKey,
+    payloadHash: 'synthetic-remnant-payload', producerToken: `producer-remnant-${token}`, now, leaseExpiresAt,
+  });
+  const remnantStateKey = `mahoshojo:gen:v1:${remnantId}:state`;
+  const remnantRaw = await cleanup.get(remnantStateKey);
+  if (!remnantRaw) throw new Error('ARENA_REDIS_PRE_CANCEL_REMNANT_FIXTURE_MISSING');
+  const remnantIdentityKey = JSON.parse(remnantRaw).reservationKey as string;
+  const remnantIdentity = await cleanup.get(remnantIdentityKey);
+  await cleanup.unlink(remnantStateKey);
+  const remnantCancel = await store.requestCancel({
+    generationId: remnantId, actorKey: strictActorKey, reason: 'user', now, preCancelRequestId: remnantRequestId,
+    preCancelCheck: { producerToken: `producer-remnant-cancel-${token}`, leaseExpiresAt },
+  });
+  if (remnantCancel.kind !== 'not-found' || await cleanup.get(remnantIdentityKey) !== remnantIdentity
+    || await cleanup.exists(remnantStateKey)) throw new Error('ARENA_REDIS_PRE_CANCEL_REMNANT_OVERWRITTEN');
+  for (const orphan of ['events', 'snapshot'] as const) {
+    const id = `generation-guarded-orphan-${orphan}-${token}`;
+    const orphanKey = `mahoshojo:gen:v1:${id}:${orphan}`;
+    if (orphan === 'events') await cleanup.xAdd(orphanKey, '*', { type: 'synthetic', data: '{}' });
+    else await cleanup.set(orphanKey, 'synthetic snapshot', { PX: 60_000 });
+    await cleanup.pExpire(orphanKey, 60_000);
+    const result = await store.requestCancel({
+      generationId: id, actorKey: strictActorKey, reason: 'user', now,
+      preCancelRequestId: `request-guarded-orphan-${orphan}-${token}`,
+      preCancelCheck: { producerToken: `producer-orphan-${orphan}-${token}`, leaseExpiresAt },
+    });
+    if (result.kind !== 'not-found' || !await cleanup.exists(orphanKey)
+      || await cleanup.exists(`mahoshojo:gen:v1:${id}:state`)) throw new Error('ARENA_REDIS_PRE_CANCEL_ORPHAN_OVERWRITTEN');
+  }
+
+  const raceId = `generation-guarded-race-${token}`;
+  const raceRequestId = `request-guarded-race-${token}`;
+  const race = await Promise.all([
+    store.requestCancel({ generationId: raceId, actorKey: strictActorKey, reason: 'user', now,
+      preCancelRequestId: raceRequestId, preCancelCheck: { producerToken: `producer-cancel-race-${token}`, leaseExpiresAt } }),
+    writerStore.reserve({ generationId: raceId, generationRequestId: raceRequestId, actorKey: strictActorKey,
+      payloadHash: 'synthetic-race-payload', producerToken: `producer-post-race-${token}`, now, leaseExpiresAt, identityCheckPending: true }),
+  ]);
+  if (!((race[0].kind === 'pre-cancel-pending' && race[1].kind === 'pre-cancel-pending')
+    || (race[0].kind === 'strict-active' && race[1].kind === 'created'))) {
+    throw new Error('ARENA_REDIS_PRE_CANCEL_RACE_FAILED');
+  }
+
   console.info(JSON.stringify({
     arenaRedis: true,
     reservation: true,
@@ -578,6 +676,8 @@ try {
     identityPendingFence: true,
     identityConfirmCas: true,
     identityPendingRelease: true,
+    guardedPreCancelCas: true,
+    guardedPreCancelRace: true,
     streamMissing: true,
     terminalTtl: true,
   }));

@@ -420,7 +420,8 @@ describe('Arena generation lifecycle service', () => {
       const { createMemoryGenerationReplayStore } = await import('../src/arena-generation/memory-replay-store');
       const memory = createMemoryGenerationReplayStore();
       const requestCancel = vi.fn(memory.requestCancel);
-      const store: GenerationReplayStore = { ...memory, requestCancel };
+      const confirmPreCancel = vi.fn(memory.confirmPreCancel!);
+      const store: GenerationReplayStore = { ...memory, requestCancel, confirmPreCancel };
       const execute = vi.fn(async () => ({ status: 'completed' as const }));
       const readStrictMatchIdentity = vi.fn(async () => {
         if (input.identityError) throw new Error('D1 unavailable');
@@ -446,7 +447,7 @@ describe('Arena generation lifecycle service', () => {
         method: 'DELETE', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ generationRequestId: 'request-1', reason: 'user' }),
       });
-      return { memory, requestCancel, execute, readStrictMatchIdentity, terminalStore, service, request };
+      return { memory, requestCancel, confirmPreCancel, execute, readStrictMatchIdentity, terminalStore, service, request };
     };
 
     test.each(['not-found', 'pending', 'error'] as const)(
@@ -458,8 +459,11 @@ describe('Arena generation lifecycle service', () => {
         expect(body).toMatchObject({ code: 'STRICT_MATCH_ACTIVE', generationId: 'generation-1', cancelled: false });
         expect(body).not.toHaveProperty('status');
         expect(testCase.readStrictMatchIdentity).toHaveBeenCalledWith('generation-1');
-        expect(testCase.requestCancel).not.toHaveBeenCalled();
-        expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toBeNull();
+        expect(testCase.requestCancel).toHaveBeenCalledOnce();
+        expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+        expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+          identityCheckPending: true, status: 'reserved', terminal: null, cancelRequested: false,
+        });
         expect(testCase.execute).not.toHaveBeenCalled();
       },
     );
@@ -469,8 +473,11 @@ describe('Arena generation lifecycle service', () => {
       const response = await testCase.service.cancelRequest(testCase.request());
       expect(response.status).toBe(503);
       expect(await response.json()).toMatchObject({ code: 'GENERATION_STATE_UNAVAILABLE' });
-      expect(testCase.requestCancel).not.toHaveBeenCalled();
-      expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toBeNull();
+      expect(testCase.requestCancel).toHaveBeenCalledOnce();
+      expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+      expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+        identityCheckPending: true, status: 'reserved', terminal: null, cancelRequested: false,
+      });
       expect(testCase.execute).not.toHaveBeenCalled();
     });
 
@@ -478,11 +485,216 @@ describe('Arena generation lifecycle service', () => {
       const testCase = await setup({ noMatch: true });
       const response = await testCase.service.cancelRequest(testCase.request());
       expect(response.status).toBe(202);
-      expect(await response.json()).toMatchObject({ generationId: 'generation-1', status: 'cancelling', cancelled: true });
+      expect(await response.json()).toMatchObject({ generationId: 'generation-1', status: 'cancelled', cancelled: true });
       expect(testCase.requestCancel).toHaveBeenCalledOnce();
+      expect(testCase.confirmPreCancel).toHaveBeenCalledOnce();
       expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
         generationRequestId: 'request-1', status: 'cancelled', cancelRequested: true,
       });
+    });
+  });
+
+  describe('two-phase pre-cancel verification', () => {
+    const setup = async () => {
+      const { createMemoryGenerationReplayStore } = await import('../src/arena-generation/memory-replay-store');
+      const clock = { now: new Date('2026-08-25T04:00:00.000Z') };
+      const memory = createMemoryGenerationReplayStore({ now: () => clock.now.getTime() });
+      const trace: string[] = [];
+      const identity = vi.fn<NonNullable<ArenaGenerationExecutor['readStrictMatchIdentity']>>(async () => null);
+      const terminal = vi.fn<NonNullable<ArenaGenerationTerminalStore['inspectOwnedFinalization']>>(async () => ({ kind: 'not-found' }));
+      const requestCancel = vi.fn<GenerationReplayStore['requestCancel']>(async (input) => {
+        trace.push('requestCancel');
+        return memory.requestCancel(input);
+      });
+      const confirmPreCancel = vi.fn<NonNullable<GenerationReplayStore['confirmPreCancel']>>(async (input) => {
+        trace.push('confirm');
+        return memory.confirmPreCancel!(input);
+      });
+      const execute = vi.fn<ArenaGenerationExecutor['execute']>(async () => ({ status: 'completed' }));
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => null),
+        inspectOwnedFinalization: async (input) => { trace.push('terminal'); return terminal(input); },
+      };
+      const store: GenerationReplayStore = { ...memory, requestCancel, confirmPreCancel };
+      const service = createArenaGenerationService({
+        store,
+        executor: {
+          execute, finishStrictMatch: vi.fn(async () => true), readActiveStrictMatch: vi.fn(async () => null),
+          readStrictMatchIdentity: async (generationId) => { trace.push('identity'); return identity(generationId); },
+        },
+        terminalStore,
+        resolveActor: async () => ({ actorKey: 'user:42' }),
+        deriveGenerationId: async () => 'generation-1',
+        now: () => clock.now,
+        hashPayload: async (payload) => `hash:${JSON.stringify(payload)}`,
+        leaseDurationMs: 1000,
+        replayPollMs: 1,
+      });
+      const request = () => new Request('https://example.test/api/arena/generate-stream', {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ generationRequestId: 'request-1', reason: 'user' }),
+      });
+      return { clock, memory, trace, identity, terminal, requestCancel, confirmPreCancel, execute, service, request };
+    };
+
+    test('keeps pending cancellation invisible until D1 recheck and CAS, then blocks late POST', async () => {
+      const testCase = await setup();
+      let unblock!: () => void;
+      let announce!: () => void;
+      const gate = new Promise<void>((resolve) => { unblock = resolve; });
+      const waiting = new Promise<void>((resolve) => { announce = resolve; });
+      testCase.identity.mockImplementationOnce(async () => { announce(); await gate; return null; });
+      const cancelPromise = testCase.service.cancelRequest(testCase.request());
+      await waiting;
+
+      expect(testCase.requestCancel).toHaveBeenCalledWith(expect.objectContaining({
+        preCancelRequestId: 'request-1', preCancelCheck: expect.objectContaining({ producerToken: expect.any(String), leaseExpiresAt: expect.any(String) }),
+      }));
+      expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+        identityCheckPending: true, status: 'reserved', terminal: null, cancelRequested: false,
+      });
+      const status = await testCase.service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(status.status).toBe(503);
+      const concurrentPost = await testCase.service.create(createRequest('request-1'));
+      expect(concurrentPost.status).toBe(503);
+      expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+
+      unblock();
+      const cancelled = await cancelPromise;
+      expect(cancelled.status).toBe(202);
+      expect(await cancelled.json()).toMatchObject({ generationId: 'generation-1', status: 'cancelled', cancelled: true });
+      expect(testCase.confirmPreCancel).toHaveBeenCalledOnce();
+      expect(testCase.trace.filter((step) => ['identity', 'requestCancel', 'terminal', 'confirm'].includes(step)).slice(0, 4))
+        .toEqual(['requestCancel', 'identity', 'terminal', 'confirm']);
+      const latePost = await testCase.service.create(createRequest('request-1'));
+      expect(latePost.status).toBe(200);
+      expect(await latePost.text()).toContain('"status":"cancelled"');
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+
+    test.each(['strict locked', 'old strict identity', 'match unavailable', 'terminal pending', 'terminal unavailable'])(
+      'does not confirm cancellation when %s is discovered after the pending write', async (failure) => {
+        const testCase = await setup();
+        if (failure === 'strict locked') testCase.identity.mockResolvedValueOnce(lostStrictIdentity());
+        if (failure === 'old strict identity') testCase.identity.mockResolvedValueOnce(lostStrictIdentity({ status: 'finished' }));
+        if (failure === 'match unavailable') testCase.identity.mockRejectedValueOnce(new Error('D1 unavailable'));
+        if (failure === 'terminal pending') testCase.terminal.mockResolvedValueOnce({ kind: 'pending', payloadHash: null });
+        if (failure === 'terminal unavailable') testCase.terminal.mockRejectedValueOnce(new Error('D1 unavailable'));
+
+        const response = await testCase.service.cancelRequest(testCase.request());
+        expect([409, 503]).toContain(response.status);
+        const body = await response.json();
+        expect(body.cancelled).not.toBe(true);
+        expect(body.status).not.toBe('finalizing');
+        expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+        expect(testCase.execute).not.toHaveBeenCalled();
+        expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+          identityCheckPending: true, status: 'reserved', terminal: null,
+        });
+      },
+    );
+
+    test.each(['wrong token', 'expired lease', 'unknown outcome'])(
+      'does not report accepted cancellation after %s confirmation', async (failure) => {
+        const testCase = await setup();
+        if (failure === 'wrong token') testCase.confirmPreCancel.mockImplementation(async (input) => testCase.memory.confirmPreCancel!({ ...input, producerToken: 'wrong-token' }));
+        if (failure === 'unknown outcome') testCase.confirmPreCancel.mockRejectedValue(new Error('Redis confirmation outcome unknown'));
+        if (failure === 'expired lease') testCase.terminal.mockImplementationOnce(async () => {
+          testCase.clock.now = new Date('2026-08-25T04:01:00.000Z');
+          return { kind: 'not-found' };
+        });
+
+        const response = await testCase.service.cancelRequest(testCase.request());
+        expect(response.status).toBe(503);
+        const body = await response.json();
+        expect(body.cancelled).not.toBe(true);
+        expect(testCase.confirmPreCancel).toHaveBeenCalledOnce();
+        expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+          identityCheckPending: true, status: 'reserved', terminal: null,
+        });
+        expect(testCase.execute).not.toHaveBeenCalled();
+      },
+    );
+
+    test('returns the actual completed status without confirming a new pre-cancel', async () => {
+      const testCase = await setup();
+      await testCase.memory.reserve({
+        actorKey: 'user:42', generationId: 'generation-1', generationRequestId: 'request-1',
+        payloadHash: strictRequestHash, strictRandomMatch: true, producerToken: 'producer-token',
+        now: '2026-08-25T04:00:00.000Z', leaseExpiresAt: '2026-08-25T04:01:00.000Z',
+      });
+      await testCase.memory.markTerminal({
+        generationId: 'generation-1', producerToken: 'producer-token',
+        terminal: { status: 'completed', resultRef: 'r2:finished' },
+        terminalEvent: { type: 'done', data: { ok: true, status: 'completed', resultRef: 'r2:finished' } },
+        clearTerminalSnapshot: true,
+        now: '2026-08-25T04:00:00.000Z',
+      });
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ generationId: 'generation-1', status: 'completed', cancelled: false });
+      expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+      expect(testCase.requestCancel).toHaveBeenCalledOnce();
+      expect(testCase.identity).not.toHaveBeenCalled();
+    });
+
+    test('returns a matching durable terminal when Redis has no prior state', async () => {
+      const testCase = await setup();
+      const terminal: ArenaGenerationTerminalRecord = {
+        generationId: 'generation-1', generationRequestId: 'request-1', status: 'completed',
+        updatedAt: '2026-08-25T03:00:00.000Z', resultRef: 'r2:finished', markdown: 'done', reasoning: '',
+        payloadHash: 'hash:{"value":"same"}', contentAvailable: true,
+      };
+      testCase.terminal.mockResolvedValue({ kind: 'terminal', terminal });
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ generationId: 'generation-1', status: 'completed', cancelled: false });
+      expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+      expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+        identityCheckPending: true, status: 'reserved', terminal: null,
+      });
+    });
+
+    test('still cancels an active ordinary producer when D1 is unavailable', async () => {
+      const testCase = await setup();
+      let finish!: (_value: Awaited<ReturnType<ArenaGenerationExecutor['execute']>>) => void;
+      let signal: AbortSignal | undefined;
+      const pending = new Promise<Awaited<ReturnType<ArenaGenerationExecutor['execute']>>>((resolve) => { finish = resolve; });
+      testCase.execute.mockImplementation(async (input) => { signal = input.signal; return pending; });
+      const stream = await testCase.service.create(createRequest('request-1'));
+      expect(stream.status).toBe(200);
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      testCase.identity.mockRejectedValue(new Error('D1 unavailable'));
+      const identityReads = testCase.identity.mock.calls.length;
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({ generationId: 'generation-1', status: 'cancelling', cancelled: true });
+      expect(testCase.identity).toHaveBeenCalledTimes(identityReads);
+      expect(signal?.aborted).toBe(true);
+      finish({ status: 'cancelled', code: 'USER_CANCELLED' });
+      await stream.body?.cancel();
+    });
+
+    test.each([true, false])('does not abort a live strict producer (D1 match visible=%s)', async (visible) => {
+      const testCase = await setup();
+      let finish!: (_value: Awaited<ReturnType<ArenaGenerationExecutor['execute']>>) => void;
+      let signal: AbortSignal | undefined;
+      const pending = new Promise<Awaited<ReturnType<ArenaGenerationExecutor['execute']>>>((resolve) => { finish = resolve; });
+      testCase.execute.mockImplementation(async (input) => { signal = input.signal; return pending; });
+      const stream = await testCase.service.create(createStrictRequest('request-1'));
+      expect(stream.status).toBe(200);
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      testCase.identity.mockResolvedValue(visible ? lostStrictIdentity() : null);
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect([409, 503]).toContain(response.status);
+      const body = await response.json();
+      expect(body.status).not.toBe('finalizing');
+      expect(body.cancelled).not.toBe(true);
+      expect(signal?.aborted).toBe(false);
+      finish({ status: 'failed', code: 'GENERATION_FAILED' });
+      await stream.body?.cancel();
     });
   });
 
@@ -621,7 +833,8 @@ describe('Arena generation lifecycle service', () => {
       if (stateVariant === 'strict-hash') { state.identityCheckPending = false; state.payloadHash = strictRequestHash; }
       const status = await testCase.service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
       expect(status.status).toBe(503);
-      expect(await status.json()).toMatchObject({ code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING' });
+      expect(await status.json()).toMatchObject({ code: stateVariant === 'ordinary'
+        ? 'GENERATION_STATE_UNAVAILABLE' : 'GENERATION_TERMINAL_RECONCILIATION_PENDING' });
       expect(testCase.readStrictMatchIdentity).toHaveBeenCalledTimes(stateVariant === 'ordinary' ? 1 : 2);
       expect(testCase.terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
       expect(testCase.store.markTerminalCalls).toBe(0);

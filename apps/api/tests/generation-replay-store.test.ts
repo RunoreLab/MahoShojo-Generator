@@ -195,6 +195,65 @@ describe('RedisGenerationReplayStore', () => {
     })).rejects.toThrow('REDIS_GENERATION_IDENTITY_CONFIRM_INVALID');
   });
 
+  it.each(['user', 'content_policy'] as const)('stages a guarded pre-cancel without a terminal for %s', async (reason) => {
+    const client = createClient();
+    client.command.mockResolvedValue('pre-cancel-pending');
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+    const pendingToken = 'pending-cancel-token';
+    await expect(store.requestCancel({
+      generationId: reserveInput.generationId, actorKey: reserveInput.actorKey,
+      preCancelRequestId: reserveInput.generationRequestId, reason, now: reserveInput.now,
+      preCancelCheck: { producerToken: pendingToken, leaseExpiresAt: reserveInput.leaseExpiresAt },
+    })).resolves.toEqual({ kind: 'pre-cancel-pending' });
+    const [script, args] = client.command.mock.calls[0]!;
+    expect(script).toContain('GEN_CANCEL_V1');
+    expect(args.arguments).toHaveLength(13);
+    expect(args.arguments[11]).toBe('1');
+    expect(args.arguments[12]).toBe('60000');
+    expect(JSON.parse(args.arguments[7]!)).toMatchObject({
+      generationId: reserveInput.generationId, payloadHash: '__PRE_CANCELLED__', preCancelled: true,
+    });
+    expect(JSON.parse(args.arguments[8]!)).toMatchObject({
+      generationId: reserveInput.generationId, generationRequestId: reserveInput.generationRequestId,
+      payloadHash: '__PRE_CANCELLED__', producerToken: pendingToken, identityCheckPending: true,
+      status: 'reserved', terminal: null, cancelRequested: true, cancelReason: reason,
+      leaseExpiresAt: reserveInput.leaseExpiresAt,
+    });
+  });
+
+  it('does not consume a pre-cancel while its identity check is pending', async () => {
+    const client = createClient();
+    client.command.mockResolvedValue(['pre-cancel-pending', '', '', '']);
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+    await expect(store.reserve(reserveInput)).resolves.toEqual({ kind: 'pre-cancel-pending' });
+  });
+
+  it.each(['user', 'content_policy'] as const)('confirms a pre-cancel with the frozen %s reason', async (reason) => {
+    const client = createClient();
+    client.command.mockResolvedValue([1, reason]);
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+    await expect(store.confirmPreCancel!({
+      generationId: reserveInput.generationId, actorKey: reserveInput.actorKey,
+      producerToken: 'pending-cancel-token', now: reserveInput.now,
+    })).resolves.toEqual({ owned: true, cancelReason: reason });
+    const [script, args] = client.command.mock.calls[0]!;
+    expect(script).toContain('GEN_CONFIRM_PRE_CANCEL_V1');
+    expect(args.arguments).toEqual([
+      createHash('sha256').update(reserveInput.actorKey).digest('hex').slice(0, 32),
+      'pending-cancel-token', reserveInput.now, reserveInput.generationId, '2700000',
+    ]);
+  });
+
+  it('rejects stale pre-cancel confirmation and malformed results', async () => {
+    const client = createClient();
+    client.command.mockResolvedValueOnce([0, '']).mockResolvedValueOnce([1, 'unexpected']);
+    const store = createRedisGenerationReplayStore({ getClient: () => client });
+    const input = { generationId: reserveInput.generationId, actorKey: reserveInput.actorKey,
+      producerToken: 'pending-cancel-token', now: reserveInput.now };
+    await expect(store.confirmPreCancel!(input)).resolves.toEqual({ owned: false });
+    await expect(store.confirmPreCancel!(input)).rejects.toThrow('REDIS_GENERATION_PRE_CANCEL_CONFIRM_INVALID');
+  });
+
   it('共用 Redis 时给 generation replay key 增加环境前缀', async () => {
     const client = createClient();
     vi.mocked(client.command).mockResolvedValue([

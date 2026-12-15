@@ -1300,7 +1300,7 @@ export const createNodeArenaGenerationTerminalStore = (
     actorKey: string;
   }) {
     const client = options.getD1Client();
-    if (!client) return { kind: 'not-found' as const };
+    if (!client) throw new Error('ARENA_D1_UNAVAILABLE');
     const row = await readStoredTerminalRow(client, input.generationId);
     if (!row) return { kind: 'not-found' as const };
     const extra = parseExtra(row.extra_json);

@@ -177,6 +177,7 @@ export type StrictMatchIdentity = {
 
 export interface GenerationReplayStore {
   confirmIdentity?(_input: { generationId: string; producerToken: string; now: string }): Promise<{ owned: boolean }>;
+  confirmPreCancel?(_input: { generationId: string; actorKey: string; producerToken: string; now: string }): Promise<{ owned: boolean; cancelReason?: GenerationCancelReason }>;
   reserve(_input: {
     roomAdmission?: RoomGenerationAdmission;
     producerTokenDigest?: string;
@@ -207,6 +208,7 @@ export interface GenerationReplayStore {
       preparationVersion?: string | null;
     }
     | { kind: 'conflict' }
+    | { kind: 'pre-cancel-pending' }
   >;
   markRunning(_input: {
     roomAdmission?: RoomGenerationAdmission;
@@ -320,11 +322,14 @@ export interface GenerationReplayStore {
     reason: GenerationCancelReason;
     now: string;
     preCancelRequestId?: string;
+    preCancelCheck?: { producerToken: string; leaseExpiresAt: string };
     roomAdmission?: RoomGenerationAdmission;
     producerTokenDigest?: string | null;
   }): Promise<
     | { kind: 'accepted'; cancelReason: GenerationCancelReason; previousStatus?: 'reserved' | 'running' }
     | { kind: 'finalizing' }
+    | { kind: 'strict-active' }
+    | { kind: 'pre-cancel-pending' }
     | { kind: 'terminal'; status: GenerationTerminal['status'] }
     | { kind: 'forbidden' }
     | { kind: 'not-found' }
@@ -1871,6 +1876,9 @@ export const createArenaGenerationService = (
     if (state.actorKey !== actor.actorKey || state.generationId !== generationId) {
       return jsonResponse({ code: 'GENERATION_NOT_FOUND', error: 'Generation not found' }, 404);
     }
+    if (state.identityCheckPending === true) {
+      return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation identity verification pending' }, 503);
+    }
     if (state.terminal && !terminalFallback && !await hasExactTerminalStateEvidence(state)) {
       return jsonResponse({
         code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING',
@@ -3043,6 +3051,9 @@ export const createArenaGenerationService = (
         reason: input.reason,
         now: dependencies.now().toISOString(),
       });
+      if (result.kind === 'strict-active' || result.kind === 'pre-cancel-pending') {
+        return { kind: 'forbidden' };
+      }
       if (result.kind === 'accepted') {
         const producer = activeProducers.get(input.generationId);
         if (producer && !producer.controller.signal.aborted) {
@@ -3488,6 +3499,9 @@ export const createArenaGenerationService = (
         }, 503);
       }
 
+      if (reservation.kind === 'pre-cancel-pending') {
+        return jsonResponse({ code: 'GENERATION_RESERVATION_UNAVAILABLE', error: 'Generation cancellation verification pending' }, 503);
+      }
       if (reservation.kind === 'conflict' && splitMaterialization) {
         try {
           const legacyState = await dependencies.store.readState({
@@ -3829,33 +3843,12 @@ export const createArenaGenerationService = (
         actorKey: actor.actorKey,
         generationRequestId,
       });
-      if (dependencies.executor.readStrictMatchIdentity) {
-        let match: StrictMatchIdentity | null;
-        try {
-          match = await dependencies.executor.readStrictMatchIdentity(generationId);
-        } catch {
-          return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
-        }
-        if (match) {
-          if (match.generationId !== generationId || actor.actorKey !== `user:${match.userId}`
-            || match.generationRequestId !== generationRequestId || !match.payloadHash) {
-            return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
-          }
-          const durable = await inspectOwnedFinalization(generationId, actor.actorKey)
-            .catch(() => ({ kind: 'not-found' as const }));
-          if (durable.kind === 'terminal' && terminalRecordMatchesIdentity({
-            record: durable.terminal, generationId, generationRequestId, acceptedPayloadHashes: [match.payloadHash],
-          })) {
-            return withActorHeaders(jsonResponse({ generationId, status: durable.terminal.status,
-              cancelled: durable.terminal.status === 'cancelled' }, 200), actor);
-          }
-          // A locked strict generation may still be consuming the Provider.
-          // Do not label it finalizing: older Web clients treat that as proof
-          // that the upstream work has already stopped.
-          return withActorHeaders(jsonResponse({ code: 'STRICT_MATCH_ACTIVE', generationId,
-            cancelled: false }, 503), actor);
-        }
+      const guardedPreCancel = Boolean(dependencies.executor.readStrictMatchIdentity)
+        && !actor.actorKey.startsWith('pvp-room:');
+      if (guardedPreCancel && (!dependencies.store.confirmPreCancel || !dependencies.terminalStore)) {
+        return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
       }
+      const preCancelToken = guardedPreCancel ? (dependencies.createProducerToken?.() ?? crypto.randomUUID()) : null;
       let result: Awaited<ReturnType<GenerationReplayStore['requestCancel']>>;
       try {
         result = await dependencies.store.requestCancel({
@@ -3864,6 +3857,8 @@ export const createArenaGenerationService = (
           reason: cancelReason,
           now: dependencies.now().toISOString(),
           ...(!actor.actorKey.startsWith('pvp-room:') ? { preCancelRequestId: generationRequestId } : {}),
+          ...(preCancelToken ? { preCancelCheck: { producerToken: preCancelToken,
+            leaseExpiresAt: addLeaseDuration(dependencies.now(), leaseDurationMs) } } : {}),
         });
       } catch {
         const durable = await inspectOwnedFinalization(generationId, actor.actorKey)
@@ -3896,6 +3891,39 @@ export const createArenaGenerationService = (
           code: 'GENERATION_STATE_UNAVAILABLE',
           error: 'Generation state unavailable',
         }, 503);
+      }
+      if (result.kind === 'pre-cancel-pending') {
+        if (!preCancelToken || !dependencies.executor.readStrictMatchIdentity || !dependencies.store.confirmPreCancel) {
+          return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+        }
+        try {
+          const match = await dependencies.executor.readStrictMatchIdentity(generationId);
+          if (match) return jsonResponse({ code: 'STRICT_MATCH_ACTIVE', generationId, cancelled: false }, 503);
+          const durable = await inspectOwnedFinalization(generationId, actor.actorKey);
+          if (durable.kind === 'pending') return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation finalization pending' }, 503);
+          if (durable.kind === 'terminal') {
+            if (durable.terminal.generationId !== generationId || durable.terminal.generationRequestId !== generationRequestId) {
+              return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+            }
+            return withActorHeaders(jsonResponse({ generationId, status: durable.terminal.status,
+              cancelled: durable.terminal.status === 'cancelled' }, 200), actor);
+          }
+          const confirmed = await dependencies.store.confirmPreCancel({
+            generationId, actorKey: actor.actorKey, producerToken: preCancelToken, now: dependencies.now().toISOString(),
+          });
+          if (!confirmed.owned || !confirmed.cancelReason) {
+            return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation cancellation verification pending' }, 503);
+          }
+          return withActorHeaders(jsonResponse({ generationId, status: 'cancelled', cancelled: true }, 202), actor);
+        } catch {
+          return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+        }
+      }
+      if (result.kind === 'strict-active') {
+        return withActorHeaders(jsonResponse({ code: 'STRICT_MATCH_ACTIVE', generationId, cancelled: false }, 503), actor);
+      }
+      if (result.kind === 'not-found' && guardedPreCancel) {
+        return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
       }
       if (result.kind === 'not-found' || result.kind === 'forbidden') {
         return jsonResponse({ code: 'GENERATION_NOT_FOUND', error: 'Generation not found' }, 404);
@@ -4088,6 +4116,10 @@ export const createArenaGenerationService = (
       });
       if (result.kind === 'not-found' || result.kind === 'forbidden') {
         return jsonResponse({ code: 'GENERATION_NOT_FOUND', error: 'Generation not found' }, 404);
+      }
+      if (result.kind === 'strict-active' || result.kind === 'pre-cancel-pending') {
+        return withActorHeaders(jsonResponse({ code: 'STRICT_MATCH_ACTIVE', generationId: params.generationId,
+          cancelled: false }, 503), owned.actor);
       }
       if (result.kind === 'terminal') {
         observe({

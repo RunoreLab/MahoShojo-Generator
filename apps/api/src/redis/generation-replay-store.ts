@@ -149,17 +149,22 @@ local existing = redis.call('GET', KEYS[1])
 if existing then
   local reservation = cjson.decode(existing)
   if reservation.preCancelled == true and reservation.payloadHash == '__PRE_CANCELLED__' then
+    local rawState = redis.call('GET', KEYS[2])
+    if not rawState then return { 'pre-cancel-pending', '', '', '' } end
+    local state = cjson.decode(rawState)
+    if state.identityCheckPending == true then return { 'pre-cancel-pending', '', '', '' } end
+    if (state.identityCheckPending ~= nil and type(state.identityCheckPending) ~= 'boolean')
+      or state.generationId ~= reservation.generationId or state.payloadHash ~= '__PRE_CANCELLED__'
+      or state.status ~= 'cancelled' or type(state.terminal) ~= 'table' or state.terminal.status ~= 'cancelled' then
+      return { 'conflict', '', '', '' }
+    end
     reservation.payloadHash = ARGV[1]
     reservation.preCancelled = nil
     local reqTtl = redis.call('PTTL', KEYS[1])
     redis.call('SET', KEYS[1], cjson.encode(reservation), 'PX', reqTtl > 0 and reqTtl or ARGV[3])
-    local rawState = redis.call('GET', KEYS[2])
-    if rawState then
-      local state = cjson.decode(rawState)
-      state.payloadHash = ARGV[1]
-      local stateTtl = redis.call('PTTL', KEYS[2])
-      redis.call('SET', KEYS[2], cjson.encode(state), 'PX', stateTtl > 0 and stateTtl or ARGV[3])
-    end
+    state.payloadHash = ARGV[1]
+    local stateTtl = redis.call('PTTL', KEYS[2])
+    redis.call('SET', KEYS[2], cjson.encode(state), 'PX', stateTtl > 0 and stateTtl or ARGV[3])
     return { 'reused', reservation.generationId, '', '' }
   end
   if reservation.payloadHash == ARGV[1] then
@@ -189,12 +194,48 @@ local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
 local state = cjson.decode(raw)
 validateState(state)
-if state.status ~= 'reserved' or state.producerToken ~= ARGV[1] or state.identityCheckPending ~= true then return 0 end
+if state.status ~= 'reserved' or state.producerToken ~= ARGV[1] or state.identityCheckPending ~= true
+  or state.payloadHash == '__PRE_CANCELLED__' then return 0 end
 if state.terminal ~= nil and state.terminal ~= cjson.null then return 0 end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[2] then return 0 end
 state.identityCheckPending = nil
 redis.call('SET', KEYS[1], cjson.encode(state), 'KEEPTTL')
 return 1
+`;
+
+// A pre-cancel admission marker may become a cancelled tombstone only under
+// its original token, actor and still-live lease. This is a single transition:
+// no producer can enter between identity verification and terminal creation.
+const CONFIRM_PRE_CANCEL_SCRIPT = `${STATE_HELPERS}
+-- GEN_CONFIRM_PRE_CANCEL_V1
+local raw = redis.call('GET', KEYS[1])
+if not raw then return { 0, '' } end
+local state = cjson.decode(raw)
+validateState(state)
+if state.actorHash ~= ARGV[1] or state.producerToken ~= ARGV[2] or state.generationId ~= ARGV[4]
+  or state.status ~= 'reserved' or state.identityCheckPending ~= true
+  or state.payloadHash ~= '__PRE_CANCELLED__' or state.cancelRequested ~= true then return { 0, '' } end
+if state.terminal ~= nil and state.terminal ~= cjson.null then return { 0, '' } end
+if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[3] then return { 0, '' } end
+if state.cancelReason ~= 'user' and state.cancelReason ~= 'content_policy' then return { 0, '' } end
+local request = redis.call('GET', KEYS[3])
+if not request then return { 0, '' } end
+local ok, identity = pcall(cjson.decode, request)
+if not ok or type(identity) ~= 'table' or identity.generationId ~= state.generationId
+  or identity.preCancelled ~= true or identity.payloadHash ~= '__PRE_CANCELLED__' then return { 0, '' } end
+local code = state.cancelReason == 'content_policy' and 'CONTENT_POLICY_CANCELLED' or 'USER_CANCELLED'
+local eventId = redis.call('XADD', KEYS[2], '*', 'type', 'done', 'data',
+  cjson.encode({ ok = false, status = 'cancelled', code = code }))
+state.identityCheckPending = nil
+state.status = 'cancelled'
+state.lastEventId = eventId
+state.updatedAt = ARGV[3]
+state.leaseExpiresAt = cjson.null
+state.terminal = { status = 'cancelled', code = code }
+redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[5])
+redis.call('PEXPIRE', KEYS[2], ARGV[5])
+retain(state, ARGV[5])
+return { 1, state.cancelReason }
 `;
 
 // Only the gated path uses Redis wall time. Noncanonical timestamps deny
@@ -535,6 +576,13 @@ ${ROOM_ADMISSION_HELPERS}
 local raw = redis.call('GET', KEYS[1])
 if not raw then
   if ARGV[7] and ARGV[7] ~= '' and not (ARGV[5] and ARGV[5] ~= '') then
+    if ARGV[12] == '1' then
+      if redis.call('EXISTS', KEYS[3]) ~= 0 or redis.call('EXISTS', KEYS[2]) ~= 0
+        or redis.call('EXISTS', KEYS[4]) ~= 0 then return 'not-found' end
+      redis.call('SET', KEYS[3], ARGV[8], 'PX', ARGV[13])
+      redis.call('SET', KEYS[1], ARGV[9], 'PX', ARGV[13])
+      return 'pre-cancel-pending'
+    end
     local existingReq = redis.call('GET', KEYS[3])
     if existingReq then
       local parsedReq = cjson.decode(existingReq)
@@ -559,10 +607,12 @@ if roomCancellation then
   if not decoded or not sameAdmission(state.roomAdmission, admission)
     or (ARGV[6] ~= '' and state.producerTokenDigest ~= ARGV[6]) then return 'forbidden' end
 end
+if state.identityCheckPending == true then return 'strict-active' end
 if state.terminal ~= nil and state.terminal ~= cjson.null then
   return 'terminal:' .. state.terminal.status
 end
-if state.status == 'finalizing' or state.strictRandomMatch == true or state.identityCheckPending == true then return 'finalizing' end
+if state.status == 'finalizing' then return 'finalizing' end
+if state.strictRandomMatch == true then return 'strict-active' end
 if state.cancelRequested == true then
   if state.cancelReason ~= 'content_policy' then state.cancelReason = 'user' end
 else
@@ -635,6 +685,12 @@ const ttlMs = (seconds: number, optionName: string): number => {
   return Math.floor(seconds * 1_000);
 };
 
+const isCanonicalUtcTimestamp = (value: unknown): value is string => {
+  if (typeof value !== 'string') return false;
+  const milliseconds = Date.parse(value);
+  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
+};
+
 const parseReservation = (
   raw: unknown,
 ): Awaited<ReturnType<GenerationReplayStore['reserve']>> => {
@@ -659,6 +715,7 @@ const parseReservation = (
     };
   }
   if (raw[0] === 'conflict') return { kind: 'conflict' };
+  if (raw[0] === 'pre-cancel-pending') return { kind: 'pre-cancel-pending' };
   throw new Error('REDIS_GENERATION_RESERVATION_INVALID');
 };
 
@@ -1108,7 +1165,7 @@ export const createRedisGenerationReplayStore = (
         ],
       });
       const reservation = parseReservation(raw);
-      if (reservation.kind !== 'conflict') rememberIdentity(reservation.generationId, identityKey);
+      if (reservation.kind === 'created' || reservation.kind === 'reused') rememberIdentity(reservation.generationId, identityKey);
       return reservation;
     },
 
@@ -1118,6 +1175,19 @@ export const createRedisGenerationReplayStore = (
       });
       if (result !== 0 && result !== 1) throw new Error('REDIS_GENERATION_IDENTITY_CONFIRM_INVALID');
       return { owned: result === 1 };
+    },
+
+    async confirmPreCancel(input) {
+      const result = await mutate(input.generationId, CONFIRM_PRE_CANCEL_SCRIPT, {
+        arguments: [hashKeyPart(input.actorKey), input.producerToken, input.now, input.generationId, String(terminalTtlMs)],
+      });
+      if (Array.isArray(result) && result.length === 2 && result[0] === 1 && isGenerationCancelReason(result[1])) {
+        return { owned: true, cancelReason: result[1] };
+      }
+      if (Array.isArray(result) && result.length === 2 && result[0] === 0 && result[1] === '') {
+        return { owned: false };
+      }
+      throw new Error('REDIS_GENERATION_PRE_CANCEL_CONFIRM_INVALID');
     },
 
     async markRunning(input) {
@@ -1385,6 +1455,12 @@ export const createRedisGenerationReplayStore = (
       if (!isGenerationCancelReason(input.reason)) {
         throw new Error('REDIS_GENERATION_CANCEL_REASON_INVALID');
       }
+      if (input.preCancelCheck && (!input.preCancelRequestId || input.roomAdmission
+        || typeof input.preCancelCheck.producerToken !== 'string' || !input.preCancelCheck.producerToken.trim()
+        || !isCanonicalUtcTimestamp(input.now) || !isCanonicalUtcTimestamp(input.preCancelCheck.leaseExpiresAt)
+        || Date.parse(input.preCancelCheck.leaseExpiresAt) <= Date.parse(input.now))) {
+        throw new Error('REDIS_GENERATION_PRE_CANCEL_CHECK_INVALID');
+      }
       const actorHash = hashKeyPart(input.actorKey);
       let raw: unknown;
       if (input.preCancelRequestId && !input.roomAdmission) {
@@ -1398,13 +1474,14 @@ export const createRedisGenerationReplayStore = (
           generationRequestId: input.preCancelRequestId,
           payloadHash: PRE_CANCELLED_PAYLOAD_HASH,
           mode: null,
-          producerToken: `pre-cancel:${input.generationId}`,
-          status: 'cancelled',
+          producerToken: input.preCancelCheck?.producerToken ?? `pre-cancel:${input.generationId}`,
+          ...(input.preCancelCheck ? { identityCheckPending: true } : {}),
+          status: input.preCancelCheck ? 'reserved' : 'cancelled',
           lastEventId: null,
           updatedAt: input.now,
-          leaseExpiresAt: null,
+          leaseExpiresAt: input.preCancelCheck?.leaseExpiresAt ?? null,
           snapshot: null,
-          terminal: { status: 'cancelled', code: cancelCode },
+          terminal: input.preCancelCheck ? null : { status: 'cancelled', code: cancelCode },
           intendedTerminal: null,
           cancelRequested: true,
           cancelReason: input.reason,
@@ -1437,9 +1514,14 @@ export const createRedisGenerationReplayStore = (
               JSON.stringify(preCancelState),
               JSON.stringify({ ok: false, status: 'cancelled', code: cancelCode }),
               input.generationId,
+              ...(input.preCancelCheck ? [
+                '1',
+                String(Math.min(activeTtlMs, Date.parse(input.preCancelCheck.leaseExpiresAt) - Date.parse(input.now))),
+              ] : []),
             ],
           });
-          rememberIdentity(input.generationId, identityKey);
+          if (raw === 'not-found' || raw === 'forbidden') identities.delete(input.generationId);
+          else rememberIdentity(input.generationId, identityKey);
         } catch (error) {
           identities.delete(input.generationId);
           throw error;
@@ -1464,6 +1546,8 @@ export const createRedisGenerationReplayStore = (
       if (cancelReason) return { kind: 'accepted', cancelReason };
       if (
         raw === 'finalizing'
+        || raw === 'strict-active'
+        || raw === 'pre-cancel-pending'
         || raw === 'forbidden'
         || raw === 'not-found'
       ) {

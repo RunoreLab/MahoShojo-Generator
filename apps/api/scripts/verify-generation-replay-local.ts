@@ -174,7 +174,8 @@ test('mixed flags reserve one generation for one request', async () => {
   assert.ok(winner);
   for (const result of results) {
     assert.notEqual(result.kind, 'conflict');
-    if (result.kind !== 'conflict') assert.equal(result.generationId, winner.generationId);
+    assert.ok(result.kind === 'created' || result.kind === 'reused');
+    assert.equal(result.generationId, winner.generationId);
   }
   const states = await Promise.all(Array.from({ length: 24 }, (_, index) => client.exists(stateKey(`mixed-${index}`))));
   assert.equal(states.reduce((sum, count) => sum + count, 0), 1);
