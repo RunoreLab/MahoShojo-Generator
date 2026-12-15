@@ -24,7 +24,7 @@ describe('敏感词 browser-safe 子出口', () => {
       logLevel: 'silent',
     });
     const inputs = Object.keys(bundle.metafile!.inputs);
-    expect(inputs.some((input) => input.endsWith('pinyin-pro/dist/index.mjs'))).toBe(true);
+    expect(inputs.some((input) => input.endsWith('pinyin-pro/dist/esm/index.mjs'))).toBe(true);
     expect(inputs.some((input) => input.includes('ToolGood.Words.WordsSearch.mjs'))).toBe(true);
     expect(inputs.join('\n')).not.toMatch(/(?:hosted-runtime|apps\/|node:)/);
     expect(Object.values(bundle.metafile!.outputs).flatMap((output) => output.imports)).toEqual([]);
