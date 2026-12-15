@@ -78,6 +78,61 @@ describe('AIP target identity and migration', () => {
     expect(invoke.mock.calls.map(([command]) => command)).not.toContain('set_provider_secret');
   });
 
+  it('isolates subscription reasoning by connection and model, and revalidates live levels before dispatch', async () => {
+    const data = new Map<string, string>();
+    const first = 'a'.repeat(32);
+    const second = 'b'.repeat(32);
+    let connectionId = first;
+    let levels = ['none', 'low', 'high'];
+    const invoke = vi.fn(async (command: string): Promise<unknown> => {
+      if (command === 'chatgpt_plan_status' || command === 'chatgpt_plan_models') return {
+        supported: true, connected: true, consentRequired: false, connectionId, accountLabel: '账户标记',
+        models: ['__proto__', 'other'].map(id => ({ id, label: '目录专用名称', reasoningLevels: levels })),
+        revocationUnconfirmed: false,
+      };
+      return undefined;
+    });
+    const open = async () => {
+      const store = new DesktopAiConfigStore({ invoke, storage: { getItem: key => data.get(key) ?? null,
+        setItem: (key, value) => { data.set(key, value); }, removeItem: key => { data.delete(key); } } });
+      store.init();
+      await vi.waitFor(() => expect(store.getSnapshot().chatgptOperation).toBeNull());
+      return store;
+    };
+    let store = await open();
+    const current = () => resolveDesktopAiTargetForState(store.getSnapshot()).generationOverrides;
+    store.activateChatgptPlan();
+    store.setChatgptReasoning(first, '__proto__', 'high');
+    expect(current()).toEqual({ thinking: { mode: 'enabled', effort: 'high' } });
+    store.selectChatgptPlanModel('other');
+    expect(current()).toBeUndefined();
+    store.setChatgptReasoning(first, 'other', 'none');
+    expect(current()).toEqual({ thinking: { mode: 'disabled' } });
+    const saved = data.get(DESKTOP_AI_CONFIG_STORAGE_KEY)!;
+    expect(saved).not.toMatch(/账户标记|目录专用名称|reasoningLevels/);
+    expect(() => parseDesktopAiConfigOverlay(saved.replace('"high"', '"invalid"'))).toThrow();
+    store = await open();
+    expect(current()).toEqual({ thinking: { mode: 'disabled' } });
+    store.setChatgptReasoning(first, 'other');
+    expect(current()).toBeUndefined();
+    store.selectChatgptPlanModel('__proto__');
+    const run = vi.fn();
+    await store.withPreparedGeneration(run);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({
+      generationOverrides: { thinking: { mode: 'enabled', effort: 'high' } },
+    }));
+    levels = ['low'];
+    await store.refreshChatgptPlan();
+    expect(current()).toBeUndefined();
+    expect(() => store.setChatgptReasoning(first, '__proto__', 'high')).toThrow();
+    levels = ['low', 'high'];
+    connectionId = second;
+    await store.refreshChatgptPlan();
+    store.activateChatgptPlan();
+    expect(current()).toBeUndefined();
+    expect(() => store.setChatgptReasoning(first, '__proto__', 'low')).toThrow();
+  });
+
   it.each([2, 3, 4])('migrates v%s without rewriting old models, keys or custom Profiles', (version) => {
     const raw = JSON.stringify({ version, selection: { executionPreference: 'server', clientConnectionId: 'legacy' }, hiddenPresetIds: [], generationOverrides: { legacy: { [oldProfile().modelId]: { temperature: 0.2 } } }, ...(version > 2 ? { modelsByProfileId: { legacy: { selectedModelId: oldProfile().modelId, customModelIds: [oldProfile().modelId] } } } : {}) });
     const parsed = parseDesktopAiConfigOverlay(raw);

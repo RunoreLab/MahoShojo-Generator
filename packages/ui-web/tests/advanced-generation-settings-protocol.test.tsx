@@ -83,6 +83,17 @@ describe('模型旁的推理选项', () => {
       .toEqual(['default', 'disabled', 'high']);
   });
 
+  it('仅展示订阅返回的档位，不提供空档开启、温度或输出覆盖', async () => {
+    const onChange = vi.fn();
+    await act(async () => root.render(<AdvancedGenerationSettings thinkingOnly
+      thinkingSupport="supported" thinkingEfforts={[]} canDisableThinking onChange={onChange} />));
+    expect(container.textContent).not.toContain('高级生成设置');
+    const choices = [...container.querySelectorAll<HTMLInputElement>('input[type=radio]')];
+    expect(choices.map(item => item.value)).toEqual(['default', 'disabled']);
+    await act(async () => choices[1]!.click());
+    expect(onChange).toHaveBeenCalledWith({ thinking: { mode: 'disabled' } });
+  });
+
   it('仅支持开关时不发送强度，同一页面的多个模型独立选择', async () => {
     const onChange = vi.fn();
     function Toggle() {

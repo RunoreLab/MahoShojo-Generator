@@ -25,6 +25,8 @@ import {
   type DirectProviderProfileV1,
 } from '@mahoshojo/contracts/provider-profile';
 import {
+  THINKING_EFFORTS,
+  type ThinkingEffort,
   UserGenerationOverridesSchema,
   type UserGenerationOverrides,
 } from '@mahoshojo/ai-core/generation-settings';
@@ -107,9 +109,16 @@ export const listDesktopSystemModelOptions = (): readonly AIModelOption[] =>
 export const isDesktopSystemModelId = (modelId: string): boolean =>
   SYSTEM_PROVIDER_OPTION.models.some((model) => model.value === modelId);
 
+export type ChatgptReasoningLevel = 'none' | ThinkingEffort;
+interface ChatgptReasoningPreference {
+  connectionId: string;
+  levelsByModel: Record<string, ChatgptReasoningLevel>;
+}
+
 /** 持久化 overlay：只含非敏感偏好，secret 永远不进这份文档。 */
 export interface DesktopAiConfigOverlay {
   selection: DesktopAiSelection;
+  chatgptReasoning?: ChatgptReasoningPreference;
   hiddenPresetIds: readonly string[];
   /** profileId → modelId → 覆盖项；嵌套结构，不做字符串复合键（id/modelId 均可含 `:`）。 */
   generationOverrides: Record<string, Record<string, UserGenerationOverrides>>;
@@ -194,6 +203,25 @@ export const parseDesktopAiConfigOverlay = (raw: string): DesktopAiConfigOverlay
   ) {
     throw new Error('AI 配置的隐藏预设列表损坏');
   }
+  // 与 profile 覆盖隔离。只保存选过的档位，不序列化账户资料或模型目录。
+  let chatgptReasoning: ChatgptReasoningPreference | undefined;
+  if (value.chatgptReasoning !== undefined) {
+    const pref = value.chatgptReasoning;
+    if (value.version !== 6 || !isObject(pref) || Object.keys(pref).length !== 2 ||
+        !isObject(pref.levelsByModel) ||
+        !ChatGptPlanTargetSchema.safeParse({ kind: 'chatgpt-plan', connectionId: pref.connectionId }).success) {
+      throw new Error('订阅推理配置损坏');
+    }
+    const levelsByModel = Object.create(null) as Record<string, ChatgptReasoningLevel>;
+    for (const [id, level] of Object.entries(pref.levelsByModel)) {
+      if (!ProviderModelIdSchema.safeParse(id).success || id.trim() !== id ||
+          (level !== 'none' && !THINKING_EFFORTS.some(effort => effort === level))) {
+        throw new Error('订阅推理档位损坏');
+      }
+      levelsByModel[id] = level as ChatgptReasoningLevel;
+    }
+    chatgptReasoning = { connectionId: pref.connectionId as string, levelsByModel };
+  }
   // 字典一律 null-prototype：profileId/modelId 都可能合法地是 "__proto__"
   // 这类标识符，普通对象上的 `record[key] = value` 会走原型 setter 造成污染或
   // 静默丢数据。仓库的 GenerationDefaultKeySchema 已采用同一防动态键原则。
@@ -275,6 +303,7 @@ export const parseDesktopAiConfigOverlay = (raw: string): DesktopAiConfigOverlay
     }
   }
   return {
+    ...(chatgptReasoning ? { chatgptReasoning } : {}),
     selection: { ...selection, clientTarget, serverTarget, clientConnectionId: clientTarget?.kind === 'custom' ? clientTarget.profileId : null },
     presetsByProviderId,
     hiddenPresetIds: value.hiddenPresetIds,
@@ -285,7 +314,7 @@ export const parseDesktopAiConfigOverlay = (raw: string): DesktopAiConfigOverlay
 
 export const serializeDesktopAiConfigOverlay = (overlay: DesktopAiConfigOverlay): string =>
   JSON.stringify({
-    version: overlay.selection.clientTarget?.kind === 'chatgpt-plan' || overlay.selection.chatgptModel ? 6 : 5,
+    version: overlay.selection.clientTarget?.kind === 'chatgpt-plan' || overlay.selection.chatgptModel || overlay.chatgptReasoning ? 6 : 5,
     ...overlay,
     selection: { ...overlay.selection, clientConnectionId: undefined, clientTarget: overlay.selection.clientTarget !== undefined ? overlay.selection.clientTarget : overlay.selection.clientConnectionId ? { kind: 'custom', profileId: overlay.selection.clientConnectionId } : null, serverTarget: overlay.selection.serverTarget ?? { kind: 'system' } },
   });
@@ -345,6 +374,7 @@ interface DesktopAiTargetSnapshot {
   modelsByProfileId: Readonly<Record<string, DesktopProfileModelSelection>>;
   presetsByProviderId: Readonly<Record<string, DesktopPresetSelection>>;
   chatgptPlan: DesktopChatGptStatus | null;
+  chatgptReasoning?: ChatgptReasoningPreference;
 }
 
 export const resolveDesktopAiTargetForState = (
@@ -353,7 +383,7 @@ export const resolveDesktopAiTargetForState = (
   serverPolicy?: 'fixed-default',
 ): ResolvedDesktopAiTarget => resolveDesktopAiTarget(
   selection, state.profiles, state.generationOverrides, state.modelsByProfileId,
-  state.presetsByProviderId, serverPolicy, state.chatgptPlan,
+  state.presetsByProviderId, serverPolicy, state.chatgptPlan, state.chatgptReasoning,
 );
 
 const ownEntry = <T,>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined =>
@@ -367,6 +397,7 @@ export const resolveDesktopAiTarget = (
   presetsByProviderId: Readonly<Record<string, DesktopPresetSelection>> = {},
   serverPolicy?: 'fixed-default',
   chatgpt?: DesktopChatGptStatus | null,
+  chatgptReasoning?: ChatgptReasoningPreference,
 ): ResolvedDesktopAiTarget => {
   // 页面能力投影不改持久偏好，也不解析此通道不使用的悬空连接/预设。
   if (serverPolicy === 'fixed-default' && selection.executionPreference === 'server') {
@@ -381,9 +412,15 @@ export const resolveDesktopAiTarget = (
     const unavailableReason = !connected ? '请在 AI 连接设置中连接或重新选择 ChatGPT 订阅。'
       : models.length === 0 ? '尚未取得 ChatGPT 订阅可用的模型，请在设置中刷新目录。'
       : modelId === null || !models.includes(modelId) ? '请选择当前 ChatGPT 订阅可用的模型。' : null;
+    const level = !unavailableReason && modelId && chatgptReasoning?.connectionId === providerTarget.connectionId
+      ? ownEntry(chatgptReasoning.levelsByModel, modelId) : undefined;
+    const valid = level && chatgpt?.models.find(model => model.id === modelId)?.reasoningLevels?.includes(level);
+    const thinking = valid
+      ? level === 'none' ? { mode: 'disabled' as const } : { mode: 'enabled' as const, effort: level }
+      : undefined;
     return { location: selection.executionPreference, providerTarget, profile: null,
       mode: unavailableReason === null ? 'direct-remote' : null, modelId, availableModelIds: models,
-      generationOverrides: undefined, unavailableReason };
+      generationOverrides: thinking ? { thinking } : undefined, unavailableReason };
   }
   if (providerTarget?.kind === 'preset') {
     const preset = AI_PROVIDER_PRESETS.find((entry) => entry.id === providerTarget.providerId);

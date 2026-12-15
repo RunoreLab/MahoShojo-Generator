@@ -23,6 +23,8 @@ export interface AdvancedGenerationSettingsProps {
   temperatureHint?: string;
   maxOutputTokensHint?: string;
   thinkingHint?: string;
+  /** 只接受目录声明的推理档位，隐藏温度、输出长度和无档位的开启选项。 */
+  thinkingOnly?: boolean;
   /** 当前模型 temperature 上限（由 capability 决定，未提供则不限制）。 */
   temperatureMax?: number;
   /** 当前模型 maxOutputTokens 上限（由 capability 决定，未提供则用全局上限）。 */
@@ -43,6 +45,7 @@ export const AdvancedGenerationSettings = ({
   temperatureHint,
   maxOutputTokensHint,
   thinkingHint,
+  thinkingOnly = false,
   temperatureMax,
   maxOutputTokensMax,
   thinkingSupport = 'unknown',
@@ -89,7 +92,7 @@ export const AdvancedGenerationSettings = ({
     { label: '跟随默认', choice: { mode: 'default' } },
     ...(!hasScale && canDisableThinking ? [{ label: '关闭', choice: { mode: 'disabled' as const } }] : []),
     // 旧配置中未指定档位的开启状态，不应误标成某个具体强度。
-    ...(!efforts.length || (thinkingMode === 'enabled' && !activeEffort)
+    ...(!thinkingOnly && (!efforts.length || (thinkingMode === 'enabled' && !activeEffort))
       ? [{ label: '开启', choice: { mode: 'enabled' as const } }] : []),
     ...efforts.filter(effort => !hasScale || !ordered.includes(effort)).map(effort => ({
       label: THINKING_EFFORT_LABELS[effort] ?? effort, choice: { mode: 'enabled' as const, effort },
@@ -223,12 +226,12 @@ export const AdvancedGenerationSettings = ({
             <p className="battle-lite-subtle-text mt-1 text-xs">
               {!canDisableThinking && '当前模型不支持关闭推理。'}
               {efforts.length ? '选择具体强度即可开启推理。' : ''}
-              开启推理可能增加生成时间和用量。
+              {(!thinkingOnly || efforts.length > 0) && '开启推理可能增加生成时间和用量。'}
             </p>
           </>
         )}
       </fieldset>
-      <button
+      {!thinkingOnly && <button
         type="button"
         aria-expanded={isOpen}
         onClick={() => setIsOpen((prev) => !prev)}
@@ -239,9 +242,9 @@ export const AdvancedGenerationSettings = ({
           高级生成设置
           {modifiedCount > 0 ? ` (${modifiedCount}项已修改)` : ''}
         </span>
-      </button>
+      </button>}
 
-      {isOpen && (
+      {!thinkingOnly && isOpen && (
         <div
           key={numericInputRevision}
           className="mt-2 space-y-3 text-sm"

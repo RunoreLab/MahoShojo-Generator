@@ -235,7 +235,7 @@ describe('desktop settings shell', () => {
   });
 
   it('enriches the live ChatGPT picker while preserving upstream order, unknown labels, and model IDs', async () => {
-    const model = { id: 'GPT-6.1-Terra', label: 'GPT-6.1 Terra' };
+    const model = { id: 'GPT-6.1-Terra', label: 'GPT-6.1 Terra', reasoningLevels: ['none', 'low', 'high'] };
     const future = { id: 'gpt-preview', label: 'GPT Preview' };
     let models = [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol' }, model];
     const status = {
@@ -261,6 +261,15 @@ describe('desktop settings shell', () => {
     await click(options()[1]);
     const modelId = () => JSON.parse(window.localStorage.getItem(DESKTOP_AI_CONFIG_STORAGE_KEY)!).selection.chatgptModel.modelId;
     expect(modelId()).toBe(model.id);
+    const slider = container.querySelector<HTMLInputElement>('input[aria-label="推理强度"]')!;
+    expect(slider.max).toBe('2');
+    expect(action('高级生成设置')).toBeNull();
+    await click(action('高'));
+    expect(slider.getAttribute('aria-valuetext')).toBe('高');
+    await click(action('无'));
+    expect(slider.getAttribute('aria-valuetext')).toBe('无');
+    await click(action('跟随默认'));
+    expect(slider.getAttribute('aria-valuetext')).toBe('跟随默认');
 
     models = [future];
     await click(action('刷新模型'));
@@ -271,6 +280,7 @@ describe('desktop settings shell', () => {
     expect(modelSelect.textContent).toContain('GPT Preview');
     expect(modelSelect.textContent).not.toContain('请选择');
     expect(modelId()).toBe(future.id);
+    expect(container.querySelector('input[aria-label="推理强度"]')).toBeNull();
   });
 
   it('online group reads and writes config.json through the narrow commands only', async () => {

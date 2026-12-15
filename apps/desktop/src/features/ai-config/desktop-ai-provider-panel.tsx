@@ -132,6 +132,9 @@ export const DesktopAiProviderPanel = ({ controlsSlot, management = false, onDir
   const thinking = target.location === 'client'
     ? capabilities?.thinking.hint ? capabilities.thinking : getDirectThinkingCapability(identity, target.modelId ?? undefined)
     : capabilities?.thinking;
+  const planLevels = identity?.kind === 'chatgpt-plan' && !target.unavailableReason && chatgpt?.connected &&
+      chatgpt.connectionId === identity.connectionId
+    ? chatgpt.models.find(model => model.id === target.modelId)?.reasoningLevels : undefined;
   const status = presetId ? state.presetSecretStatus[presetId] : profile ? state.secretStatus[profile.id] : undefined;
   const statusLabel = status === 'present' ? '已配置 API Key'
     : status === 'error' ? '系统凭据读取失败'
@@ -201,11 +204,20 @@ export const DesktopAiProviderPanel = ({ controlsSlot, management = false, onDir
           ? 'API Key 安全保存在本机；生成时由项目服务器转交给所选内置供应商。未保存的输入仅保留在本次会话。'
           : 'API Key 保存在本机安全存储中，生成时直接发送给所选供应商。未保存的输入仅保留在本次会话。',
       } : profile ? { content: <div className="flex items-center gap-2 text-xs"><span>{statusLabel}</span><button type="button" className="battle-lite-link underline" disabled={disabled} onClick={openEdit}>更新凭据</button></div> } : undefined}
-      advancedSettings={!fixedServer && !isChatgptPlan && identity && (target.location === 'server' || target.mode !== null) && <AdvancedGenerationSettings value={target.generationOverrides} onChange={(next) => act(() => {
+      advancedSettings={identity?.kind === 'chatgpt-plan' ? !!planLevels?.length && <AdvancedGenerationSettings
+        thinkingOnly thinkingSupport="supported" thinkingEfforts={planLevels.filter(level => level !== 'none')}
+        canDisableThinking={planLevels.includes('none')} value={target.generationOverrides}
+        onChange={next => act(() => {
+          if (!target.modelId) return;
+          const choice = next?.thinking;
+          store.setChatgptReasoning(identity.connectionId, target.modelId,
+            choice?.mode === 'disabled' ? 'none' : choice?.mode === 'enabled' ? choice.effort : undefined);
+        })} /> : !fixedServer && identity && (target.location === 'server' || target.mode !== null) && <AdvancedGenerationSettings value={target.generationOverrides} onChange={(next) => act(() => {
         if (!target.modelId) return;
         if (presetId) store.setPresetGenerationOverrides(presetId, target.modelId, next);
         else if (scope) store.setGenerationOverrides(scope, target.modelId, next);
       })} temperatureSupported={capabilities ? capabilities.temperature.support !== 'unsupported' : true} temperatureMax={capabilities?.temperature.max} temperatureDisabled={capabilities?.temperature.disabled} temperatureHint={capabilities?.temperature.hint} maxOutputTokensHint={capabilities?.maxOutputTokens.hint} thinkingHint={thinking?.hint} maxOutputTokensMax={capabilities?.maxOutputTokens.max} thinkingSupport={thinking?.support ?? 'unknown'} thinkingEfforts={thinking?.efforts} canDisableThinking={thinking?.support === 'supported' && thinking.canDisable !== false} />}
+      advancedFootnote={isChatgptPlan ? null : undefined}
     >
       {showConnectionTest && profile && target.mode && <ConnectionTestSection target={target} />}
     </AiProviderSelectorForm>

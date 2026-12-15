@@ -43,6 +43,7 @@ import {
   serializeDesktopAiConfigOverlay,
   resolveDesktopAiTargetForState,
   selectedProviderTarget,
+  type ChatgptReasoningLevel,
   type DesktopPresetSelection,
   type ResolvedDesktopAiTarget,
   type DesktopAiConfigOverlay,
@@ -99,6 +100,7 @@ export interface DesktopAiConfigState {
   savingCredential: boolean;
   modelInputError: string | null;
   chatgptPlan: DesktopChatGptStatus | null;
+  chatgptReasoning?: DesktopAiConfigOverlay['chatgptReasoning'];
   chatgptOperation: 'load' | 'connect' | 'disconnect' | null;
   chatgptError: string | null;
 }
@@ -209,6 +211,7 @@ export class DesktopAiConfigStore {
   private publishOverlay(): void {
     this.publish({
       selection: { ...this.overlay.selection, clientConnectionId: this.overlay.selection.clientTarget?.kind === 'custom' ? this.overlay.selection.clientTarget.profileId : this.overlay.selection.clientTarget === undefined ? this.overlay.selection.clientConnectionId : null },
+      chatgptReasoning: this.overlay.chatgptReasoning,
       presetsByProviderId: this.overlay.presetsByProviderId ?? {},
       hiddenPresetIds: new Set(this.overlay.hiddenPresetIds),
       // 字典保持 null-prototype：profileId/modelId 可能是 "__proto__" 这类合法
@@ -538,6 +541,21 @@ export class DesktopAiConfigStore {
     const chatgptModel = { connectionId: plan.connectionId, modelId };
     this.commitOverlay((overlay) => ({ ...overlay, selection: { ...overlay.selection, chatgptModel } }));
     this.publish({ modelInputError: null });
+  };
+
+  setChatgptReasoning = (connectionId: string, modelId: string, level?: ChatgptReasoningLevel): void => {
+    const plan = this.state.chatgptPlan;
+    const levels = plan?.models.find(model => model.id === modelId)?.reasoningLevels;
+    if (!plan?.connected || plan.connectionId !== connectionId || !levels?.length ||
+        (level !== undefined && !levels.includes(level))) throw new Error('请选择当前订阅模型支持的推理档位。');
+    this.commitOverlay(overlay => {
+      const pref = overlay.chatgptReasoning;
+      const levelsByModel = Object.assign(Object.create(null) as Record<string, ChatgptReasoningLevel>,
+        pref?.connectionId === connectionId ? pref.levelsByModel : {});
+      if (level !== undefined) levelsByModel[modelId] = level;
+      else delete levelsByModel[modelId];
+      return { ...overlay, chatgptReasoning: Object.keys(levelsByModel).length ? { connectionId, levelsByModel } : undefined };
+    });
   };
 
   selectPresetModel = (providerId: string, modelId: string): void => {
