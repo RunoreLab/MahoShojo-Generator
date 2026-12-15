@@ -1339,10 +1339,7 @@ fn validate_body_with_reconciliation(body: &Value, reconciliation: bool) -> Resu
         Some(Value::Bool(true)) => combatants.len() != 1,
         _ => true,
     };
-    if invalid_count
-        || combatants.len() > 32
-        || combatants.iter().any(|v| !v.is_object())
-    {
+    if invalid_count || combatants.len() > 32 || combatants.iter().any(|v| !v.is_object()) {
         return Err(invalid());
     }
     if mode == "scenario" && !map.get("scenario").is_some_and(Value::is_object) {
