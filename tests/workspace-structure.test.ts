@@ -1239,24 +1239,38 @@ describe('phase 2.5C Hono API workspace app ownership', () => {
     const dockerfile = readFileSync(dockerfilePath, 'utf8');
     const installIndex = dockerfile.indexOf('RUN pnpm install --frozen-lockfile');
     expect(installIndex).toBeGreaterThan(-1);
-    const dependencyClosure = [
-      'apps/api/package.json',
-      'packages/ai-core/package.json',
-      'packages/contracts/package.json',
-      'packages/domain/package.json',
-      'packages/hosted-api/package.json',
-      'packages/hosted-runtime/package.json',
-    ];
-    for (const manifestPath of dependencyClosure) {
-      const copyIndex = dockerfile.indexOf(`COPY ${manifestPath} ./${manifestPath}`);
-      expect(copyIndex, `${manifestPath} must be copied before install`).toBeGreaterThan(-1);
-      expect(copyIndex).toBeLessThan(installIndex);
+    type Manifest = { name: string } & Partial<
+      Record<'dependencies' | 'devDependencies' | 'optionalDependencies', Record<string, string>>
+    >;
+    const workspaces = new Map<string, { manifestPath: string; manifest: Manifest }>();
+    for (const group of ['apps', 'packages']) {
+      for (const entry of readdirSync(path.join(rootDirectory, group), { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const manifestPath = [group, entry.name, 'package.json'].join('/');
+        const absolutePath = path.join(rootDirectory, manifestPath);
+        if (!existsSync(absolutePath)) continue;
+        const manifest = JSON.parse(readFileSync(absolutePath, 'utf8')) as Manifest;
+        workspaces.set(manifest.name, { manifestPath, manifest });
+      }
+    }
+    const pending = ['@mahoshojo/api'];
+    const dependencyClosure = new Set<string>();
+    for (const name of pending) {
+      const workspace = workspaces.get(name);
+      if (!workspace) throw new Error(`Missing workspace manifest for ${name}`);
+      if (dependencyClosure.has(workspace.manifestPath)) continue;
+      dependencyClosure.add(workspace.manifestPath);
+      for (const section of ['dependencies', 'devDependencies', 'optionalDependencies'] as const) {
+        for (const [dependency, range] of Object.entries(workspace.manifest[section] ?? {})) {
+          if (range.startsWith('workspace:')) pending.push(dependency);
+        }
+      }
     }
     const copiedWorkspaceManifests = Array.from(
-      dockerfile.matchAll(/^COPY ((?:apps|packages)\/[^/]+\/package\.json) \.\/\1$/gm),
+      dockerfile.slice(0, installIndex).matchAll(/^COPY ((?:apps|packages)\/[^/]+\/package\.json) \.\/\1$/gm),
       (match) => match[1],
     );
-    expect(copiedWorkspaceManifests).toEqual(dependencyClosure);
+    expect(copiedWorkspaceManifests.sort()).toEqual([...dependencyClosure].sort());
     expect(dockerfile).toContain('pnpm install --frozen-lockfile --filter @mahoshojo/api...');
   });
 });

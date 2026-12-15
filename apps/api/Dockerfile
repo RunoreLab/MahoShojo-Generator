@@ -9,6 +9,8 @@ COPY packages/contracts/package.json ./packages/contracts/package.json
 COPY packages/domain/package.json ./packages/domain/package.json
 COPY packages/hosted-api/package.json ./packages/hosted-api/package.json
 COPY packages/hosted-runtime/package.json ./packages/hosted-runtime/package.json
+COPY packages/multiplayer-core/package.json ./packages/multiplayer-core/package.json
+COPY packages/web-package/package.json ./packages/web-package/package.json
 RUN pnpm install --frozen-lockfile --filter @mahoshojo/api...
 
 FROM dependencies AS builder
