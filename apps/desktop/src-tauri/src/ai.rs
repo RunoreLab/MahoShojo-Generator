@@ -267,6 +267,65 @@ pub struct AiExecutionMessage {
     pub content: String,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThinkingEffort {
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(tag = "mode", rename_all = "lowercase", deny_unknown_fields)]
+pub enum ThinkingOverride {
+    Default {},
+    Disabled {},
+    Enabled {
+        #[serde(
+            default,
+            deserialize_with = "present_thinking_value",
+            skip_serializing_if = "Option::is_none"
+        )]
+        effort: Option<ThinkingEffort>,
+    },
+}
+
+// Optional fields may be absent. JSON null is not a valid mode or effort.
+fn present_thinking_value<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+fn unsupported_thinking() -> DirectAiError {
+    DirectAiError::new(
+        DirectAiErrorCode::UnsupportedRequest,
+        "unsupported thinking setting",
+    )
+}
+
+impl ThinkingOverride {
+    fn effort(self, default: Option<ThinkingEffort>) -> Result<&'static str, DirectAiError> {
+        match self {
+            Self::Disabled {} => Ok("none"),
+            Self::Enabled { effort } => {
+                Ok(match effort.or(default).ok_or_else(unsupported_thinking)? {
+                    ThinkingEffort::Minimal => "minimal",
+                    ThinkingEffort::Low => "low",
+                    ThinkingEffort::Medium => "medium",
+                    ThinkingEffort::High => "high",
+                    ThinkingEffort::Xhigh => "xhigh",
+                    ThinkingEffort::Max => "max",
+                })
+            }
+            Self::Default {} => Err(unsupported_thinking()),
+        }
+    }
+}
+
 /// 与 `@mahoshojo/contracts` 的 `AiExecutionRequest` 对应。
 ///
 /// 标了 `deny_unknown_fields`：renderer 不得携带 native 不解析的字段。
@@ -286,6 +345,12 @@ pub struct AiExecutionRequest {
     pub model_id: Option<String>,
     #[serde(default)]
     pub max_output_tokens: Option<u32>,
+    #[serde(
+        default,
+        deserialize_with = "present_thinking_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub thinking: Option<ThinkingOverride>,
     #[serde(default)]
     pub temperature: Option<f64>,
     #[serde(default)]
@@ -757,6 +822,61 @@ fn map_error_code(value: Option<&str>) -> String {
 
 const ANTHROPIC_VERSION: &str = "2026-10-21";
 const ANTHROPIC_DEFAULT_MAX_TOKENS: u32 = 4096;
+
+/// Only native target authority may choose a wire field. A custom profile cannot
+/// opt in by copying a preset's name, model ID or endpoint.
+pub(crate) fn build_direct_request_body(
+    profile: &DirectProviderExecutionProfile,
+    request: &AiExecutionRequest,
+    purpose: &CredentialPurpose,
+) -> Result<serde_json::Value, DirectAiError> {
+    let Some(setting @ (ThinkingOverride::Enabled { .. } | ThinkingOverride::Disabled {})) =
+        request.thinking
+    else {
+        return build_request_body(profile, request);
+    };
+    let CredentialPurpose::TrustedPreset { provider_id } = purpose else {
+        return Err(unsupported_thinking());
+    };
+    if profile.adapter != ProviderAdapter::OpenaiCompatible
+        || request.model_id.as_deref() != Some(profile.model_id.as_str())
+    {
+        return Err(unsupported_thinking());
+    }
+    let preset = crate::provider_target::resolve_hosted_preset(provider_id, &profile.model_id)
+        .map_err(|_| unsupported_thinking())?;
+    let capability = preset
+        .thinking(&profile.model_id)
+        .ok_or_else(unsupported_thinking)?;
+    if matches!(setting, ThinkingOverride::Disabled {}) && !capability.can_disable {
+        return Err(unsupported_thinking());
+    }
+    let mut body = build_request_body(profile, request)?;
+    match (provider_id.as_str(), capability.adapter.as_str()) {
+        ("deepseek", "deepseek-thinking-toggle") => {
+            let mode = match setting {
+                ThinkingOverride::Enabled { effort: None } => "enabled",
+                ThinkingOverride::Disabled {} => "disabled",
+                _ => return Err(unsupported_thinking()),
+            };
+            body["thinking"] = serde_json::json!({ "type": mode });
+        }
+        ("openrouter", "openai-reasoning-effort")
+        | ("google-cloudflare", "google-thinking-level" | "google-thinking-budget") => {
+            let effort = setting.effort(Some(ThinkingEffort::Medium))?;
+            if effort != "none" && !capability.efforts.iter().any(|allowed| allowed == effort) {
+                return Err(unsupported_thinking());
+            }
+            if provider_id == "openrouter" {
+                body["reasoning"] = serde_json::json!({ "effort": effort });
+            } else {
+                body["reasoning_effort"] = serde_json::json!(effort);
+            }
+        }
+        _ => return Err(unsupported_thinking()),
+    }
+    Ok(body)
+}
 
 /// 按保存的 Profile 选择无状态协议，不透传 renderer 自定义协议字段。
 fn build_request_body(
@@ -1945,8 +2065,12 @@ pub async fn stream_target_ai(
     }
 }
 
-fn chatgpt_plan_body(request: &AiExecutionRequest, model: &str) -> serde_json::Value {
-    serde_json::json!({
+pub(crate) fn chatgpt_plan_body(
+    request: &AiExecutionRequest,
+    model: &str,
+    levels: &[String],
+) -> Result<serde_json::Value, DirectAiError> {
+    let mut body = serde_json::json!({
         "model": model,
         "store": false,
         "stream": true,
@@ -1954,7 +2078,17 @@ fn chatgpt_plan_body(request: &AiExecutionRequest, model: &str) -> serde_json::V
             "role": if message.role == "system" { "developer" } else { message.role.as_str() },
             "content": message.content,
         })).collect::<Vec<_>>(),
-    })
+    });
+    if let Some(setting @ (ThinkingOverride::Enabled { .. } | ThinkingOverride::Disabled {})) =
+        request.thinking
+    {
+        let effort = setting.effort(None)?;
+        if !levels.iter().any(|allowed| allowed == effort) {
+            return Err(unsupported_thinking());
+        }
+        body["reasoning"] = serde_json::json!({ "effort": effort });
+    }
+    Ok(body)
 }
 
 fn chatgpt_plan_error(failure: crate::siwc::Error) -> DirectAiError {
@@ -2024,6 +2158,10 @@ pub(crate) async fn stream_chatgpt_plan_ai(
             Err(failure) => return emit_pre_stream_error_terminal(&request, chatgpt_plan_error(failure), on_event),
         };
         let execute = async {
+            let body = match chatgpt_plan_body(&request, &model, &lease.reasoning_levels) {
+                Ok(value) => value,
+                Err(failure) => return emit_pre_stream_error_terminal(&request, failure, on_event),
+            };
             let client = match build_http_client(0) {
                 Ok(value) => value,
                 Err(failure) => return emit_pre_stream_error_terminal(&request, failure, on_event),
@@ -2032,7 +2170,7 @@ pub(crate) async fn stream_chatgpt_plan_ai(
                 biased;
                 _ = token.cancelled() => return emit_pre_stream_error_terminal(&request, cancelled(), on_event),
                 result = client.post(crate::siwc::RESPONSES).bearer_auth(lease.token.as_str())
-                    .json(&chatgpt_plan_body(&request, &model)).send() => result,
+                    .json(&body).send() => result,
             };
             let upstream = match upstream {
                 Ok(value) => value,
@@ -2073,7 +2211,7 @@ fn chatgpt_plan_uses_stateless_responses_and_omits_api_key_only_parameters() {
     }))
     .unwrap();
     assert_eq!(
-        chatgpt_plan_body(&request, "plan-model"),
+        chatgpt_plan_body(&request, "plan-model", &[]).unwrap(),
         serde_json::json!({
             "model":"plan-model", "stream":true, "store":false,
             "input":[{"role":"developer","content":"规则"},{"role":"user","content":"你好"},
@@ -2128,12 +2266,12 @@ async fn stream_direct_ai_inner(
         Ok(endpoint) => endpoint,
         Err(error) => return emit_pre_stream_error_terminal(request, error, on_event),
     };
-    let headers = match build_headers_for_purpose(profile, secrets, purpose) {
-        Ok(headers) => headers,
+    let body = match build_direct_request_body(profile, request, purpose) {
+        Ok(body) => body,
         Err(error) => return emit_pre_stream_error_terminal(request, error, on_event),
     };
-    let body = match build_request_body(profile, request) {
-        Ok(body) => body,
+    let headers = match build_headers_for_purpose(profile, secrets, purpose) {
+        Ok(headers) => headers,
         Err(error) => return emit_pre_stream_error_terminal(request, error, on_event),
     };
 

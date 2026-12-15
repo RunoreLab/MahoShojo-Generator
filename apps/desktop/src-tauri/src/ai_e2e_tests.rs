@@ -388,6 +388,7 @@ fn request(request_id: &str) -> AiExecutionRequest {
         }],
         model_id: None,
         max_output_tokens: None,
+        thinking: None,
         temperature: None,
         response_format: None,
         request_kind: None,
@@ -1131,6 +1132,192 @@ async fn target_custom_preserves_legacy_model_ids_above_new_input_limit() {
 }
 
 /// Read the full request, including a POST body, before closing a redirect socket.
+// Exercise the production body builder and HTTP serializer against a local socket.
+// Never replace the trusted catalog URL or bypass the production secret guard.
+async fn loopback_thinking_body(body: serde_json::Value) -> serde_json::Value {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let request = read_full_request(&mut socket).await;
+        socket
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(request.split_once("\r\n\r\n").unwrap().1)
+            .unwrap()
+    });
+    crate::ai::build_http_client(0)
+        .unwrap()
+        .post(format!("http://{addr}/"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    server.await.unwrap()
+}
+
+#[tokio::test]
+async fn thinking_presets_only_send_their_own_validated_controls() {
+    use crate::provider_target::{resolve_direct_preset, CredentialPurpose};
+    use serde_json::json;
+    for (provider, model, intent, field, value) in [
+        (
+            "deepseek",
+            "deepseek-v4-flash-0731",
+            json!({"mode":"disabled"}),
+            "thinking",
+            json!({"type":"disabled"}),
+        ),
+        (
+            "deepseek",
+            "deepseek-flash",
+            json!({"mode":"disabled"}),
+            "thinking",
+            json!({"type":"disabled"}),
+        ),
+        (
+            "deepseek",
+            "deepseek-flash",
+            json!({"mode":"enabled"}),
+            "thinking",
+            json!({"type":"enabled"}),
+        ),
+        (
+            "openrouter",
+            "openai/gpt-5.4",
+            json!({"mode":"enabled"}),
+            "reasoning",
+            json!({"effort":"medium"}),
+        ),
+        (
+            "openrouter",
+            "openai/gpt-5.4",
+            json!({"mode":"enabled","effort":"xhigh"}),
+            "reasoning",
+            json!({"effort":"xhigh"}),
+        ),
+        (
+            "openrouter",
+            "openai/gpt-5.4",
+            json!({"mode":"disabled"}),
+            "reasoning",
+            json!({"effort":"none"}),
+        ),
+        (
+            "google-cloudflare",
+            "gemini-3.8-flash",
+            json!({"mode":"enabled","effort":"high"}),
+            "reasoning_effort",
+            json!("high"),
+        ),
+        (
+            "google-cloudflare",
+            "gemini-2.5-flash-lite",
+            json!({"mode":"disabled"}),
+            "reasoning_effort",
+            json!("none"),
+        ),
+    ] {
+        let profile = resolve_direct_preset(provider, model).unwrap();
+        let purpose = CredentialPurpose::TrustedPreset {
+            provider_id: provider.to_owned(),
+        };
+        let mut req = request("thinking-preset");
+        req.model_id = Some(profile.model_id.clone());
+        req.max_output_tokens = Some(32768);
+        let build = |req: &AiExecutionRequest| {
+            crate::ai::build_direct_request_body(&profile, req, &purpose)
+        };
+        let mut expected = build(&req).unwrap();
+        req.thinking = Some(serde_json::from_value(json!({"mode":"default"})).unwrap());
+        assert_eq!(build(&req).unwrap(), expected);
+        req.thinking = Some(serde_json::from_value(intent).unwrap());
+        assert!(
+            crate::ai::build_direct_request_body(&profile, &req, &CredentialPurpose::Custom)
+                .is_err()
+        );
+        expected[field] = value;
+        let received = loopback_thinking_body(build(&req).unwrap()).await;
+        if model == "deepseek-v4-flash-0731" {
+            assert_eq!(received["model"], "deepseek-v4-flash");
+        }
+        assert_eq!(received, expected);
+        assert_eq!(received["max_tokens"], 32768);
+    }
+}
+
+#[test]
+fn thinking_rejects_unknown_fields_models_and_unsupported_modes() {
+    use crate::provider_target::{resolve_direct_preset, CredentialPurpose};
+    use serde_json::json;
+    for malformed in [
+        json!(null),
+        json!({"mode":"enabled","effort":null}),
+        json!({"mode":"disabled","effort":"low"}),
+        json!({"mode":"default","providerOptions":{}}),
+        json!({"mode":"enabled","effort":"anything"}),
+        json!({"mode":"enabled","headers":{}}),
+    ] {
+        let mut value = serde_json::to_value(request("invalid-thinking")).unwrap();
+        value["thinking"] = malformed;
+        assert!(serde_json::from_value::<AiExecutionRequest>(value).is_err());
+    }
+    for (provider, model, intent) in [
+        (
+            "deepseek",
+            "deepseek-flash",
+            json!({"mode":"enabled","effort":"high"}),
+        ),
+        ("deepseek", "unknown-model", json!({"mode":"disabled"})),
+        (
+            "google-cloudflare",
+            "gemini-3.8-flash",
+            json!({"mode":"disabled"}),
+        ),
+        (
+            "google-cloudflare",
+            "gemini-2.5-flash-lite",
+            json!({"mode":"enabled","effort":"xhigh"}),
+        ),
+        (
+            "openrouter",
+            "openai/gpt-5.4",
+            json!({"mode":"enabled","effort":"max"}),
+        ),
+    ] {
+        let profile = resolve_direct_preset(provider, model).unwrap();
+        let purpose = CredentialPurpose::TrustedPreset {
+            provider_id: provider.to_owned(),
+        };
+        let mut req = request("invalid-preset");
+        req.model_id = Some(profile.model_id.clone());
+        req.thinking = Some(serde_json::from_value(intent).unwrap());
+        assert!(crate::ai::build_direct_request_body(&profile, &req, &purpose).is_err());
+    }
+}
+
+#[tokio::test]
+async fn thinking_chatgpt_plan_uses_only_current_lease_levels() {
+    use serde_json::json;
+    let mut req = request("plan-thinking");
+    for (intent, expected) in [
+        (json!({"mode":"enabled","effort":"high"}), "high"),
+        (json!({"mode":"disabled"}), "none"),
+    ] {
+        req.thinking = Some(serde_json::from_value(intent).unwrap());
+        assert!(crate::ai::chatgpt_plan_body(&req, "model", &["low".into()]).is_err());
+        let body = crate::ai::chatgpt_plan_body(&req, "model", &[expected.into()]).unwrap();
+        let received = loopback_thinking_body(body).await;
+        assert_eq!(received["reasoning"], json!({"effort":expected}));
+        assert!(received.get("reasoning_effort").is_none());
+    }
+    req.thinking = Some(serde_json::from_value(json!({"mode":"enabled"})).unwrap());
+    assert!(crate::ai::chatgpt_plan_body(&req, "model", &["medium".into()]).is_err());
+}
+
 async fn read_full_request(stream: &mut TcpStream) -> String {
     let mut bytes = Vec::new();
     let mut buffer = [0_u8; 4096];

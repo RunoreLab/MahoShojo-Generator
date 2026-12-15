@@ -62,13 +62,44 @@ pub struct TrustedProviderPreset {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TrustedPresetModel {
     id: String,
+    thinking: Option<TrustedThinking>,
     #[serde(default)]
     omit_temperature: bool,
     adapter: Option<String>,
     direct_base_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TrustedThinking {
+    pub support: String,
+    pub adapter: String,
+    #[serde(default)]
+    pub efforts: Vec<String>,
+    pub can_disable: bool,
+}
+
 impl TrustedProviderPreset {
+    pub(crate) fn thinking(&self, model_id: &str) -> Option<&TrustedThinking> {
+        self.models
+            .iter()
+            .find(|model| model.id == model_id)
+            .or_else(|| {
+                // A legacy catalog entry may already have been resolved to its upstream ID.
+                // Don't infer a capability from ambiguous aliases or override an exact entry.
+                let mut aliases = self.models.iter().filter(|model| {
+                    self.model_aliases
+                        .get(&model.id)
+                        .is_some_and(|id| id == model_id)
+                });
+                let only = aliases.next()?;
+                aliases.next().is_none().then_some(only)
+            })?
+            .thinking
+            .as_ref()
+            .filter(|thinking| thinking.support == "supported")
+    }
+
     /// Only explicit shared capability evidence suppresses a parameter; unknown stays unchanged.
     pub(crate) fn omits_temperature(&self, model_id: &str) -> bool {
         self.models
@@ -383,6 +414,7 @@ mod tests {
     fn explicit_model_denial_overrides_preset_protocol() {
         let mut preset = resolve_hosted_preset("deepseek", "model").unwrap();
         preset.models.push(TrustedPresetModel {
+            thinking: None,
             omit_temperature: false,
             id: "denied-model".into(),
             adapter: Some("none".into()),
