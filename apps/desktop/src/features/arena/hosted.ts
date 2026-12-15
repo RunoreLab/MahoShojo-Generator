@@ -113,6 +113,7 @@ export interface ArenaHostedPartial {
 }
 export interface ArenaHostedIntent {
   requestId: string; mode: 'hosted'; generationMode: 'stream' | 'non-stream'; modelId: string;
+  strictRandomMatch?: true;
   systemConfig?: DesktopHostedSystemConfig; presetConfig?: DesktopHostedPresetConfig;
 }
 export interface ArenaHostedContext {
@@ -151,6 +152,7 @@ export const executeArenaHosted = async (
   const now = context.now ?? (() => new Date().toISOString());
   const snapshot = buildArenaGenerationInputSnapshot({ ...frozen.input, arenaFreeRankingEnabled: false,
     settings: { ...frozen.input.settings } });
+  if (frozen.intent.strictRandomMatch === true) (snapshot as typeof snapshot & { strictRandomMatch?: true }).strictRandomMatch = true;
   let base: ResolvedWebPackage | undefined;
   if (frozen.input.reportFormat === 'web' && frozen.input.webPackageRef) {
     if (!context.resolveWebPackage) throw new Error('Web 包的精确版本不可用，请重新导入。');

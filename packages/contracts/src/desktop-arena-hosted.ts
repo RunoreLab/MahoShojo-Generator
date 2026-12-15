@@ -65,6 +65,7 @@ const DesktopArenaHostedWritableBodySchema = z.object({
   mode: z.enum(['classic', 'kizuna', 'daily', 'scenario']),
   webPackageRef: WebPackageRefSchema.optional(), webPackagePromptProjection: WebPackagePromptProjectionSchema.optional(),
   arenaFreeRankingEnabled: z.literal(false).optional(), userGuidance: z.string().optional(),
+  strictRandomMatch: z.literal(true).optional(),
   scenario: JsonObjectSchema.optional(), auxScenarios: z.array(json).optional(), materials: z.array(json).optional(),
   scenarioTitle: z.string().nullable().optional(), scenarioFileName: z.string().nullable().optional(),
   scenarioSourceDataCardId: z.string().optional(), scenarioSourceDataCardUpdatedAt: z.string().optional(),

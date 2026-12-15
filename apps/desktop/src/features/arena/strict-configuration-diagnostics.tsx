@@ -66,8 +66,9 @@ function OpenDiagnostics(props: Props) {
         <>
           <div className="space-y-1">
             <p>当前赛季：{formatSeasonTitle(season)}</p>
-            <p>要求：{formatBattleModeLabel(setup.rules.mode)}模式 · 简体中文 · 2 人对战 · 服务器执行</p>
-            <p className="whitespace-pre-wrap break-words">故事引导：{setup.rules.storyGuidance || '留空'}</p>
+            <p>要求：{formatBattleModeLabel(setup.rules.mode)}模式 · 简体中文 · 选择 1 张己方角色卡 · 服务器随机匹配对手并决定顺序</p>
+              <p className="whitespace-pre-wrap break-words">故事引导：{setup.rules.storyGuidance || '留空'}</p>
+            <p>对手只会在开始生成后由服务器确定；开始前显示为随机对手占位。</p>
             {setup.rules.mode === 'scenario' && season.specialRules?.scenarioPresetFilename ? <p className="break-words">指定情景：{season.specialRules.scenarioPresetFilename}（本机文件名不代表已确认预设来源）</p> : null}
             <p className="break-words">Lore：{setup.rules.questionnaireLorePresetIds.length > 0 ? `需注入 ${setup.rules.questionnaireLorePresetIds.join('、')}` : setup.rules.questionnaireLoreAllowed ? '允许注入' : '关闭注入'}</p>
           </div>

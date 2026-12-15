@@ -282,6 +282,10 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
     };
     const originalIdentity = preparationIdentity();
     const original = session.getSnapshot().draft;
+    if (original.combatants.filter(item => !('type' in item && String(item.type).startsWith('random-'))).length !== 1) {
+      setError('进入严格排位前请只保留一张己方角色卡。对手会在开始生成后由服务器匹配。');
+      return;
+    }
     const current = () => strictPreparation.current?.token === token && ownerEpoch.current === epoch && !controller.signal.aborted && preparationIdentity() === originalIdentity;
     strictPreparation.current = { token, controller }; checkedStrict(null); setError(null);
     try {
@@ -558,7 +562,8 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
         const config = prepared.providerTarget.kind === 'preset'
           ? { presetConfig: { providerId: prepared.providerTarget.providerId, modelId: prepared.modelId, generationOverrides: prepared.generationOverrides } }
           : { systemConfig: { ...(prepared.modelId !== 'default' ? { modelId: prepared.modelId } : {}), generationOverrides: prepared.generationOverrides } };
-        await session.generateHosted({ invoke }, frozen, { mode: 'hosted', generationMode: frozen.generationMode, modelId: prepared.modelId, ...config }, actor, previousRequest, repair);
+        await session.generateHosted({ invoke }, strictIntent ? { ...frozen, combatants: frozen.combatants.filter(item => !('type' in item && String(item.type).startsWith('random-'))).slice(0, 1) } : frozen,
+        { mode: 'hosted', generationMode: frozen.generationMode, modelId: prepared.modelId, ...(strictIntent ? { strictRandomMatch: true as const } : {}), ...config }, actor, previousRequest, repair);
         return;
       }
       if (!prepared.mode) return;
