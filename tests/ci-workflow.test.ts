@@ -38,6 +38,15 @@ describe('repository CI workflow', () => {
     ]);
   });
 
+  it('常规 CI 跟随开发版本，发布调用继续验证 Node 22', () => {
+    expect(workflow.on.workflow_call.inputs.release_node_version.default).toBe('22.24.0');
+    for (const job of [workflow.jobs.tests, workflow.jobs.static]) {
+      const setup = job.steps.find((step: { uses?: string }) => step.uses === 'actions/setup-node@v7');
+      expect(setup.with['node-version']).toBe('${{ inputs.release_node_version }}');
+      expect(setup.with['node-version-file']).toBe("${{ !inputs.release_node_version && '.node-version' || '' }}");
+    }
+  });
+
   it('三个独立测试桶恰好覆盖所有 workspace，不在同一 runner 叠加 Vitest', () => {
     expect(workflow.jobs.tests.strategy['fail-fast']).toBe(false);
     expect(workflow.jobs.tests.steps.map((step: { run?: string }) => step.run).filter(Boolean)).toEqual([
