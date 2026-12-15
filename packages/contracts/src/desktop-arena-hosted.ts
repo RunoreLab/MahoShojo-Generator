@@ -78,7 +78,7 @@ const DesktopArenaHostedWritableBodySchema = z.object({
   storyLength: z.string().optional(), customStoryLength: z.string().optional(),
   questionnaireSelections: z.array(json).optional(), questionnaires: z.array(json).optional(),
 }).strict().superRefine((body, ctx) => {
-  if (body.combatants.length < ARENA_CANONICAL_CAPABILITIES.minCombatantsByMode[body.mode]
+  if ((body.strictRandomMatch ? body.combatants.length !== 1 : body.combatants.length < ARENA_CANONICAL_CAPABILITIES.minCombatantsByMode[body.mode])
     || (body.mode === 'scenario' && !body.scenario)
     || [body.auxScenarios, body.materials, body.questionnaires, body.narrativeHistory].reduce((n, a) => n + (a?.length ?? 0), 0) > 256
     || jsonUtf8ByteLength(body) > DESKTOP_ARENA_HOSTED_LIMITS.requestBodyBytes

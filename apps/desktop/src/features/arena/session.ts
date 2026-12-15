@@ -135,14 +135,15 @@ const projectArenaLibraryMaterial = (value: unknown): unknown => {
 };
 export const buildDesktopArenaInput = (draft: ArenaDraft, product: DesktopArenaProduct = 'battle'): ArenaDirectInput => ({ ...withoutNarrativeDrafts(draft), combatants: requireArenaRealCombatants(draft.combatants).map(projectDesktopArenaCombatant), materials: draft.materials.map(projectArenaLibraryMaterial), scenario: { ...draft.scenario, fileName: draft.scenario.isPreset === true ? draft.scenario.fileName : null }, ...(draft.selectedQuestionnaires ? buildArenaQuestionnaireRequest(draft.selectedQuestionnaires) : {}), adjudicationEvents: inheritedArenaAdjudication(draft, product).events, narrativeHistoryEntries: [...draft.historyReferences, ...draft.narrativeHistoryEntries] });
 export const arenaReferenceCount = (draft: ArenaDraft): number => { const input = buildArenaGenerationInputSnapshot(buildDesktopArenaInput({ ...draft, combatants: draft.combatants.filter(isArenaRealCombatant) })); return (input.materials?.length ?? 0) + (input.auxScenarios?.length ?? 0) + (input.questionnaires?.length ?? 0) + (input.narrativeHistory?.length ?? 0); };
-export const arenaReadinessMessage = (draft: ArenaDraft, product: DesktopArenaProduct = 'battle', editorPreview = false): string | null => {
+export const arenaReadinessMessage = (draft: ArenaDraft, product: DesktopArenaProduct = 'battle', editorPreview = false, strictRandom = false): string | null => {
+  if (strictRandom && draft.combatants.length !== 1) return '严格排位需选择一张自有角色卡。';
   if (!editorPreview && draft.combatants.some(item => !isArenaRealCombatant(item))) return '随机角色尚未生成。';
-  const issue = evaluateArenaBasicGenerationReadiness({ battleMode: draft.battleMode, combatantCount: draft.combatants.length, hasScenario: !!draft.scenario.content })[0];
+  const issue = evaluateArenaBasicGenerationReadiness({ battleMode: draft.battleMode, combatantCount: strictRandom ? 2 : draft.combatants.length, hasScenario: !!draft.scenario.content })[0];
   if (issue?.code === 'GENERATION_SCENARIO_REQUIRED') return '请先选择主情景。';
   if (issue) return `当前模式至少需要 ${ARENA_CANONICAL_CAPABILITIES.minCombatantsByMode[draft.battleMode]} 位角色。`;
   const payload = buildArenaGenerationInputSnapshot(buildDesktopArenaInput(editorPreview ? { ...draft, combatants: draft.combatants.filter(isArenaRealCombatant) } : draft, product));
   try { countBattleStoryCommitJsonBytes(payload, ARENA_CANONICAL_RESOURCE_LIMITS.requestBodyBytes); } catch { return '输入超过 Arena 资源上限或格式不受支持；请调整输入，内容不会被截断。'; }
-  if (!(editorPreview && draft.combatants.some(item => !isArenaRealCombatant(item))) && !validateArenaAiInputJson(JSON.stringify(payload))) return '输入超过 Arena 资源上限或格式不受支持；请调整输入，内容不会被截断。';
+  if (!(editorPreview && draft.combatants.some(item => !isArenaRealCombatant(item))) && !validateArenaAiInputJson(JSON.stringify(strictRandom ? { ...payload, combatants: [...payload.combatants, {}] } : payload))) return '输入超过 Arena 资源上限或格式不受支持；请调整输入，内容不会被截断。';
   return null;
 };
 
@@ -363,7 +364,7 @@ export class DesktopArenaSession {
     intent: Omit<ArenaHostedIntent, 'requestId'>, actor: DesktopArenaHostedActor, replaceRequestId?: string, repair?: import('./hosted-recovery').ArenaHostedRecoveryReplacement): Promise<void> {
     if (this.disposed || this.isBusy() || this.state.pendingRestore || !this.scopeKey) return;
     if (input.generationMode !== intent.generationMode) { this.publish({ message: '输出方式与已选执行方式不一致，请重新确认。' }); return; }
-    const error = arenaReadinessMessage(input, this.dependencies.product); if (error) { this.publish({ message: error }); return; }
+    const error = arenaReadinessMessage(input, this.dependencies.product, false, intent.strictRandomMatch); if (error) { this.publish({ message: error }); return; }
     const requestId = (this.dependencies.requestId ?? (() => crypto.randomUUID()))();
     await this.runHosted(options, { ...clone(intent), requestId }, clone(actor), clone(withoutNarrativeDrafts(input)), undefined, replaceRequestId, repair);
   }
@@ -522,6 +523,7 @@ export class DesktopArenaSession {
     this.publish({ phase: 'completed', report: outcome.report, renderSnapshot: outcome.renderSnapshot ?? null, draft, candidates, message: input.reportFormat === 'web' && outcome.metaStatus !== 'valid' ? input.webPackageRef ? ARENA_WEB_PACKAGE_META_ABSENT_MESSAGE : '生成完成，未提供可用机器元数据，未应用角色效果。源码仍可保存和导出。' : '生成完成。工作副本已更新；保存到本地库需单独确认操作。' });
   }
   private clearHostedSoftTimeout() { if (this.state.hosted?.softTimeoutWarning) this.publish({ hosted: { ...this.state.hosted, softTimeoutWarning: null } }); }
+  leaveStrictView() { this.clearHostedSoftTimeout(); this.controller?.abort('strict-view-detached'); }
   cancel() { this.roleController?.abort(); this.clearHostedSoftTimeout(); this.controller?.abort(this.resultMode === 'hosted' ? ARENA_HOSTED_USER_STOP : undefined); this.importController?.abort(); }
   detach() { this.roleController?.abort(); this.clearHostedSoftTimeout(); this.controller?.abort(ARENA_HOSTED_DETACH); this.importController?.abort(); }
   manualRepairGenerationId(): string | null {

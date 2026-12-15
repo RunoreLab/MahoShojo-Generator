@@ -3,7 +3,6 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PublicSeasonMeta, PublicSeasonsConfig } from '@mahoshojo/contracts/public-ranking';
-import { PRESET_LIST } from '@mahoshojo/domain/presets';
 import { SCENARIO_PRESET_LIST } from '@mahoshojo/domain/scenario-presets';
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke, Channel: class {} }));
@@ -17,7 +16,7 @@ const season: PublicSeasonMeta = { id: 'S1', name: '合成赛季', status: 'curr
 const reply = (seasons: PublicSeasonMeta[] = [season]) => ({ kind: 'seasons', data: { schemaVersion: 1, seasons } satisfies PublicSeasonsConfig });
 const input = (): DesktopStrictSetupInput => {
   const draft = createInitialArenaDraft();
-  return { draft: { ...draft, combatants: PRESET_LIST.slice(0, 2).map((preset) => ({ type: 'general-character', data: { name: '角色' }, isValid: false, isPreset: true, desktopSource: 'preset' as const, filename: preset.filename })),
+  return { draft: { ...draft, combatants: [{ type: 'general-character', data: { name: '角色' }, isValid: false, isPreset: false, desktopSource: 'online', filename: 'own.json', sourceDataCardId: 'own-card' }],
     settings: { ...draft.settings, readArenaHistory: false, readCurrentState: false, readNarrativeHistory: false } },
   isAuthenticated: true, executionLocation: 'server', modelId: 'default', modelUnavailable: false, adjudicationEventCount: 0 };
 };
@@ -119,7 +118,7 @@ describe('Desktop diagnostic source projection', () => {
   it('never promotes cloud IDs, cached provenance or imported content to online role identity', () => {
     const props = input();
     const draft = { ...props.draft, combatants: props.draft.combatants.map((card) => ({ ...card, isPreset: false,
-      sourceDataCardId: 'unverified-id', data: { ...card.data, cloudRef: { id: 'cloud-id' }, nativeAllowed: true }, characterGuidance: '不要遗漏' })) };
+      desktopSource: undefined, sourceDataCardId: 'unverified-id', data: { ...card.data, cloudRef: { id: 'cloud-id' }, nativeAllowed: true }, characterGuidance: '不要遗漏' })) };
     const before = structuredClone(draft);
     const result = describeDesktopStrictSetup({ ...props, draft }, season);
     expect(result.reasons).toContain('本地、缓存或导入副本的线上角色身份尚未确认');
@@ -166,7 +165,7 @@ describe('Desktop explicit Strict server advisory', () => {
     await act(async () => findButton('检查服务器计分条件').click());
     expect(mocks.invoke.mock.calls.at(-1)?.[0]).toBe('cloud_arena_strict_preflight');
     expect(mocks.invoke.mock.calls.at(-1)?.[1].request).toMatchObject({ expectedUserId: 7, body: { combatants: [
-      { isPreset: true, filename: PRESET_LIST[0]!.filename, sourceDataCardId: null }, { isPreset: true, filename: PRESET_LIST[1]!.filename, sourceDataCardId: null } ] } });
+      { isPreset: false, filename: null, sourceDataCardId: 'own-card' } ] } });
     expect(JSON.stringify(mocks.invoke.mock.calls.at(-1))).not.toContain('data');
     expect(journey.checked).toHaveBeenCalledWith({ key: journey.snapshotKey, season, result: preflight() });
     expect(container.textContent).toContain('当前服务器预检未发现计分阻断');

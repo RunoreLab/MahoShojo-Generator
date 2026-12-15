@@ -52,7 +52,7 @@ export function describeDesktopStrictSetup(input: DesktopStrictSetupInput, seaso
   });
   if (input.executionLocation !== 'server') reasons.push('严格排位需服务器执行；当前选择为客户端');
   if (!input.modelId || input.modelUnavailable) reasons.push('当前 AI 模型配置尚不可用');
-  if (draft.combatants.length !== 2) reasons.push('严格计分需 2 人对战');
+  if (draft.combatants.length !== 1 || presets[0]?.isPreset) reasons.push('严格排位需选择一张自己的线上公开角色卡');
   if (presets.length !== draft.combatants.length) reasons.push('本地、缓存或导入副本的线上角色身份尚未确认');
   if (draft.combatants.filter(isArenaRealCombatant).some((card) => card.characterGuidance?.trim()) && !presets.some((card) => card.characterGuidance?.trim())) {
     reasons.push('需清空「角色行动引导」');

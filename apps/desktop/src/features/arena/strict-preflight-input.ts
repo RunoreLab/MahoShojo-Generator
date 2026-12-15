@@ -10,7 +10,7 @@ export function buildDesktopStrictPreflightInput(draft: ArenaDraft, target: Reso
   const lore = (questionnaires ?? []).filter((value): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value))
     .filter(value => value.useLore !== false && typeof value.loreMarkdown === 'string' && value.loreMarkdown.trim());
   const questionnaireLoreIds = [...new Set(lore.map(value => typeof value.id === 'string' ? value.id.trim() : '').filter(Boolean))].slice(0, 20);
-  const combatants = draft.combatants.filter(item => !('type' in item && String(item.type).startsWith('random-'))).slice(0, 1).map(projectDesktopArenaCombatant).map(card => ({ isPreset: card.isPreset,
+  const combatants = draft.combatants.map(projectDesktopArenaCombatant).map(card => ({ isPreset: card.isPreset,
     filename: card.isPreset ? card.filename : null, sourceDataCardId: card.sourceDataCardId ?? null, characterGuidance: card.characterGuidance ?? null }));
   return StrictPreflightInputSchema.parse({ battleMode: draft.battleMode, language: draft.selectedLanguage, storyLength: draft.storyLength,
     scenarioEnabled: draft.battleMode === 'scenario' && !!draft.scenario.content,

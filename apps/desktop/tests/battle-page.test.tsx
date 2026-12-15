@@ -22,7 +22,7 @@ import type { AiStreamEvent } from '@mahoshojo/ai-core/stream-events';
 import { builtinWebPackageSource, BUILTIN_WEB_PACKAGE_PRESETS, packWebPackageZip, unpackWebPackageZip } from '@mahoshojo/web-package';
 import type { LocalWebPackageRecordV1 } from '@mahoshojo/local-library/web-package-record';
 import type { LocalCardRecordV1 } from '@mahoshojo/local-library/record';
-import { ADVANCED_ARENA_DRAFT_KEY, ARENA_DRAFT_KEY, createInitialArenaDraft, type ArenaDraft } from '../src/features/arena/session';
+import { ADVANCED_ARENA_DRAFT_KEY, ARENA_DRAFT_KEY, createInitialArenaDraft, DesktopArenaSession, type ArenaDraft } from '../src/features/arena/session';
 import { DESKTOP_AI_CONFIG_STORAGE_KEY } from '../src/features/ai-config/desktop-ai-config-store';
 import { getDesktopAiConfigStore, resetDesktopAiConfigStoreForTests } from '../src/features/ai-config/use-desktop-ai-config';
 import { arenaWebPackageFixture, wrappedArenaWebPackageFile } from './fixtures/arena-web-package';
@@ -1579,10 +1579,17 @@ describe('Desktop Strict preparation and real dispatch boundary', () => {
       const store = getDesktopAiConfigStore(); store.selectExecutionLocation('server'); store.selectProviderTarget({ kind: 'preset', providerId: 'deepseek' });
       store.selectPresetModel('deepseek', 'deepseek-chat'); store.setPresetKeyDraft('deepseek', 'synthetic-prepared-key'); store.selectExecutionLocation('client');
     });
-    for (const index of [0, 1]) {
-      const preset = container.querySelectorAll<HTMLButtonElement>('[aria-label^="选择预设角色："]')[index]!;
-      expect(preset).toBeTruthy(); await act(async () => preset.click()); await settle();
-    }
+    // Inject a trusted online selection at the editor boundary. Real session, preflight and Hosted request follow.
+    const selected = vi.spyOn(DesktopArenaSession.prototype, 'importInput');
+    const preset = container.querySelector<HTMLButtonElement>('[aria-label^="选择预设角色："]')!;
+    await act(async () => preset.click()); await settle();
+    const session = selected.mock.contexts.at(-1)!;
+    selected.mockRestore();
+    const current = session.getSnapshot().draft;
+    await act(async () => session.updateDraft({ ...current, combatants: current.combatants.map(card => ({
+      ...card, isPreset: false, desktopSource: 'online' as const, sourceDataCardId: 'strict-fixture',
+    })) }));
+    await settle();
     const before = localStorage.getItem(DESKTOP_AI_CONFIG_STORAGE_KEY);
     const details = container.querySelector<HTMLDetailsElement>('details[aria-label="严格排位配置检查"]')!;
     await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); }); await settle();
@@ -1601,7 +1608,7 @@ describe('Desktop Strict preparation and real dispatch boundary', () => {
     await click('检查服务器计分条件'); expect(button('生成战报').disabled).toBe(false);
     await click('生成战报'); await vi.waitFor(() => expect(creates()).toHaveLength(1));
     expect(owner.mock.calls[0]?.[1]).toEqual({ executionLocation: 'server' });
-    expect(creates()[0]![1].request).toMatchObject({ product, actor: { kind: 'account', expectedUserId: 7 }, body: { arenaFreeRankingEnabled: false, readArenaHistory: false, readCurrentState: false, combatants: [{ isPreset: true }, { isPreset: true }] } });
+    expect(creates()[0]![1].request).toMatchObject({ product, actor: { kind: 'account', expectedUserId: 7 }, body: { arenaFreeRankingEnabled: false, readArenaHistory: false, readCurrentState: false, strictRandomMatch: true, combatants: [{ isPreset: false, sourceDataCardId: 'strict-fixture' }] } });
     expect(calls()).toHaveLength(0); expect(received).toHaveLength(0);
     expect(localStorage.getItem(DESKTOP_AI_CONFIG_STORAGE_KEY)).toBe(before);
     await click('退出严格排位准备'); expect(button('客户端').disabled).toBe(false);
@@ -1682,7 +1689,7 @@ describe('Desktop Strict preparation and real dispatch boundary', () => {
     expect(button('生成战报').disabled).toBe(true);
     await click('退出严格排位准备');
     const key = ADVANCED_ARENA_DRAFT_KEY, saved = JSON.parse(localStorage.getItem(key)!);
-    expect(saved.draft.combatants.every((card: { desktopSource?: string }) => card.desktopSource === 'preset')).toBe(true);
+    expect(saved.draft.combatants.every((card: { desktopSource?: string }) => card.desktopSource === 'online')).toBe(true);
     await act(async () => root.unmount()); root = createRoot(container); await mount();
     const details = container.querySelector<HTMLDetailsElement>('details[aria-label="严格排位配置检查"]')!;
     await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); }); await settle();

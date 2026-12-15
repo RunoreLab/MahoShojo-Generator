@@ -68,7 +68,7 @@ function OpenDiagnostics(props: Props) {
             <p>当前赛季：{formatSeasonTitle(season)}</p>
             <p>要求：{formatBattleModeLabel(setup.rules.mode)}模式 · 简体中文 · 选择 1 张己方角色卡 · 服务器随机匹配对手并决定顺序</p>
               <p className="whitespace-pre-wrap break-words">故事引导：{setup.rules.storyGuidance || '留空'}</p>
-            <p>对手只会在开始生成后由服务器确定；开始前显示为随机对手占位。</p>
+            <p>？ 随机排位对手 · 点击生成后锁定。锁定即扣 1 次，离开后比赛继续，失败不自动返还。</p>
             {setup.rules.mode === 'scenario' && season.specialRules?.scenarioPresetFilename ? <p className="break-words">指定情景：{season.specialRules.scenarioPresetFilename}（本机文件名不代表已确认预设来源）</p> : null}
             <p className="break-words">Lore：{setup.rules.questionnaireLorePresetIds.length > 0 ? `需注入 ${setup.rules.questionnaireLorePresetIds.join('、')}` : setup.rules.questionnaireLoreAllowed ? '允许注入' : '关闭注入'}</p>
           </div>
@@ -83,7 +83,7 @@ function OpenDiagnostics(props: Props) {
             {currentCheck?.result ? <div role="status" aria-label="服务器预检结果">
               <p>{currentCheck.result.willCount ? '当前服务器预检未发现计分阻断；开始生成后仍可能因规则或状态变化不计分。' : '当前服务器预检发现计分阻断。'}</p>
               {currentCheck.result.reasons.length ? <ul>{currentCheck.result.reasons.map(reason => <li key={reason}>{formatStrictReason(reason)}</li>)}</ul> : null}
-              <p>今日计分：{currentCheck.result.daily.used ?? '未知'} / {currentCheck.result.daily.limit}；同组合：{currentCheck.result.pair.used ?? '未知'} / {currentCheck.result.pair.limit}</p>
+              <p>今日已用 {currentCheck.result.daily.used ?? '未知'} / {currentCheck.result.daily.limit}</p>
               {currentCheck.result.pair.nextEligibleAtIso ? <p>服务器返回的下次可计分时间：{currentCheck.result.pair.nextEligibleAtIso}</p> : null}
             </div> : null}
           </div> : null}

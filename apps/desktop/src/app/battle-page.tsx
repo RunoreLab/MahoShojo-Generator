@@ -193,7 +193,7 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
   const reportCardWidth = useDesktopReportCardWidth();
   const cardWidthPx = resolveBattleReportCardManualWidthPx(reportCardWidth.value);
   const draft = state.draft;
-  const readinessMessage = useMemo(() => arenaReadinessMessage(draft, product, true), [draft, product]);
+  const readinessMessage = useMemo(() => arenaReadinessMessage(draft, product, true, strictActive), [draft, product, strictActive]);
   const referenceCount = useMemo(() => arenaReferenceCount(draft), [draft]);
   const inheritedAdjudication = useMemo(() => inheritedArenaAdjudication(draft, product), [draft, product]);
   // Do not include credential presence probes or preparing-state changes: they do not change target identity.
@@ -282,7 +282,7 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
     };
     const originalIdentity = preparationIdentity();
     const original = session.getSnapshot().draft;
-    if (original.combatants.filter(item => !('type' in item && String(item.type).startsWith('random-'))).length !== 1) {
+    if (original.combatants.length !== 1) {
       setError('进入严格排位前请只保留一张己方角色卡。对手会在开始生成后由服务器匹配。');
       return;
     }
@@ -546,7 +546,7 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
     try { sourceDraft = session.materializeRandomPlaceholders(session.getSnapshot().draft); } catch (cause) { reportError(cause); return; }
     const checked = strictCheckRef.current, strictKey = strictSnapshotKey, strictIntent = strictActiveRef.current, credentialEpoch = cloudStore.getCredentialEpoch();
     const snapshot = structuredClone(sourceDraft); const frozen = { ...snapshot, customStoryLength: normalizeCustomStoryLength(snapshot.customStoryLength) };
-    const readiness = arenaReadinessMessage(frozen, product); if (readiness) { setError(readiness); return; }
+    const readiness = arenaReadinessMessage(frozen, product, false, strictIntent); if (readiness) { setError(readiness); return; }
     const epoch = ownerEpoch.current; preparing.current = true; setError(null);
     void aiStore.withPreparedGeneration(async (prepared) => {
       if (roomOwner.isConstrained() || epoch !== ownerEpoch.current || !prepared.modelId || !prepared.providerTarget) return;
@@ -562,7 +562,7 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
         const config = prepared.providerTarget.kind === 'preset'
           ? { presetConfig: { providerId: prepared.providerTarget.providerId, modelId: prepared.modelId, generationOverrides: prepared.generationOverrides } }
           : { systemConfig: { ...(prepared.modelId !== 'default' ? { modelId: prepared.modelId } : {}), generationOverrides: prepared.generationOverrides } };
-        await session.generateHosted({ invoke }, strictIntent ? { ...frozen, combatants: frozen.combatants.filter(item => !('type' in item && String(item.type).startsWith('random-'))).slice(0, 1) } : frozen,
+        await session.generateHosted({ invoke }, frozen,
         { mode: 'hosted', generationMode: frozen.generationMode, modelId: prepared.modelId, ...(strictIntent ? { strictRandomMatch: true as const } : {}), ...config }, actor, previousRequest, repair);
         return;
       }
@@ -813,7 +813,7 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
         actions: <>
           <div className="flex items-center justify-center gap-2 flex-wrap">
             <button type="button" className={generationSubmitClassName} disabled={disabled || !strictReady || !!hostedUnavailable || !!target.unavailableReason || !!readinessMessage || (hostedTarget && recovery.blocked && !repairHint)} onClick={generate}>生成战报</button>
-            {busy && (!storyOwner.isBusy() || !storyState.hosted?.busy || storyState.hosted.busy === 'model') ? <StreamStopButton compact disabled={state.saving || packageState.busy} onClick={() => { aiStore.cancelPreparingGeneration(); ownerEpoch.current += 1; if (storyOwner.isBusy()) storyOwner.cancel(); else session.cancel(); }} label={storyOwner.isBusy() ? storyState.hosted?.busy === 'model' ? '请求服务器停止' : '取消生成' : state.generation?.intent.mode === 'hosted' || state.hosted ? '请求服务器停止' : '取消生成'} /> : null}
+            {busy && (!storyOwner.isBusy() || !storyState.hosted?.busy || storyState.hosted.busy === 'model') ? <StreamStopButton compact disabled={state.saving || packageState.busy} onClick={() => { aiStore.cancelPreparingGeneration(); ownerEpoch.current += 1; if (storyOwner.isBusy()) storyOwner.cancel(); else if (strictActive) session.leaveStrictView(); else session.cancel(); }} label={strictActive ? '离开观看' : storyOwner.isBusy() ? storyState.hosted?.busy === 'model' ? '请求服务器停止' : '取消生成' : state.generation?.intent.mode === 'hosted' || state.hosted ? '请求服务器停止' : '取消生成'} /> : null}
           </div>
           <DesktopArenaRecoveryControls scopeKey={`${scope}:${state.generation?.intent.requestId ?? state.hostedGenerationId ?? 'draft'}`} pointer={recovery.pointer} showRecoveryCheck={hostedTarget || !!recovery.pointer || recovery.blocked}
             recoveryError={recovery.error} blocked={recovery.blocked} disabled={disabled} identityReady={cloudState.bootstrapped} diagnosing={diagnosing}

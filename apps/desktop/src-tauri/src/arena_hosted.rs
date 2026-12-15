@@ -1290,6 +1290,7 @@ fn validate_body_with_reconciliation(body: &Value, reconciliation: bool) -> Resu
         "webPackageRef",
         "webPackagePromptProjection",
         "arenaFreeRankingEnabled",
+        "strictRandomMatch",
         "userGuidance",
         "scenario",
         "auxScenarios",
@@ -1333,7 +1334,12 @@ fn validate_body_with_reconciliation(body: &Value, reconciliation: bool) -> Resu
         .get("combatants")
         .and_then(Value::as_array)
         .ok_or_else(invalid)?;
-    if combatants.len() < minimum
+    let invalid_count = match map.get("strictRandomMatch") {
+        None => combatants.len() < minimum,
+        Some(Value::Bool(true)) => combatants.len() != 1,
+        _ => true,
+    };
+    if invalid_count
         || combatants.len() > 32
         || combatants.iter().any(|v| !v.is_object())
     {
