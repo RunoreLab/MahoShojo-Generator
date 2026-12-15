@@ -29,7 +29,7 @@ overrides:
   # GHSA-4x5r-pxfx-6jf8: remain on Babel 7 while taking the arbitrary file read fix.
   '@babel/core@7': 7.29.7
   # GHSA-2464-fhr4-w9xw: keep Next image optimization on the patched sharp line.
-  'next@16.4.6>sharp': 0.35.5
+  'next@16.5.1>sharp': 0.35.5
   # Keep Express tooling on same-major patches for GHSA-27r3-jxmh-p828 and GHSA-jqcg-44mw-7w3h.
   body-parser@2: 2.4.0
   proxy-addr@2: 2.0.8
@@ -39,7 +39,6 @@ overrides:
   source-map-js@1: 1.2.2
   vite@8: 8.1.6
   # GHSA-xjj6-f33q-929c / GHSA-2m5v-pch6-74hx: preserve each parent major.
-  'miniflare@5.20261006.1-alpha>undici': 7.30.1
   'jsdom@30.0.1>undici': 8.12.2
 allowBuilds:
   better-sqlite3: true
