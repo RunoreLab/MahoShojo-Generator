@@ -1,8 +1,19 @@
 import fixture from '../fixtures/provider-targets.json';
 import { describe, expect, it } from 'vitest';
-import { DesktopProviderTargetSchema, ProviderTargetSchema, ProviderModelIdSchema, presetApiKeyRef, providerTargetKey } from '../src/provider-target';
+import { DesktopChatGptStatusSchema, DesktopProviderTargetSchema, ProviderTargetSchema, ProviderModelIdSchema, presetApiKeyRef, providerTargetKey } from '../src/provider-target';
 
 describe('provider target identity', () => {
+  it('accepts older subscription catalogs and only bounded known reasoning levels', () => {
+    const catalog = (reasoningLevels?: unknown) => DesktopChatGptStatusSchema.safeParse({
+      connected: true, supported: true, consentRequired: false, connectionId: 'a'.repeat(32),
+      accountLabel: null, revocationUnconfirmed: false,
+      models: [{ id: 'model', label: 'Model', ...(reasoningLevels === undefined ? {} : { reasoningLevels }) }],
+    }).success;
+    expect(catalog()).toBe(true);
+    expect(catalog(['none', 'medium', 'max'])).toBe(true);
+    expect(catalog(['custom'])).toBe(false);
+    expect(catalog(Array(8).fill('high'))).toBe(false);
+  });
   it('keeps preset and custom identities independent', () => {
     expect(providerTargetKey(ProviderTargetSchema.parse({ kind: 'preset', providerId: 'deepseek' }))).toBe('preset:deepseek');
     expect(providerTargetKey(ProviderTargetSchema.parse({ kind: 'custom', profileId: 'deepseek' }))).toBe('custom:deepseek');

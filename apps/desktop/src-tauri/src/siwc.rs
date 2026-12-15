@@ -76,6 +76,8 @@ pub(crate) fn error(code: ErrorCode) -> Error {
 pub(crate) struct Model {
     id: String,
     label: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    reasoning_levels: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -143,6 +145,7 @@ pub(crate) struct State {
 }
 
 pub(crate) struct Lease {
+    pub(crate) reasoning_levels: Vec<String>,
     pub(crate) token: Zeroizing<String>,
     pub(crate) cancelled: CancellationToken,
 }
@@ -297,10 +300,13 @@ impl State {
         if runtime.models.is_empty() {
             runtime.models = fetch_models(&http, &token).await?;
         }
-        if !runtime.models.iter().any(|model| model.id == model_id) {
-            return Err(error(ErrorCode::ModelUnavailable));
-        }
+        let model = runtime
+            .models
+            .iter()
+            .find(|model| model.id == model_id)
+            .ok_or_else(|| error(ErrorCode::ModelUnavailable))?;
         Ok(Lease {
+            reasoning_levels: model.reasoning_levels.clone(),
             token,
             cancelled: runtime.active.child_token(),
         })
@@ -477,12 +483,53 @@ fn grant_from_reply(reply: TokenReply, previous_scope: &str) -> Result<Option<Gr
     }))
 }
 
+// Provider descriptions and unknown levels never cross the Native boundary.
+fn reasoning_levels(raw: &serde_json::Value) -> Vec<String> {
+    let Some(levels) = raw.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in levels {
+        if let Some(level @ ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max")) =
+            item.get("effort").and_then(serde_json::Value::as_str)
+        {
+            if !out.iter().any(|value| value == level) {
+                out.push(level.to_owned());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn subscription_reasoning_levels_are_optional_bounded_and_closed() {
+    use serde_json::json;
+    assert!(reasoning_levels(&json!(null)).is_empty());
+    assert!(reasoning_levels(&json!({"effort":"low"})).is_empty());
+    let levels = reasoning_levels(&json!([
+        {"effort":"none"}, {"effort":"high","description":"private"},
+        {"effort":"high"}, {"effort":"unknown"}, "max", {"effort":"max"}
+    ]));
+    assert_eq!(levels, ["none", "high", "max"]);
+    let model = Model {
+        id: "m".into(),
+        label: "M".into(),
+        reasoning_levels: levels,
+    };
+    assert_eq!(
+        json!(model),
+        json!({"id":"m","label":"M","reasoningLevels":["none","high","max"]})
+    );
+}
+
 async fn fetch_models(http: &reqwest::Client, token: &str) -> Result<Vec<Model>, Error> {
     #[derive(Deserialize)]
     struct Offering {
         slug: String,
         display_name: Option<String>,
         visibility: String,
+        #[serde(default)]
+        supported_reasoning_levels: serde_json::Value,
     }
     #[derive(Deserialize)]
     struct Catalog {
@@ -515,7 +562,11 @@ async fn fetch_models(http: &reqwest::Client, token: &str) -> Result<Vec<Model>,
                 .as_deref()
                 .and_then(safe_label)
                 .unwrap_or_else(|| id.clone());
-            Some(Model { id, label })
+            Some(Model {
+                id,
+                label,
+                reasoning_levels: reasoning_levels(&model.supported_reasoning_levels),
+            })
         })
         .take(256)
         .collect())

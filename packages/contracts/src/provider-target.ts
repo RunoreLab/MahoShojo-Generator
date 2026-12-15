@@ -1,4 +1,5 @@
 import { z } from './zod';
+import { AiExecutionThinkingEffortSchema } from './ai-execution';
 import { OpaqueKeySchema } from './primitives';
 
 /** Identity is independent of execution location. Existing Profiles remain custom assets. */
@@ -31,7 +32,11 @@ export const DesktopChatGptStatusSchema = z.object({
   consentRequired: z.boolean(),
   connectionId: ChatGptConnectionIdSchema.nullable(),
   accountLabel: z.string().min(1).max(400).nullable(),
-  models: z.array(z.object({ id: ProviderModelIdSchema, label: z.string().min(1).max(400) }).strict()).max(256),
+  models: z.array(z.object({
+    id: ProviderModelIdSchema,
+    label: z.string().min(1).max(400),
+    reasoningLevels: z.array(z.union([z.literal('none'), AiExecutionThinkingEffortSchema])).max(7).optional(),
+  }).strict()).max(256),
   revocationUnconfirmed: z.boolean(),
 }).strict();
 export type DesktopChatGptStatus = z.infer<typeof DesktopChatGptStatusSchema>;
