@@ -115,6 +115,7 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
     resolveArenaRoomGenerationPreflight,
   } = useBattleEngine();
   const useBattleSelector = <T,>(selector: (state: BattleStoreState) => T) => useBattleStore(selector);
+  const strictRandom = useBattleSelector((state) => state.strictRandomMatchEnabled);
   const combatants = useBattleSelector((state) => state.combatants);
   const battleMode = useBattleSelector((state) => state.battleMode);
   const generationMode = useBattleSelector((state) => state.generationMode);
@@ -314,6 +315,12 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
         onConfirm={confirmGenerateAfterUnconfirmedCancel}
         onClose={dismissUnconfirmedCancelPrompt}
       />
+      {strictRandom && !roomAction.inRoom && !isGenerating && (
+        <div className="mb-3 rounded-xl border border-dashed border-purple-300 bg-purple-50 p-3 text-sm text-purple-900">
+          <strong>？ 随机排位对手</strong>
+          <p>开始生成后匹配。锁定即扣 1 次，离开后比赛继续。</p>
+        </div>
+      )}
       <div className="flex items-center justify-center gap-2 flex-wrap">
         <button
           onClick={() => handleGenerate()}
@@ -321,13 +328,13 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
             isGenerating ||
             isCooldown ||
             (roomAction.inRoom && !roomAction.canStart && !roomAction.canRetry) ||
-            (!roomAction.inRoom && (battleMode === 'daily' || battleMode === 'scenario'
+            (!roomAction.inRoom && (strictRandom ? combatants.length !== 1 : battleMode === 'daily' || battleMode === 'scenario'
               ? combatants.length < 1
               : combatants.length < 2))
           }
           className="generate-button"
         >
-          {getButtonText()}
+          {strictRandom && !roomAction.inRoom && !isGenerating ? '开始生成 · 随机排位' : getButtonText()}
         </button>
         {isGenerating && generationMode === 'stream' && !roomAction.inRoom ? (
           <StreamStopButton
@@ -338,7 +345,7 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
                 ? '正在停止…'
                 : isRecoveringArenaGeneration
                   ? '放弃恢复'
-                  : '停止生成'
+                  : strictRandom ? '离开观看' : '停止生成'
             }
           />
         ) : null}

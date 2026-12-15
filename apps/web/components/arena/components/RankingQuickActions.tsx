@@ -133,6 +133,8 @@ const formatStrictReasonWithDetails = (
   range: StrictRangeInfo | null,
   pair: StrictPairInfo | null,
 ): string => {
+  if (code === 'random-disabled') return '请开启严格排位随机匹配';
+  if (code === 'random-owner') return '请只选择一张自己的公开、已审核角色卡';
   if (code === 'strict-out-of-range') {
     if (!range || typeof range !== 'object') return formatStrictReason(code);
 
@@ -177,6 +179,8 @@ export function RankingQuickActions() {
   const setSelectedLanguage = useBattleSelector((state) => state.setSelectedLanguage);
   const arenaFreeRankingEnabled = useBattleSelector((state) => state.arenaFreeRankingEnabled);
   const setArenaFreeRankingEnabled = useBattleSelector((state) => state.setArenaFreeRankingEnabled);
+  const strictRandomMatchEnabled = useBattleSelector((state) => state.strictRandomMatchEnabled);
+  const setStrictRandomMatchEnabled = useBattleSelector((state) => state.setStrictRandomMatchEnabled);
   const storyLength = useBattleSelector((state) => state.storyLength);
   const settings = useBattleSelector((state) => state.settings);
   const updateSettings = useBattleSelector((state) => state.updateSettings);
@@ -507,7 +511,8 @@ export function RankingQuickActions() {
     if (battleMode !== seasonStrictRules.mode) {
       reasons.push(seasonStrictRules.mode === 'classic' ? 'mode-not-classic' : 'mode-not-season');
     }
-    if (combatants.length !== 2) reasons.push('combatant-count-not-2');
+    if (!strictRandomMatchEnabled) reasons.push('random-disabled');
+    if (combatants.length !== 1 || readableCombatants.length !== 1 || readableCombatants[0]?.isPreset) reasons.push('random-owner');
     if (selectedLanguage !== 'zh-CN') reasons.push('language-not-zh-cn');
 
     const actualStoryGuidance = normalizeStrictStoryGuidance(settings.userGuidance);
@@ -556,7 +561,7 @@ export function RankingQuickActions() {
       if (auxScenarios.length > 0) reasons.push('season-aux-scenarios-not-allowed');
     }
 
-    if (combatants.length === 2) {
+    if (combatants.length === 1) {
       const invalid = readableCombatants.some((c) => {
         if (c.isPreset) return !(typeof c.filename === 'string' && c.filename.trim());
         return !(typeof c.sourceDataCardId === 'string' && c.sourceDataCardId.trim());
@@ -570,6 +575,7 @@ export function RankingQuickActions() {
     auxScenarios.length,
     materials.length,
     battleMode,
+    strictRandomMatchEnabled,
     combatants.length,
     isAuthenticated,
     readableCombatants,
@@ -597,7 +603,7 @@ export function RankingQuickActions() {
       setIsCheckingStrictPreflight(false);
       return;
     }
-    if (localStrictReasons.length > 0) {
+    if (isGenerating || localStrictReasons.length > 0) {
       setStrictPreflight(null);
       setIsCheckingStrictPreflight(false);
       return;
@@ -637,7 +643,7 @@ export function RankingQuickActions() {
       controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [isAuthenticated, localStrictReasons.length, strictPreflightPayload]);
+  }, [isAuthenticated, localStrictReasons.length, strictPreflightPayload, isGenerating]);
 
   const strictIndicator = useMemo(() => {
     if (strictPreflight?.success === true) {
@@ -730,6 +736,13 @@ export function RankingQuickActions() {
           </div>
         </label>
 
+        <label className={`flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3 ${isGenerating ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}>
+          <div className="min-w-0"><div className="text-sm font-medium text-gray-900">严格排位随机匹配</div>
+            <p className="mt-1 text-xs text-gray-600">只选一张自己的公开角色卡。点击生成后随机匹配并决定顺序，锁定即扣 1 次，生成失败不自动返还。</p></div>
+          <input type="checkbox" role="switch" checked={strictRandomMatchEnabled} disabled={isGenerating}
+            onChange={(event) => setStrictRandomMatchEnabled(event.target.checked)} aria-label="启用严格排位随机匹配" />
+        </label>
+
         <div className="grid gap-3 sm:grid-cols-2">
           <StrictSetupChecklist reasons={strictSetupMissingReasons} />
 
@@ -755,7 +768,7 @@ export function RankingQuickActions() {
                         : '按 UTC 统计：每日 UTC 00:00 刷新（北京时间 08:00）'
                     }
                   >
-                    今日严格 {strictIndicator.daily.used}/{strictIndicator.daily.limit}
+                    今日已用 {strictIndicator.daily.used}/{strictIndicator.daily.limit}
                   </span>
                 ) : null}
                 {strictIndicator.source === 'server' && strictIndicator.pair?.used != null ? (
@@ -775,7 +788,7 @@ export function RankingQuickActions() {
                     strictCountReady ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                   }`}
                 >
-                  {strictCountReady ? '可计分' : '不可计分'}
+                  {strictCountReady ? '可申请匹配' : '未就绪'}
                 </span>
               </div>
             </div>

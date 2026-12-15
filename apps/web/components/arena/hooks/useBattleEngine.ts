@@ -342,6 +342,7 @@ export const useBattleEngine = () => {
   const setResultWebReady = useBattleSelector((state) => state.setResultWebReady);
   const generationMode = useBattleSelector((state) => state.generationMode);
   const arenaFreeRankingEnabled = useBattleSelector((state) => state.arenaFreeRankingEnabled);
+  const strictRandomMatchEnabled = useBattleSelector((state) => state.strictRandomMatchEnabled);
   const scenario = useBattleSelector((state) => state.scenario);
   const auxScenarios = useBattleSelector((state) => state.auxScenarios);
   const materials = useBattleSelector((state) => state.materials);
@@ -511,7 +512,13 @@ export const useBattleEngine = () => {
     const shouldUseScenario = battleMode === 'scenario' && Boolean(scenario.content);
 
     // 计算总角色数（包括占位符，因为它们会被解析为真实角色）
-    const totalCombatants = combatants.length;
+    const strictRandomMatch = strictRandomMatchEnabled && !roomAction.inRoom;
+    if (strictRandomMatch && (combatants.length !== 1 || !combatants[0] || !('data' in combatants[0])
+      || combatants[0].isPreset || !combatants[0].sourceDataCardId)) {
+      setError('严格排位请只选择一张自己的公开已审核角色卡。');
+      return;
+    }
+    const totalCombatants = strictRandomMatch ? 2 : combatants.length;
     const basicReadinessIssues = evaluateArenaBasicGenerationReadiness({
       battleMode,
       combatantCount: totalCombatants,
@@ -591,18 +598,18 @@ export const useBattleEngine = () => {
       sharedGenerationAbortController = requestAbortController;
       sharedGenerationStop = () => {
         if (!isLatestRequest() || requestAbortController.signal.aborted) return;
-        const state = resumableClientStarted && !generationTerminalObserved && isRequestIdentityCurrent()
+        const state = !strictRandomMatch && resumableClientStarted && !generationTerminalObserved && isRequestIdentityCurrent()
           ? 'cancelling' : null;
         useBattleStore.setState({
           arenaGenerationConnectionState: state,
           arenaGenerationCancellationRequestId: state ? activeGenerationRequestId : null,
         });
-        setError(!isRequestIdentityCurrent() ? null : state ? null : generationTerminalObserved
+        setError(!isRequestIdentityCurrent() ? null : strictRandomMatch ? '已离开观看。锁定后的严格排位会继续生成并结算。' : state ? null : generationTerminalObserved
           ? '已停止本地处理，服务器生成已结束。' : '已停止生成准备，尚未发送生成请求。');
         setIsGenerating(false);
         setIsStreaming(false);
         setStreamSoftTimeoutWarning(null);
-        requestAbortController.abort(STREAM_ABORT_REASON_USER);
+        requestAbortController.abort(strictRandomMatch ? 'strict-view-detached' : STREAM_ABORT_REASON_USER);
         // 手动停止按请求发出时间计算剩余冷却，不在停止后重新等待完整时长。
         if (generationDispatchedAt !== null) {
           const duration = providerCooldownConfig.currentMode === 'custom'
@@ -641,6 +648,10 @@ export const useBattleEngine = () => {
       if (!roomAction.inRoom) beforeDispatch();
 
       const freshCombatants = useBattleStore.getState().combatants.filter((item): item is CombatantData => 'data' in item);
+      if (strictRandomMatch && freshCombatants.length !== 1) {
+        setError('严格排位需要且只接受一张已选己方角色卡。');
+        return;
+      }
 
       const sensitiveTargets = [
         JSON.stringify(freshCombatants.map((c) => c.data)),
@@ -718,6 +729,7 @@ export const useBattleEngine = () => {
       }
       const requestBody = roomAction.inRoom ? null : {
         ...businessInputSnapshot,
+        ...(strictRandomMatch ? { strictRandomMatch: true as const } : {}),
         ...(webPackagePromptProjection ? { webPackagePromptProjection } : {}),
         customProvider: customProviderPayload ?? undefined,
       };
@@ -2237,6 +2249,7 @@ export const useBattleEngine = () => {
     setResultReportFormat,
     setResultWebReady,
     arenaFreeRankingEnabled,
+    strictRandomMatchEnabled,
     combatants,
     scenario,
     auxScenarios,
