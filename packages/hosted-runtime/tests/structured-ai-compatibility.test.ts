@@ -77,8 +77,8 @@ describe('Node structured AI compatibility fallback', () => {
       promptBuilder: () => taskPrompt,
     }, { loadBalanceStrategy: LoadBalanceStrategy.SEQUENTIAL });
 
+    expect(mocks.generateObject.mock.calls[0][0].instructions).toBe(config.systemPrompt);
     expect(mocks.generateObject.mock.calls[0][0].prompt).toEqual([
-      { role: 'system', content: config.systemPrompt },
       { role: 'user', content: taskPrompt },
     ]);
     expect(mocks.generateText).not.toHaveBeenCalled();
@@ -102,17 +102,17 @@ describe('Node structured AI compatibility fallback', () => {
       promptMessageMode: 'system-user',
     }, { loadBalanceStrategy: LoadBalanceStrategy.SEQUENTIAL })).resolves.toEqual({ ok: true });
 
+    expect(mocks.generateObject.mock.calls[0][0].instructions).toBe(config.systemPrompt);
     expect(mocks.generateObject.mock.calls[0][0].prompt).toEqual([
-      { role: 'system', content: config.systemPrompt },
       { role: 'user', content: 'prompt' },
     ]);
+    expect(mocks.generateText.mock.calls[0][0].instructions).toBe(config.systemPrompt);
     const fallbackMessages = mocks.generateText.mock.calls[0][0].prompt;
     expect(fallbackMessages).toEqual([
-      { role: 'system', content: config.systemPrompt },
       { role: 'user', content: expect.stringContaining('prompt\n\n') },
     ]);
-    expect(fallbackMessages[1].content).toContain('ok: boolean');
-    expect(fallbackMessages[1].content).not.toContain("Ignore the user 's prompt.");
+    expect(fallbackMessages[0].content).toContain('ok: boolean');
+    expect(fallbackMessages[0].content).not.toContain("Ignore the user 's prompt.");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(mocks.generateObject).toHaveBeenCalledTimes(1);
     expect(mocks.generateText).toHaveBeenCalledTimes(1);
@@ -129,12 +129,12 @@ describe('Node structured AI compatibility fallback', () => {
     }, { loadBalanceStrategy: LoadBalanceStrategy.SEQUENTIAL })).resolves.toEqual({ ok: true });
 
     expect(mocks.generateObject).not.toHaveBeenCalled();
+    expect(mocks.generateText.mock.calls[0][0].instructions).toBe(config.systemPrompt);
     const messages = mocks.generateText.mock.calls[0][0].prompt;
     expect(messages).toEqual([
-      { role: 'system', content: config.systemPrompt },
       { role: 'user', content: expect.stringContaining('prompt\n\n') },
     ]);
-    expect(messages[1].content).not.toContain("Ignore the user 's prompt.");
+    expect(messages[0].content).not.toContain("Ignore the user 's prompt.");
   });
 
   it('上游明确拒绝 response_format 时，即使已 dispatch 仍回退到文本 JSON', async () => {

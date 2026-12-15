@@ -340,10 +340,8 @@ async function generateWithStreamAIUsing(
 
 	                const result = streamText({
 	                    model: withModelReasoning(provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel)),
+                    ...(generationConfig.systemPrompt ? { instructions: generationConfig.systemPrompt } : {}),
                     prompt: [
-                        ...(generationConfig.systemPrompt
-                            ? [{ role: 'system' as const, content: generationConfig.systemPrompt }]
-                            : []),
                         {
                             role: 'user',
                             content: generationConfig.prompt,
