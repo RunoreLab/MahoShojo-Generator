@@ -45,7 +45,7 @@
     "@simplewebauthn/server": "14.2.0",
     "@tanstack/react-query": "^5.108.7",
     "@types/mdast": "^4.0.4",
-    "@zumer/snapdom": "^1.9.7",
+    "@zumer/snapdom": "3.10.1",
     "ai": "^6.0.347",
     "aws4fetch": "^1.0.20",
     "better-auth": "~1.7.30",

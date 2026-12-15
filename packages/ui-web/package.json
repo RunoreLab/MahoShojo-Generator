@@ -265,7 +265,7 @@
     "@mahoshojo/multiplayer-core": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
     "@types/mdast": "^4.0.4",
-    "@zumer/snapdom": "^1.9.7",
+    "@zumer/snapdom": "3.10.1",
     "clsx": "^2.1.1",
     "katex": "^0.19.1",
     "lucide-react": "^0.511.0",

@@ -347,8 +347,8 @@ importers:
         specifier: ^4.0.4
         version: 4.0.4
       '@zumer/snapdom':
-        specifier: ^1.9.7
-        version: 1.9.14
+        specifier: 3.10.1
+        version: 3.10.1
       ai:
         specifier: ^6.0.347
         version: 6.0.347(zod@4.6.7(patch_hash=ef2da5efcf59ad2a0793eb3bd916fc5dae8e4fae03bf3a10a9853590763535bd))
@@ -857,8 +857,8 @@ importers:
         specifier: ^4.0.4
         version: 4.0.4
       '@zumer/snapdom':
-        specifier: ^1.9.7
-        version: 1.9.14
+        specifier: 3.10.1
+        version: 3.10.1
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -3555,9 +3555,8 @@ packages:
   '@vitest/utils@4.1.12':
     resolution: {integrity: sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA==}
 
-  '@zumer/snapdom@1.9.14':
-    resolution: {integrity: sha512-kQARFS/jf+fsIFv9qxfNp8YMeun5tTyhFDk3iv47Lywk5YRldhINWicEZI15fP3FDUCeo8ok+BP0CtnDRFMFRg==}
-    deprecated: Old versions have known fidelity bugs (text re-wrap, width freezing, KaTeX clipping). Upgrade to ^2.22 — drop-in for any 2.x. https://github.com/zumerlab/snapdom/releases
+  '@zumer/snapdom@3.10.1':
+    resolution: {integrity: sha512-183cAGpHf411DmRPYRpXTNn2ZqyJtzUIfWI6GpZNfCRlze98xiFY3NHO9FcuQsXBZVAg6K4HrpZUJpOtb8r7tg==}
 
   abort-controller@3.0.0:
     resolution: {integrity: sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==}
@@ -9019,7 +9018,7 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.1.0
 
-  '@zumer/snapdom@1.9.14': {}
+  '@zumer/snapdom@3.10.1': {}
 
   abort-controller@3.0.0:
     dependencies:
