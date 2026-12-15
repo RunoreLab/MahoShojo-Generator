@@ -33,7 +33,7 @@ log = { version = "0.4.34", default-features = false, features = ["max_level_inf
 # encodeURIComponent 的 unreserved 集，而不是引入新的供应链面。
 percent-encoding = "2.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "json", "http2", "charset"] }
-rusqlite = { version = "0.37", features = ["bundled", "blob"] }
+rusqlite = { version = "0.41", features = ["bundled", "blob"] }
 rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
