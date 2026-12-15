@@ -1,6 +1,6 @@
 FROM node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498 AS dependencies
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.29.1 --activate
+RUN corepack enable && corepack prepare pnpm@12.29.0 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY patches/ ./patches/
 COPY apps/api/package.json ./apps/api/package.json
