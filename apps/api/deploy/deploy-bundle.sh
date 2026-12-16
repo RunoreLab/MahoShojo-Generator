@@ -30,7 +30,10 @@ redis_key_prefix="${HONO_REDIS_KEY_PREFIX:-}"
 redis_network_name="${HONO_REDIS_NETWORK_NAME:-mahoshojo-redis}"
 hosted_api_environment="${HONO_HOSTED_API_ENVIRONMENT:-}"
 container_name="${HONO_CONTAINER_NAME:-mahoshojo-hono}"
-runtime_image='node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498'
+runtime_image='node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e'
+# 已验证的历史发布仍用自己的镜像预检，以便跨 Node 大版本恢复。
+previous_runtime_image='node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498'
+previous_preview_image='node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32'
 web_origin='https://mahoshojo.colanns.me'
 preview_web_origin='https://maho-preview.colanns.me'
 preview_cors_origin='https://*.colanns.me'
@@ -197,8 +200,19 @@ validate_arena_room_runtime_allowed_origins() {
 
 validate_release_config() {
   candidate="$1"
-  HONO_RELEASE_DIR="$candidate" docker compose \
-    --project-directory "$root_dir" -f "$candidate/compose.yml" config >/dev/null
+  allow_previous_image="$2"
+  release_image="$(HONO_RELEASE_DIR="$candidate" docker compose \
+    --project-directory "$root_dir" -f "$candidate/compose.yml" config --images hono)" || return 1
+  if [ "$release_image" != "$runtime_image" ]; then
+    case "$allow_previous_image:$hosted_api_environment:$release_image" in
+      true:production:"$previous_runtime_image"|true:preview:"$previous_runtime_image"|true:test:"$previous_runtime_image") ;;
+      true:preview:"$previous_preview_image"|true:test:"$previous_preview_image") ;;
+      *)
+        echo 'release 的 Hono 镜像不在允许的固定版本内' >&2
+        return 1
+        ;;
+    esac
+  fi
   docker run --rm \
     --network "$redis_network_name" \
     --env-file "$runtime_env" \
@@ -213,7 +227,7 @@ validate_release_config() {
     -e D1_REQUIRED=true \
     -e HONO_CONFIG_CHECK_ONLY=true \
     -v "$candidate/index.mjs:/app/index.mjs:ro" \
-    "$runtime_image" node /app/index.mjs >/dev/null
+    "$release_image" node /app/index.mjs >/dev/null
 }
 
 activate_release() {
@@ -372,9 +386,11 @@ exec 9> "$lock_file"
 flock -n 9 || { echo '已有 Hono 部署正在运行' >&2; exit 1; }
 
 if [ "$had_previous" = true ]; then
-  validate_release_config "$previous_release_dir"
+  validate_release_config "$previous_release_dir" true
 fi
-validate_release_config "$release_dir"
+allow_previous_target_image=false
+[ "$mode" != rollback ] || allow_previous_target_image=true
+validate_release_config "$release_dir" "$allow_previous_target_image"
 if activate_release "$release_dir" && verify_public_contract; then
   point_current_to "$release_dir"
   if [ "$mode" = rollback ]; then

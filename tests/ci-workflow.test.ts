@@ -38,12 +38,21 @@ describe('repository CI workflow', () => {
     ]);
   });
 
-  it('常规 CI 跟随开发版本，发布调用继续验证 Node 22', () => {
-    expect(workflow.on.workflow_call.inputs.release_node_version.default).toBe('22.24.0');
-    for (const job of [workflow.jobs.tests, workflow.jobs.static]) {
-      const setup = job.steps.find((step: { uses?: string }) => step.uses === 'actions/setup-node@v7');
-      expect(setup.with['node-version']).toBe('${{ inputs.release_node_version }}');
-      expect(setup.with['node-version-file']).toBe("${{ !inputs.release_node_version && '.node-version' || '' }}");
+  it('所有 GitHub Actions 中的 Node setup 和发布复用都读取根版本文件', () => {
+    expect(workflow.on.workflow_call.inputs).not.toHaveProperty('release_node_version');
+    const workflowPaths = readdirSync('.github/workflows').filter((file) => /\.ya?ml$/u.test(file));
+    for (const file of workflowPaths) {
+      const jobs = parse(read(`.github/workflows/${file}`)).jobs ?? {};
+      for (const job of Object.values(jobs) as Array<{ steps?: { uses?: string; with?: object; run?: string }[] }>) {
+        let nodeReady = false;
+        for (const step of job.steps ?? []) {
+          if (/\bnode\s+scripts\//u.test(step.run ?? '')) expect(nodeReady, file).toBe(true);
+          if (!step.uses?.startsWith('actions/setup-node@')) continue;
+          nodeReady = true;
+          expect(step.with, file).toHaveProperty('node-version-file', '.node-version');
+          expect(step.with, file).not.toHaveProperty('node-version');
+        }
+      }
     }
   });
 
@@ -105,6 +114,11 @@ describe('repository CI workflow', () => {
     }
     const desktop = parse(read('.github/workflows/desktop-ci.yml'));
     expect(desktop.concurrency).toEqual({ group: 'desktop-ci-${{ github.workflow }}-${{ github.ref }}', 'cancel-in-progress': true });
+    for (const event of ['pull_request', 'push']) {
+      expect(desktop.on[event].paths).toEqual(expect.arrayContaining([
+        '.node-version', '.github/workflows/desktop-package.yml', '.github/workflows/desktop-release-candidate.yml',
+      ]));
+    }
     expect(desktop.jobs['verify-rust'].strategy.matrix.os).toEqual(['ubuntu-latest', 'windows-latest']);
     const text = read('.github/workflows/ci.yml');
     for (const forbidden of ['services:', 'verify:hosted-dr:redis', 'wrangler deploy', 'scp ', 'ssh ']) {

@@ -1,0 +1,38 @@
+name: Hono Node runtime
+
+on:
+  pull_request:
+    paths:
+      - .node-version
+      - .github/workflows/hono-node-runtime-ci.yml
+      - apps/api/Dockerfile
+      - apps/api/deploy/compose.yml
+      - apps/api/deploy/deploy-bundle.sh
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build and smoke-test Hono without deployment credentials
+        run: |
+          set -euo pipefail
+          docker build --tag mahoshojo-hono-ci --file apps/api/Dockerfile .
+          runtime_version="$(docker run --rm --entrypoint node mahoshojo-hono-ci --version)"
+          test "$runtime_version" = "v$(cat .node-version)"
+          container="$(docker run -d -p 127.0.0.1::8787 -e NODE_ENV=development -e HOSTED_API_ENVIRONMENT=local mahoshojo-hono-ci)"
+          trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
+          address="$(docker port "$container" 8787/tcp)"
+          curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-all-errors --max-time 3 \
+            "http://$address/health/live" | jq -e '.ok == true and .runtime == "node"'
+          release_image="$(HONO_RELEASE_DIR="$PWD" HONO_HOSTED_API_ENVIRONMENT=production \
+            HONO_DEPLOY_CORS_ORIGINS=https://mahoshojo.colanns.me \
+            docker compose -f apps/api/deploy/compose.yml config --no-env-resolution --images hono)"
+          test "$release_image" = "$(grep '^FROM node:' apps/api/Dockerfile | awk 'NR==1 {print $2}')"

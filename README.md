@@ -79,7 +79,7 @@
 * **主服务 API**: Hono（Node.js）+ Redis（Arena 多人房间与可恢复生成运行时）
 * **语言**: TypeScript
 * **包管理器**: pnpm 12.29.0
-* **运行时**: Node.js 26.15.0+（开发和验证默认；仍兼容 Node 22.24.0+ 与 24.24.0+ 的各自 LTS 系列）, Cloudflare Pages/Workers (Web 前端与容灾备用路径，Edge Runtime)
+* **运行时**: Node.js 26 LTS（开发、构建、发布工具及 Hono 容器），Cloudflare Pages/Workers（独立 Edge Runtime）
 * **数据库**: Cloudflare D1（主库）+ Cloudflare R2（大对象存储）
 * **AI**: Vercel AI SDK, 支持 OpenAI/Google Gemini 等多种模型
 * **样式**: Tailwind CSS 4, shadcn/ui (部分)
@@ -90,7 +90,7 @@
 
 ### 环境要求
 
-- Node.js 26.15.0（本地和仓库验证默认，以 `.node-version` 为准）。现有 API 镜像与发布工作流仍使用原 Node 22/24 配置。
+- Node.js 26 LTS：本地、CI 和发布工具以 `.node-version` 为准；Hono 镜像与其同步。Cloudflare Worker 运行时不由此设置控制。
 - pnpm 12.29.0（例如 `npm install --global pnpm@12.29.0`；Node 26 不再自带 Corepack）
 - Vitest（当前测试运行器）
 - AI 提供商 API Key (推荐使用 Google Gemini 系列)

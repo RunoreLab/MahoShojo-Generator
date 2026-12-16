@@ -8,10 +8,6 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      release_node_version:
-        description: Hono 和桌面候选发布复用验证时保持原 Node 版本
-        type: string
-        default: '22.24.0'
       skip_build:
         description: 发布流水线由并行的应用构建 job 提供构建与类型检查
         type: boolean
@@ -51,8 +47,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: ${{ inputs.release_node_version }}
-          node-version-file: ${{ !inputs.release_node_version && '.node-version' || '' }}
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -76,8 +71,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: ${{ inputs.release_node_version }}
-          node-version-file: ${{ !inputs.release_node_version && '.node-version' || '' }}
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies

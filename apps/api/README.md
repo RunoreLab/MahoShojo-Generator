@@ -226,8 +226,9 @@ docker compose -f apps/api/compose.local.yml config
 
 Docker install layer 只复制 `@mahoshojo/api...` 的实际 workspace manifest 闭包，不把 D1 Gateway 或未来
 Admin/Desktop/Mobile app 带入 Hono image。生产 Dockerfile、release-local Compose 与部署脚本的 runtime
-预检必须使用同一 `node:22-alpine@sha256:<digest>`；更新时三处同步修改并通过 release contract 测试，禁止通过
-Arcane 单独拉取浮动 tag 更新生产容器。
+预检必须使用同一固定 digest 的 Node Alpine 镜像，版本与根 `.node-version` 一致。升级时同步三处并通过
+release contract；保留上一版获准的固定镜像用于预检历史 release，回滚时仍按历史 Compose 启动。合并
+镜像升级前需确认目标主机架构受该镜像支持；禁止通过 Arcane 单独拉取浮动 tag 更新生产容器。
 
 生产启动会检查以下配置并在缺失时直接失败：Redis、有效 AI provider、32 字符以上的
 `SIGNATURE_SECRET_KEY`、明确的生产 CORS、D1 Gateway 凭据（或临时使用 Cloudflare 管理 API三项凭据），

@@ -10,8 +10,8 @@
 
 1.  **安装 Node.js 与 pnpm**
 
-      * 本项目使用 pnpm 作为包管理器与脚本调度入口，开发/构建推荐 Node.js v24.22.1；也支持 v22.23.4 及以上的 Node 22 版本，API 镜像继续使用此 Node 22 安全线。
-      * 安装 Node.js 后，可通过 Corepack 启用固定版本：`corepack prepare pnpm@11.28.6 --activate`。
+      * 按根目录 `.node-version` 安装 Node.js，并使用 `package.json` 的 `packageManager` 所固定的 pnpm。
+      * Node 26 不内置 Corepack，可用 npm 全局安装项目固定的 pnpm 版本。
       * 当前测试运行器已迁移到 Vitest，运维脚本入口统一通过 `pnpm` 调度；本地运行、测试和常规维护不再需要安装 Bun。
 
 2.  **获取 AI 提供商 API Key**
