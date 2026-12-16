@@ -43,9 +43,12 @@ describe('repository CI workflow', () => {
     const workflowPaths = readdirSync('.github/workflows').filter((file) => /\.ya?ml$/u.test(file));
     for (const file of workflowPaths) {
       const jobs = parse(read(`.github/workflows/${file}`)).jobs ?? {};
-      for (const job of Object.values(jobs) as Array<{ steps?: { uses?: string; with?: object }[] }>) {
+      for (const job of Object.values(jobs) as Array<{ steps?: { uses?: string; with?: object; run?: string }[] }>) {
+        let nodeReady = false;
         for (const step of job.steps ?? []) {
+          if (/\bnode\s+scripts\//u.test(step.run ?? '')) expect(nodeReady, file).toBe(true);
           if (!step.uses?.startsWith('actions/setup-node@')) continue;
+          nodeReady = true;
           expect(step.with, file).toHaveProperty('node-version-file', '.node-version');
           expect(step.with, file).not.toHaveProperty('node-version');
         }
