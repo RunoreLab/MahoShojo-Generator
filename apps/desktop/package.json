@@ -30,7 +30,7 @@
     "@mahoshojo/web-package": "workspace:*",
     "@tanstack/react-router": "1.171.0",
     "@tauri-apps/api": "^2.13.0",
-    "lucide-react": "1.91.0",
+    "lucide-react": "1.92.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
