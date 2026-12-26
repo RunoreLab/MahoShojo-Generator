@@ -435,6 +435,6 @@
     "eslint": "^10.17.0",
     "typescript": "^5",
     "vitest": "^5.1.2",
-    "miniflare": "5.20261208.1"
+    "miniflare": "5.20261217.1"
   }
 }

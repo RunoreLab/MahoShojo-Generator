@@ -26,10 +26,10 @@
     "eslint": "^10.17.0",
     "typescript": "^5",
     "vitest": "^5.1.2",
-    "wrangler": "^4.173.1",
+    "wrangler": "^4.177.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "miniflare": "5.20261208.1",
+    "miniflare": "5.20261217.1",
     "@types/node": "^22"
   }
 }
