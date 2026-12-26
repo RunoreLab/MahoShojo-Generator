@@ -32,6 +32,8 @@ import { BaseModal } from '../modal';
 import { PageJump } from '../pagination';
 import { NarrativeHistoryPicker } from '../narrative-history';
 import { ProductFooter } from '../shell';
+import type { ArenaHistoryRetentionStrategy } from '@mahoshojo/domain/sublimation';
+import { SublimationArenaHistoryStrategyFieldset } from '../sublimation/SublimationArenaHistoryStrategyFieldset';
 import { ReadingSettingsCard } from '../settings/ReadingSettingsCard';
 import { QuestionnaireNavigationActions } from '../questionnaire';
 import { ScenarioResultContent } from '../scenario';
@@ -311,6 +313,9 @@ function BulkAnswerToolsSample() {
 }
 
 function FormsSection() {
+  const [readHistory, setReadHistory] = useState(true);
+  const [writeHistory, setWriteHistory] = useState(true);
+  const [retention, setRetention] = useState<ArenaHistoryRetentionStrategy>('keep-all');
   const [events, setEvents] = useState<AdjudicatorEvent[]>([{
     id: 'sample-weather', description: '天气', type: 'custom',
     outcomes: [{ id: 'sun', name: '晴', probability: 60 }, { id: 'rain', name: '雨', probability: 25 }],
@@ -323,6 +328,15 @@ function FormsSection() {
   const [generationMode, setGenerationMode] = useState<GenerationMode>('non-stream');
   return (
     <div className={`${PANEL_CLASS} flex flex-col gap-5`}>
+      <SublimationArenaHistoryStrategyFieldset
+        readArenaHistory={readHistory}
+        writeArenaHistory={writeHistory}
+        retentionStrategy={retention}
+        disabled={false}
+        onReadArenaHistoryChange={setReadHistory}
+        onWriteArenaHistoryChange={setWriteHistory}
+        onRetentionStrategyChange={setRetention}
+      />
       <AdjudicatorSettingsPanel events={events} onEventsChange={setEvents} />
       <div className="max-w-md">
         <div className="input-group">

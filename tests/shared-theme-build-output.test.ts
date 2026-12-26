@@ -389,6 +389,22 @@ describe('Tailwind stays a single per-app compilation', () => {
 });
 
 
+describe('共享浅色背景在两种暗色入口下均有映射', () => {
+  const css = readFileSync(path.join(REPO_ROOT, 'packages/ui-web/src/product-shell.css'), 'utf8');
+  for (const root of [":root[data-color-mode='dark']", ':root:not([data-color-mode])']) {
+    it(root, () => {
+      const blocks = css.split('}');
+      for (const name of ['amber-50/60', 'purple-50/60', 'pink-50/60', 'indigo-50/70', 'rose-50/60']) {
+        const selector = root + ' .bg-' + name.replace('/', '\\/');
+        expect(blocks.find(block => block.includes(selector)), selector).toContain('background-color: var(--app-surface-70)');
+      }
+      const hover = blocks.find(block => block.includes(root + ' :is(') && block.includes('.hover\\:bg-gray-100'));
+      expect(hover).toContain('.hover\\:bg-amber-50\\/60');
+      expect(hover).toContain(':hover:not([class*="dark:hover:bg-"])');
+    });
+  }
+});
+
 describe('product footer spacing has a single owner', () => {
   it('uses the mature Web spacing in shared CSS without a host override', () => {
     const shared = readFileSync(path.join(REPO_ROOT, 'packages/ui-web/src/product-shell.css'), 'utf8');

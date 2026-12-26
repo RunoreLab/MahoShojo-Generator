@@ -1044,6 +1044,7 @@
 
   :root[data-color-mode='dark'] .text-violet-600,
   :root[data-color-mode='dark'] .text-violet-700,
+  :root[data-color-mode='dark'] .text-violet-900,
   :root[data-color-mode='dark'] .text-violet-800 {
     color: #c4b5fd;
   }
@@ -1058,6 +1059,7 @@
 
   :root[data-color-mode='dark'] .text-rose-600,
   :root[data-color-mode='dark'] .text-rose-700,
+  :root[data-color-mode='dark'] .text-rose-900,
   :root[data-color-mode='dark'] .text-rose-800 {
     color: #fda4af;
   }
@@ -1099,18 +1101,21 @@
 
   :root[data-color-mode='dark'] .text-emerald-600,
   :root[data-color-mode='dark'] .text-emerald-700,
+  :root[data-color-mode='dark'] .text-emerald-900,
   :root[data-color-mode='dark'] .text-emerald-800 {
     color: #6ee7b7;
   }
 
   :root[data-color-mode='dark'] .text-teal-600,
   :root[data-color-mode='dark'] .text-teal-700,
+  :root[data-color-mode='dark'] .text-teal-900,
   :root[data-color-mode='dark'] .text-teal-800 {
     color: #5eead4;
   }
 
   :root[data-color-mode='dark'] .text-sky-600,
   :root[data-color-mode='dark'] .text-sky-700,
+  :root[data-color-mode='dark'] .text-sky-900,
   :root[data-color-mode='dark'] .text-sky-800 {
     color: #7dd3fc;
   }
@@ -1214,6 +1219,16 @@
   :root[data-color-mode='dark'] .bg-violet-50,
   :root[data-color-mode='dark'] .bg-sky-50,
   :root[data-color-mode='dark'] .bg-teal-50,
+  :root[data-color-mode='dark'] .bg-amber-50\/40,
+  :root[data-color-mode='dark'] .bg-amber-50\/60,
+  :root[data-color-mode='dark'] .bg-amber-50\/70,
+  :root[data-color-mode='dark'] .bg-indigo-50\/70,
+  :root[data-color-mode='dark'] .bg-pink-50\/30,
+  :root[data-color-mode='dark'] .bg-pink-50\/60,
+  :root[data-color-mode='dark'] .bg-pink-100\/70,
+  :root[data-color-mode='dark'] .bg-purple-50\/60,
+  :root[data-color-mode='dark'] .bg-purple-50\/80,
+  :root[data-color-mode='dark'] .bg-rose-50\/60,
   :root[data-color-mode='dark'] .bg-teal-100 {
     background-color: var(--app-surface-70);
   }
@@ -1240,6 +1255,26 @@
   :root[data-color-mode='dark'] .bg-red-300,
   :root[data-color-mode='dark'] .bg-gray-400 {
     background-color: var(--app-surface-50);
+  }
+
+  /* hover 工具类有独立的选择器。保留组件指定的暗色交互。 */
+  @media (hover: hover) {
+    :root[data-color-mode='dark'] :is(
+      .hover\:bg-amber-100, .hover\:bg-amber-50, .hover\:bg-amber-50\/60,
+      .hover\:bg-blue-100, .hover\:bg-blue-200, .hover\:bg-blue-50,
+      .hover\:bg-emerald-100, .hover\:bg-emerald-50\/60, .hover\:bg-gray-100,
+      .hover\:bg-gray-200, .hover\:bg-gray-50, .hover\:bg-gray-50\/70,
+      .hover\:bg-green-200, .hover\:bg-indigo-100, .hover\:bg-orange-200,
+      .hover\:bg-pink-100, .hover\:bg-pink-200, .hover\:bg-pink-50,
+      .hover\:bg-pink-50\/40, .hover\:bg-pink-50\/50, .hover\:bg-pink-50\/60,
+      .hover\:bg-purple-100, .hover\:bg-purple-200, .hover\:bg-purple-50,
+      .hover\:bg-purple-50\/40, .hover\:bg-red-100, .hover\:bg-red-200,
+      .hover\:bg-red-50, .hover\:bg-rose-100, .hover\:bg-teal-100,
+      .hover\:bg-white, .hover\:bg-white\/60, .hover\:bg-white\/90,
+      .hover\:bg-yellow-100, .hover\:bg-yellow-200
+    ):hover:not([class*="dark:hover:bg-"]) {
+      background-color: color-mix(in srgb, var(--app-text) 12%, var(--app-surface-strong));
+    }
   }
 
   :root[data-color-mode='dark'] .border-gray-200,
@@ -1354,6 +1389,7 @@
 
     :root:not([data-color-mode]) .text-violet-600,
     :root:not([data-color-mode]) .text-violet-700,
+    :root:not([data-color-mode]) .text-violet-900,
     :root:not([data-color-mode]) .text-violet-800 {
       color: #c4b5fd;
     }
@@ -1368,6 +1404,7 @@
 
     :root:not([data-color-mode]) .text-rose-600,
     :root:not([data-color-mode]) .text-rose-700,
+    :root:not([data-color-mode]) .text-rose-900,
     :root:not([data-color-mode]) .text-rose-800 {
       color: #fda4af;
     }
@@ -1409,18 +1446,21 @@
 
     :root:not([data-color-mode]) .text-emerald-600,
     :root:not([data-color-mode]) .text-emerald-700,
+    :root:not([data-color-mode]) .text-emerald-900,
     :root:not([data-color-mode]) .text-emerald-800 {
       color: #6ee7b7;
     }
 
     :root:not([data-color-mode]) .text-teal-600,
     :root:not([data-color-mode]) .text-teal-700,
+    :root:not([data-color-mode]) .text-teal-900,
     :root:not([data-color-mode]) .text-teal-800 {
       color: #5eead4;
     }
 
     :root:not([data-color-mode]) .text-sky-600,
     :root:not([data-color-mode]) .text-sky-700,
+    :root:not([data-color-mode]) .text-sky-900,
     :root:not([data-color-mode]) .text-sky-800 {
       color: #7dd3fc;
     }
@@ -1524,6 +1564,16 @@
     :root:not([data-color-mode]) .bg-violet-50,
     :root:not([data-color-mode]) .bg-sky-50,
     :root:not([data-color-mode]) .bg-teal-50,
+    :root:not([data-color-mode]) .bg-amber-50\/40,
+    :root:not([data-color-mode]) .bg-amber-50\/60,
+    :root:not([data-color-mode]) .bg-amber-50\/70,
+    :root:not([data-color-mode]) .bg-indigo-50\/70,
+    :root:not([data-color-mode]) .bg-pink-50\/30,
+    :root:not([data-color-mode]) .bg-pink-50\/60,
+    :root:not([data-color-mode]) .bg-pink-100\/70,
+    :root:not([data-color-mode]) .bg-purple-50\/60,
+    :root:not([data-color-mode]) .bg-purple-50\/80,
+    :root:not([data-color-mode]) .bg-rose-50\/60,
     :root:not([data-color-mode]) .bg-teal-100 {
       background-color: var(--app-surface-70);
     }
@@ -1550,6 +1600,26 @@
     :root:not([data-color-mode]) .bg-red-300,
     :root:not([data-color-mode]) .bg-gray-400 {
       background-color: var(--app-surface-50);
+    }
+
+    /* hover 工具类有独立的选择器。保留组件指定的暗色交互。 */
+    @media (hover: hover) {
+      :root:not([data-color-mode]) :is(
+        .hover\:bg-amber-100, .hover\:bg-amber-50, .hover\:bg-amber-50\/60,
+        .hover\:bg-blue-100, .hover\:bg-blue-200, .hover\:bg-blue-50,
+        .hover\:bg-emerald-100, .hover\:bg-emerald-50\/60, .hover\:bg-gray-100,
+        .hover\:bg-gray-200, .hover\:bg-gray-50, .hover\:bg-gray-50\/70,
+        .hover\:bg-green-200, .hover\:bg-indigo-100, .hover\:bg-orange-200,
+        .hover\:bg-pink-100, .hover\:bg-pink-200, .hover\:bg-pink-50,
+        .hover\:bg-pink-50\/40, .hover\:bg-pink-50\/50, .hover\:bg-pink-50\/60,
+        .hover\:bg-purple-100, .hover\:bg-purple-200, .hover\:bg-purple-50,
+        .hover\:bg-purple-50\/40, .hover\:bg-red-100, .hover\:bg-red-200,
+        .hover\:bg-red-50, .hover\:bg-rose-100, .hover\:bg-teal-100,
+        .hover\:bg-white, .hover\:bg-white\/60, .hover\:bg-white\/90,
+        .hover\:bg-yellow-100, .hover\:bg-yellow-200
+      ):hover:not([class*="dark:hover:bg-"]) {
+        background-color: color-mix(in srgb, var(--app-text) 12%, var(--app-surface-strong));
+      }
     }
 
     :root:not([data-color-mode]) .border-gray-200,
