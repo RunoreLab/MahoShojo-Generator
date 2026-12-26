@@ -19,7 +19,8 @@ tauri-build = { version = "2.8.1", features = [] }
 # 标准 base64 编解码。MIT / Apache-2.0，纯 Rust，无额外传递依赖。
 # 自己手写解码器的问题不是"风格"：宽松的 padding 处理会静默接受截断载荷，
 # 而逐字符线性查表在 64 MiB 归档上是 10^9 量级的比较。依据 DESK-064。
-base64 = "0.22"
+# 直接依赖仅需 std。Tauri 等依赖仍可通过 Cargo feature 合并启用 SIMD。
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 keyring = { version = "4", features = [
   "windows-native-keyring-store",
