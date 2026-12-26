@@ -78,7 +78,7 @@
 * **框架**: Next.js 16（App Router 页面与 Route Handlers）, React 19
 * **主服务 API**: Hono（Node.js）+ Redis（Arena 多人房间与可恢复生成运行时）
 * **语言**: TypeScript
-* **包管理器**: pnpm 12.29.0
+* **包管理器**: pnpm 12.31.0
 * **运行时**: Node.js 26 LTS（开发、构建、发布工具及 Hono 容器），Cloudflare Pages/Workers（独立 Edge Runtime）
 * **数据库**: Cloudflare D1（主库）+ Cloudflare R2（大对象存储）
 * **AI**: Vercel AI SDK, 支持 OpenAI/Google Gemini 等多种模型
@@ -91,7 +91,7 @@
 ### 环境要求
 
 - Node.js 26 LTS：本地、CI 和发布工具以 `.node-version` 为准；Hono 镜像与其同步。Cloudflare Worker 运行时不由此设置控制。
-- pnpm 12.29.0（例如 `npm install --global pnpm@12.29.0`；Node 26 不再自带 Corepack）
+- pnpm 12.31.0（例如 `npm install --global pnpm@12.31.0`；Node 26 不再自带 Corepack）
 - Vitest（当前测试运行器）
 - AI 提供商 API Key (推荐使用 Google Gemini 系列)
 - Cloudflare Turnstile Site Key & Secret Key
@@ -145,7 +145,7 @@ pnpm preview
 
 访问 [http://localhost:3000](http://localhost:3000) 查看应用。
 
-Cloudflare Pages 部署环境变量需显式设置 `PNPM_VERSION=12.29.0`，避免构建平台使用默认 pnpm 版本。
+Cloudflare Pages 部署环境变量需显式设置 `PNPM_VERSION=12.31.0`，避免构建平台使用默认 pnpm 版本。
 
 ## 📋 路线图
 
