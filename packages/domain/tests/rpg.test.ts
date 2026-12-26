@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   actionsFor, activeHero, BOSSES, emptyWorld, enlist, generatedCard, getPreset, heroStats, importWorld, intentFor,
-  manualCard, opponent, parseWorld, playTurn, prepare, PRESETS, remember, reviewCard, sourceId, startBattle,
+  manualCard, milestones, opponent, parseWorld, playTurn, prepare, PRESETS, remember, reviewCard, sourceId, startBattle,
   STYLE_IDS, techniqueInfo, techniques, updateHero, winReward, type Combat, type Hero, type World,
 } from '../src/rpg';
 import { gain } from '../src/rpg/characters';
@@ -171,6 +171,27 @@ describe('培养、经济与存档', () => {
     const change = prepare(prepare(max, { kind: 'technique', slot: 2 }), { kind: 'technique', slot: 3 });
     expect(load(change).techniques).toEqual([1, 3]);
   });
+  it('首次击败每个预设有奖励，更换对手和重开也不能重复领取', () => {
+    const target = { mode: 'duel', card: getPreset('M06'), offset: 0 } as const;
+    const h = startBattle(create('M06', 3), target);
+    expect(winReward(h, h.combat!)).toMatchObject({ firstClear: true, coins: 30 });
+    const won = load(playTurn(patch(h, { enemyHp: 1 }), 'signature'));
+    const progress = milestones(won);
+    expect(progress.presets.size).toBe(1);
+    expect(progress.open).toHaveLength(24);
+    expect(progress.open.some((c) => c.id === 'M06')).toBe(false);
+    expect(won.result?.logs[0]).toContain('火星');
+    expect(winReward(won, opponent(won, target))).toMatchObject({ firstClear: false, coins: 20 });
+    const records: Hero['records'] = Array.from({ length: 127 }, (_, i) => ({
+      ...won.records[0], foeId: 'ai-' + String(i).padStart(64, '0'),
+    }));
+    const full = load({ ...won, records: [...records, ...won.records] });
+    const newFight = startBattle(full, { ...target, card: getPreset('C05') });
+    const next = load(playTurn(patch(newFight, { enemyHp: 1 }), 'basic'));
+    expect(next.records).toHaveLength(128);
+    expect(milestones(next).presets.size).toBe(2);
+  });
+
   it('道具和饰品扣款有界，重复佩戴免费并保留相应代价', () => {
     expect(() => prepare(create(), { kind: 'item', item: 'bomb' })).toThrow(/金币/);
     let h = gain(create(), 0, 180);

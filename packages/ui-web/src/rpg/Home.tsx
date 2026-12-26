@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import {
   BOSSES, BRANCHES, BRANCH_HINTS, GEAR, GROWTH, ITEMS, MAX_LEVEL, MODES, PRESETS, STYLES, TRIAL_REWARDS, TRIALS,
-  enemyStats, hasTrial, heroStats, nextMilestone, opponent, techniqueInfo, techniques, trialGoal, winReward, xpNeeded,
+  enemyStats, hasTrial, heroStats, milestones, nextMilestone, opponent, techniqueInfo, techniques, trialGoal, winReward, xpNeeded,
   type Blueprint, type Encounter, type Gear, type Hero, type Item, type Preparation,
 } from '@mahoshojo/domain/rpg';
 import { Action, CardName, Meter, Title, accent, inset, muted, panel, prose, summary } from './bits';
@@ -50,7 +50,7 @@ function Duel({ hero, library, start, onCustom, selected, onSelect }: {
   const reward = winReward(hero, match);
   const learned = techniques(selected).filter((s) => s.level <= match.level);
   return <div className="grid items-start gap-4 lg:grid-cols-2">
-    <Catalogue title="选择对手" library={library} onCustom={onCustom} selected={selected} onSelect={onSelect} />
+    <Catalogue title="选择对手" defeated={milestones(hero).presets} library={library} onCustom={onCustom} selected={selected} onSelect={onSelect} />
     <div className={panel + ' space-y-4'}>
       <CardName card={selected} sub={match.level + ' 级 · 生命 ' + stats.hp + ' · 攻击 ' + stats.attack} />
       <p className={prose}>{selected.trait}</p>
@@ -69,7 +69,7 @@ function Duel({ hero, library, start, onCustom, selected, onSelect }: {
       </fieldset>
       <div className={inset}>
         <p className="text-sm font-medium">胜利奖励　{reward.xp} 经验 · {reward.coins} 金币</p>
-        <p className={prose + ' mt-1'}>可自由重战。战败不扣金币，每次出发都从满生命开始。</p>
+        <p className={prose + ' mt-1'}>{reward.firstClear && selected.origin === 'preset' ? '已包含预设首胜的 10 枚额外金币。' : '可自由重战。'}战败不扣金币，每次出发都从满生命开始。</p>
       </div>
       <Action main icon={Swords} className="min-h-12 w-full" onClick={() => start(target)}>
         <span className="[overflow-wrap:anywhere]">挑战{selected.name}</span>
@@ -222,8 +222,16 @@ function Shop({ hero, change }: { hero: Hero; change: Prepare }) {
 }
 
 function Records({ hero }: { hero: Hero }) {
+  const progress = milestones(hero);
   return <section className={panel + ' space-y-4'}>
     <Title icon={Trophy}>挑战记录</Title>
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <Meter label="预设首胜" value={progress.presets.size} max={PRESETS.length} highlight />
+      <Meter label="首领" value={progress.bosses} max={BOSSES.length} />
+      <Meter label="专属试炼" value={progress.trials} max={TRIALS.length} />
+      <Meter label="极限挑战" value={progress.masters} max={BOSSES.length} />
+    </div>
+    <p className={prose}>{progress.open.length ? '在自由挑战中初次战胜每名预设对手，可额外获得 10 金币。' : '25 场初遇，25 次胜利。你已战胜所有预设对手。'}</p>
     {!hero.records.length && <p className={prose}>还没有完成的挑战。撤退不计入胜负。</p>}
     {hero.records.map((entry) => (
       <div key={entry.mode + entry.foeId} className="flex flex-wrap items-center justify-between gap-2 border-t border-(--app-border-strong) pt-3">

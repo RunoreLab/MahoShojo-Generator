@@ -1,3 +1,4 @@
+import { turnText } from './journey';
 import { gain, heroStats } from './characters';
 import { clamp, enemyStats, intentFor, nextSeed, ROUND_LIMIT, trialGoal, type Intent } from './encounters';
 import { movesFor, type Move } from './moves';
@@ -54,7 +55,7 @@ function resolve(hero: Hero, c: Combat, intent: Intent, move: Move) {
   const exhausted = Boolean(move.exhaust || !stopped && (special === 'song' || intent.skill?.effect === 'weaken'));
   if (exhausted) notes.push('下回合技能封锁');
   const command: Command = { ...move, damage, received, healed, restored, energyAfter, marksAfter, notes };
-  return { command, saved, absorbed, exhausted, broken, stopped, burn };
+  return { command, saved, absorbed, exhausted, broken, stopped, burn, disrupt };
 }
 
 export function actionsFor(hero: Hero): Command[] {
@@ -71,7 +72,8 @@ export function winReward(hero: Hero, fight: Pick<Combat, 'foe' | 'level' | 'mod
   const tutorial = fight.mode === 'tutorial';
   const extra = first && ['boss', 'trial', 'master'].includes(fight.mode);
   const xp = tutorial ? first ? 100 : 0 : Math.round(100 * factor) + (extra ? 100 : 0);
-  const coins = tutorial ? first ? 20 : 0 : Math.round(20 * factor) + (extra ? 60 : 0);
+  const discovery = first && fight.mode === 'duel' && fight.foe.origin === 'preset';
+  const coins = tutorial ? first ? 20 : 0 : Math.round(20 * factor) + (extra ? 60 : discovery ? 10 : 0);
   return { xp: hero.level >= 30 ? 0 : xp, coins, firstClear: first };
 }
 
@@ -92,8 +94,11 @@ function settle(hero: Hero, c: Combat, outcome: BattleResult['outcome'], summary
     highest: win ? Math.max(c.level, past?.highest ?? 0) : past?.highest ?? null,
   };
   const records = outcome === 'retreat' ? hero.records : [record, ...hero.records.filter((r) => !match(r))];
-  // Custom opponents can be replaced indefinitely. Never evict trial, boss or tutorial progress.
-  if (records.length > 128) records.splice(records.map((r) => r.mode).lastIndexOf('duel'), 1);
+  // Only custom duels can grow without bound. Preserve the first-clear stamps of all 25 presets.
+  if (records.length > 128) {
+    const disposable = records.map((r) => r.mode === 'duel' && /^(ai|manual)-/.test(r.foeId)).lastIndexOf(true);
+    if (disposable >= 0) records.splice(disposable, 1);
+  }
   const result: BattleResult = {
     ...reward, outcome, mode: c.mode, name: c.foe.name, foeId: c.foe.id, level: c.level, previousLevel: hero.level,
     rounds: c.round - Number(outcome === 'retreat'), logs: c.logs, summary,
@@ -108,13 +113,14 @@ export function playTurn(hero: Hero, id: string): Hero {
   const intent = intentFor(hero);
   const move = movesFor(hero, c, intent).find((option) => option.id === id);
   if (!move || move.reason) throw new Error(move?.reason || '无效的战斗指令。');
-  const { command: hit, saved, absorbed, exhausted, broken, stopped, burn } = resolve(hero, c, intent, move);
+  const { command: hit, saved, absorbed, exhausted, broken, stopped, burn, disrupt } = resolve(hero, c, intent, move);
+  const flavor = turnText(hero, c, intent, id, disrupt);
   const description = [
     '第 ' + c.round + ' 回合 · ' + move.name + ' 造成 ' + hit.damage + ' 伤害',
     hit.healed && '恢复 ' + hit.healed + ' 生命',
     c.foe.name + '的' + intent.name + (stopped ? '未能出手' : '造成 ' + hit.received + ' 伤害'),
     hit.restored && '对手恢复 ' + hit.restored + ' 生命', ...hit.notes,
-  ].filter(Boolean).join('，') + '。';
+  ].filter(Boolean).join('，') + '。' + flavor;
   const next: Combat = {
     ...c, seed: nextSeed(c.seed),
     hp: c.hp + hit.healed - hit.received, enemyHp: c.enemyHp - hit.damage + hit.restored,

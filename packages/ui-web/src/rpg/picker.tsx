@@ -49,14 +49,15 @@ export function Portrait({ card, children }: { card: Blueprint; children?: React
   </section>;
 }
 
-export function Catalogue({ library, selected, onSelect, onCustom, title, expanded = false }: {
+export function Catalogue({ library, selected, onSelect, onCustom, title, expanded = false, defeated }: {
   library: Blueprint[]; selected?: Blueprint; onSelect: (card: Blueprint) => void;
-  onCustom: () => void; title: string; expanded?: boolean;
+  onCustom: () => void; title: string; expanded?: boolean; defeated?: ReadonlySet<string>;
 }) {
   const [all, setAll] = useState(expanded);
   const [query, setQuery] = useState('');
+  const [unbeaten, setUnbeaten] = useState(false);
   const [mine, setMine] = useState(Boolean(selected && library.some((card) => card.id === selected.id)));
-  const list = mine ? library : PRESETS;
+  const list = mine ? library : unbeaten ? PRESETS.filter((c) => !defeated?.has(c.id)) : PRESETS;
   const filter = query.trim().toLowerCase();
   const filtered = filter
     ? list.filter((c) => [c.name, c.trait, STYLES[c.style].name, ...c.skills.map((s) => s.name)].join(' ').toLowerCase().includes(filter))
@@ -71,12 +72,16 @@ export function Catalogue({ library, selected, onSelect, onCustom, title, expand
       <Action icon={Sparkles} selected={!mine} onClick={() => setMine(false)}>预设 · {PRESETS.length}</Action>
       <Action icon={BookOpen} selected={mine} onClick={() => setMine(true)}>我的方案 · {library.length}</Action>
     </div>}
+    {defeated && !mine && <label className="flex cursor-pointer flex-wrap items-center gap-2 text-sm text-(--app-text-muted)">
+      <input type="checkbox" aria-label="只看未战胜的预设" className="size-4 accent-(--app-accent-strong)" checked={unbeaten}
+        onChange={(e) => setUnbeaten(e.target.checked)} />只看未战胜的预设 · 还剩 {PRESETS.length - defeated.size} 位
+    </label>}
     <label className="relative block">
       <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 size-5 text-(--app-text-subtle)" />
       <input type="search" className={field + ' pl-10'} placeholder="搜索名字、流派或招式" aria-label="搜索角色"
         value={query} onChange={(e) => setQuery(e.target.value)} />
     </label>
-    {cards.length === 0 && <p role="status" className={muted}>没有找到匹配的角色。</p>}
+    {cards.length === 0 && <p role="status" className={muted}>{unbeaten && !mine && defeated?.size === PRESETS.length ? '已集齐全部预设首胜。' : '没有找到匹配的角色。'}</p>}
     <div className="grid max-h-80 grid-cols-2 gap-2 overflow-y-auto p-1">
       {cards.map((card) => {
         const active = selected?.id === card.id;
@@ -84,14 +89,14 @@ export function Catalogue({ library, selected, onSelect, onCustom, title, expand
           className="min-h-16 min-w-0 justify-start gap-2 text-left">
           <span className="min-w-0 grow [overflow-wrap:anywhere]">
             <span className="block font-semibold">{card.name}</span>
-            <span className="text-xs text-(--app-text-muted)">{STYLES[card.style].name} · {GROWTH[card.growth]}</span>
+            <span className="text-xs text-(--app-text-muted)">{STYLES[card.style].name} · {GROWTH[card.growth]}{defeated?.has(card.id) && ' · 已胜'}</span>
           </span>
           {active && <Check aria-hidden="true" className="size-4 shrink-0" />}
         </Action>;
       })}
     </div>
-    {!mine && !filter && <Action icon={all ? ChevronUp : ChevronDown} className="w-full" onClick={() => setAll(!all)} aria-expanded={all}>
-      {all ? '收起其余预设' : '查看全部 ' + PRESETS.length + ' 个预设'}
+    {!mine && !filter && list.length > 6 && <Action icon={all ? ChevronUp : ChevronDown} className="w-full" onClick={() => setAll(!all)} aria-expanded={all}>
+      {all ? '收起其余预设' : '查看全部 ' + list.length + ' 个预设'}
     </Action>}
   </section>;
 }

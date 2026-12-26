@@ -97,6 +97,20 @@ describe('双端历练页面', () => {
     expect(generate).not.toHaveBeenCalled();
     expect(needsRpgGuard(protection.current)).toBe(false);
   });
+  it('能查阅首胜进度，切换筛选后只列出未战胜的预设', async () => {
+    const fresh = enlist(emptyWorld(), getPreset('M03'), 'h', 1);
+    const slot = activeHero(fresh)!;
+    const { storage } = storageOf(updateHero(fresh, { ...slot, records: [
+      { mode: 'duel', foeId: 'M03', name: '小锦', wins: 1, losses: 0, firstLevel: 1, fastest: 7, highest: 1 },
+    ] }));
+    await mount(storage);
+    expect(host.textContent).toContain('还剩 24 位');
+    expect(host.textContent).toContain('已胜');
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="只看未战胜的预设"]')!.click());
+    expect(host.textContent).not.toContain('已胜');
+    await click('战绩');
+    expect(host.querySelector('progress[aria-label="预设首胜"]')?.getAttribute('value')).toBe('1');
+  });
   it('预览资料，按玩家指令生成一次，已存的同卡对手直接复用', async () => {
     const { storage, read } = storageOf();
     await mount(storage);

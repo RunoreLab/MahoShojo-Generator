@@ -39,7 +39,7 @@ function CommandKey({ move, hero, act }: { move: Command; hero: Hero; act: (id: 
   const cost = [
     move.item ? '剩 ' + hero.bag[move.item] : move.energy ? (move.energy > 0 ? '+' : '−') + Math.abs(move.energy) + ' 能量' : '不耗能量',
     move.marks < 0 ? '−' + -move.marks + ' 印记' : '',
-    move.cooldown ? '冷却 ' + move.cooldown : '',
+    move.cooldown && !move.reason?.startsWith('冷却') ? '冷却 ' + move.cooldown : '',
   ].filter(Boolean).join(' · ');
   const lethal = hero.combat && move.received >= hero.combat.hp + move.healed;
   return <Action icon={icon} disabled={Boolean(move.reason)} onClick={() => act(move.id)}
@@ -66,6 +66,7 @@ export function BattleView({ hero, act }: { hero: Hero; act: (id: string) => voi
   const c = hero.combat!;
   const intent = intentFor(hero);
   const actions = actionsFor(hero);
+  const commands = actions.filter((m) => !m.item);
   const stats = heroStats(hero);
   const foe = enemyStats(c);
   const style = STYLES[hero.card.style];
@@ -117,8 +118,9 @@ export function BattleView({ hero, act }: { hero: Hero; act: (id: string) => voi
         {c.mode === 'trial' && <p className={prose}>获胜前施展「{style.skill}」{c.triggerCount} / {trialGoal(c.level)} 次。每次额外恢复 10% 生命。</p>}
       </div>
     </section>
-    <section aria-label="下达指令" className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-3">
-      {actions.filter((move) => !move.item).map((move) => <CommandKey key={move.id} move={move} hero={hero} act={act} />)}
+    <section aria-label="下达指令" className={'grid grid-cols-2 gap-2 sm:gap-3 ' +
+      (commands.length === 4 || commands.length >= 7 ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
+      {commands.map((move) => <CommandKey key={move.id} move={move} hero={hero} act={act} />)}
     </section>
     {c.logs.length > 0 && <p className={inset + ' ' + prose} aria-live="polite">{c.logs.at(-1)}</p>}
     {actions.some((m) => m.item) && <details className={inset}>

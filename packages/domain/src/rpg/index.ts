@@ -11,6 +11,7 @@ export {
 export {
   ATTACKS, MODES, ROUND_LIMIT, startBattle, enemyStats, intentFor, opponent, trialGoal, type Intent, type Encounter,
 } from './encounters';
+export { milestones } from './journey';
 export { techniqueInfo } from './moves';
 export { actionsFor, playTurn, winReward, type Command } from './battle';
 
