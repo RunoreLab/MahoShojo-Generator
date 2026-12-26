@@ -17,7 +17,8 @@ overrides:
   'rehype-katex@7>katex': 0.19.1
   'micromark-extension-math@3>katex': 0.19.1
   js-yaml@4: 4.3.2
-  seroval@1: 1.6.11
+  # GHSA-973r-whhp-p5hg and GHSA-vm57-h55q-qjh2 in the TanStack router serialization chain.
+  seroval@1: 1.9.9
   qs@6: 6.17.1
   terser@5: 5.51.3
   fast-xml-parser@5: 5.12.1
@@ -39,7 +40,7 @@ overrides:
   postcss@8: 8.5.23
   # GHSA-68fv-2mgg-jv7q: Next and CSS tooling already allow 1.x.
   source-map-js@1: 1.2.2
-  vite@8: 8.4.3
+  vite@8: 8.4.6
   # GHSA-xjj6-f33q-929c / GHSA-2m5v-pch6-74hx: preserve each parent major.
   'jsdom@30.0.1>undici': 8.12.2
 allowBuilds:
@@ -50,5 +51,4 @@ allowBuilds:
   unrs-resolver: true
   workerd: true
 minimumReleaseAgeExclude:
-  - vite@8.4.3
-  - '@types/react@19.3.4'
+  - seroval@1.9.9
