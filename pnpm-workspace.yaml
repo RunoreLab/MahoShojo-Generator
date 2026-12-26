@@ -12,7 +12,7 @@ overrides:
   'eslint-config-next@16>typescript-eslint': 8.75.0
   # GHSA-w3gc-668g-rf8f and GHSA-37g9-w4hg-h9qr (Windows tooling and WebSockets).
   cross-spawn@7: 7.1.2
-  ws@8: 8.23.2
+  ws@8: 8.23.4
   # Keep the Markdown renderer and shared KaTeX stylesheet on the same patched version.
   'rehype-katex@7>katex': 0.19.1
   'micromark-extension-math@3>katex': 0.19.1
@@ -52,7 +52,5 @@ allowBuilds:
   unrs-resolver: true
   workerd: true
 minimumReleaseAgeExclude:
-  - '@hono/node-server@2.1.12'
-  - hono@4.13.27
   - vite@8.4.3
   - '@types/react@19.3.4'
