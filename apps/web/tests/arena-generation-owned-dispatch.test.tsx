@@ -25,6 +25,8 @@ import { hostedDrClientRouting } from '@/config/hosted-routing';
 import { HOSTED_DR_CLIENT_TELEMETRY_EVENT, type HostedDrClientTelemetryEvent } from '@/lib/hosted-dr/client-preflight-telemetry';
 import { STREAM_ABORT_REASON_USER } from '@/lib/stream/abort';
 import { STREAM_READ_TOTAL_TIMEOUT_MS } from '@/lib/stream/timeout';
+import { CollapsibleSection } from '@/components/shared/CollapsibleSection';
+import { AdjudicatorPanel } from '@/components/arena/components/AdjudicatorPanel';
 import { useBattleEngine } from '@/components/arena/hooks/useBattleEngine';
 import { useBattleStore } from '@/components/arena/stores/useBattleStore';
 
@@ -117,6 +119,42 @@ afterEach(async () => {
   useBattleStore.setState(useBattleStore.getInitialState());
   Object.assign(honoApiConfig, originalConfig);
   vi.unstubAllGlobals();
+});
+
+describe('判定器生成前校验', () => {
+  beforeEach(async () => {
+    await act(async () => useBattleStore.getState().setAdjudicationEvents([{
+      id: 'root', description: '出门', type: 'binary', probability: 50,
+      onSuccess: { event: {
+        id: 'child', description: '天气', type: 'custom',
+        outcomes: [{ id: 'rain', name: '下雨', probability: 65 }],
+      } },
+    }]));
+  });
+
+  it('展开故事面板并定位到无效的连锁判定，阻止生成', async () => {
+    await act(async () => root.render(<>
+      <Harness />
+      <CollapsibleSection title="故事引导" defaultOpen={false} keepMounted>
+        <AdjudicatorPanel />
+      </CollapsibleSection>
+    </>));
+    const event = document.getElementById('adjudication-child')!;
+    expect(event.closest('[hidden]')).not.toBeNull();
+    await act(async () => { await current.handleGenerate(); });
+    await vi.waitFor(() => expect(event.contains(document.activeElement)).toBe(true));
+    expect(event.closest('[hidden]')).toBeNull();
+    expect(business).not.toHaveBeenCalled();
+    expect(mocks.cooldown).not.toHaveBeenCalled();
+    expect(useBattleStore.getState().isGenerating).toBe(false);
+  });
+
+  it('简洁版继承无效判定时提供修正路径', async () => {
+    await act(async () => { await current.handleGenerate(); });
+    expect(useBattleStore.getState().error).toMatch(/天气.*65%.*完整版竞技场/);
+    expect(business).not.toHaveBeenCalled();
+    expect(mocks.cooldown).not.toHaveBeenCalled();
+  });
 });
 
 describe('BattleEngine real auth → intent → C0 ownership boundary', () => {

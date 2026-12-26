@@ -42,7 +42,8 @@ import {
 import { authStorage, AuthIdentityChangedError, type OwnedAuthHeaders } from '@/lib/auth';
 import { captureAuthIdentity } from '@/lib/auth-identity';
 import { secureRandomUUID } from '@/lib/crypto';
-import { normalizeAdjudicationEvents } from '@mahoshojo/domain/adjudicator-normalize';
+import { focusAdjudicationEvent } from '@mahoshojo/ui-web/arena';
+import { findInvalidAdjudication, normalizeAdjudicationEvents } from '@mahoshojo/domain/adjudicator-normalize';
 import { buildArenaQuestionnaireRequest } from '../utils/questionnaireRequest';
 import {
   buildWebPackagePromptProjection,
@@ -545,6 +546,19 @@ export const useBattleEngine = () => {
 
     if (userProviderConfig && userProviderConfig.providerId !== 'system' && !userProviderConfig.apiKey) {
       setError('⚠️ 已选择自定义 AI 供应商，但尚未填写 API Key。');
+      return;
+    }
+
+    const invalidEvent = findInvalidAdjudication(adjudicationEvents);
+    if (invalidEvent) {
+      const target = document.getElementById(`adjudication-${invalidEvent.eventId}`);
+      if (!target) {
+        // 简洁版继承判定配置，但没有编辑器。
+        setError(`${invalidEvent.message} 请进入完整版竞技场的「故事引导 / 判定 / AI 模型」修改。`);
+        return;
+      }
+      setError(null);
+      focusAdjudicationEvent(invalidEvent.eventId);
       return;
     }
 
