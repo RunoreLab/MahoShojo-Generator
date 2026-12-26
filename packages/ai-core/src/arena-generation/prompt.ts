@@ -1,3 +1,4 @@
+import { WINNER_NAME_RULE } from './winner-rule';
 import { SYSTEM_PROMPTS } from './mode-rules';
 export { SYSTEM_PROMPTS, CANSHOU_LORE, ARENA_MAGICAL_GIRL_RULES } from './mode-rules';
 import type { AdjudicationResult as ArenaPromptAdjudicationResult } from '@mahoshojo/domain/arena-types';
@@ -590,6 +591,10 @@ export const createStreamPromptBuilder = (
 
     if (writeCurrentState) {
         finalPrompt += `\n\n【当前状态同步】请在宿主输出契约的 impacts 数组中为每位角色填写 currentStateSummary 字段，精确描述事件结束后的即时状态（如身体状况、关系、心情或想法）。如果当前状态已有既定格式，请遵循该格式。如果当前状态中存在物品列表，请确保物品名称和数量准确反映事后情况。`;
+    }
+
+    if (mode !== 'daily' && !targetIsDataFile) {
+        finalPrompt += `\n\n【胜利者填写规则】${WINNER_NAME_RULE}`;
     }
 
     if (outputContract === 'structured-report') {

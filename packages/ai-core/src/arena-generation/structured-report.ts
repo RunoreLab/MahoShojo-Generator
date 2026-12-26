@@ -1,3 +1,4 @@
+import { WINNER_NAME_RULE } from './winner-rule';
 import { z } from 'zod/v3';
 
 export type ArenaStructuredReportOptions = Readonly<{
@@ -33,7 +34,7 @@ export const buildArenaStructuredReportSchema = (
       winner: z.string().describe(
         isDaily
           ? "参与角色或结果字段。日常模式默认无胜负，请直接列出所有核心参与角色的名字（可用顿号分隔）；仅在明确进行了日常小游戏或比拼且分出胜负时才写胜者或'平局'。"
-          : "胜利者的代号或名称。如果是平局，则返回'平局'。如果是无胜负要素的故事，请列出所有核心参与角色的名字；如果带有竞争性并分出了胜负（如战斗、辩论、比赛），则只写胜利者的名字。",
+          : `${WINNER_NAME_RULE}平局写“平局”。无胜负要素的故事请列出所有核心参与角色的名字。`,
       ),
       conclusion: z.string().describe(
         isDaily

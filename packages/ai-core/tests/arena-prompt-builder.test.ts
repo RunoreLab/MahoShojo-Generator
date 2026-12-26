@@ -62,6 +62,16 @@ describe('arena prompt builder', () => {
     expect(newIndex).toBeLessThan(oldIndex);
   });
 
+  it('流式胜利者和元数据沿用登场名称', () => {
+    const prompt = createStreamPromptBuilder(
+      { magicalGirl: ['Q1'], default: ['Q1'] }, null, null, false, 'zh-CN', 'classic',
+      null, null, undefined, undefined, false, 0, false, true, true, false, null, undefined, undefined,
+    )({ combatants: 创建测试角色() });
+    expect(prompt).toContain('## 胜利者');
+    expect(prompt).toContain('report.winner');
+    expect(prompt).toContain('原样使用【登场角色】标题中的角色名称或代号');
+  });
+
   it('默认会注入问卷回答', () => {
     const builder = createPromptBuilder(
       { magicalGirl: ['Q1'], default: ['Q1'] },
@@ -86,6 +96,7 @@ describe('arena prompt builder', () => {
     );
 
     const prompt = builder({ combatants: 创建测试角色() });
+    expect(prompt).toContain('原样使用【登场角色】标题中的角色名称或代号');
     expect(prompt).toContain('问卷回答');
     expect(prompt).toContain(注入文本);
   });

@@ -5,6 +5,14 @@ const report = {
   officialReport: { winner: '平局', conclusion: '遵守约定' },
 };
 describe('Arena structured report compatibility schema', () => {
+  it('对抗胜者使用登场名称，保留原有平局和无胜负约定', () => {
+    const schema = buildArenaStructuredReportSchema({ enableImpacts: false, enableImpactText: false, enableCurrentState: false });
+    const official = schema.shape.officialReport as unknown as { shape: { winner: { description?: string } } };
+    expect(official.shape.winner.description).toContain('原样使用【登场角色】标题中的角色名称或代号');
+    expect(official.shape.winner.description).toContain('平局');
+    expect(official.shape.winner.description).toContain('无胜负');
+  });
+
   it.each([false, true])('retains required output fields; impacts=%s', (enabled) => {
     const options = { enableImpacts: enabled, enableImpactText: enabled, enableCurrentState: enabled };
     const value = { ...report, impacts: [{ characterName: '雪绒', impact: '成长', currentStateSummary: '持伞' }] };
