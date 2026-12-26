@@ -265,10 +265,10 @@
     "@mahoshojo/multiplayer-core": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
     "@types/mdast": "^4.0.4",
-    "@zumer/snapdom": "3.10.1",
+    "@zumer/snapdom": "3.11.1",
     "clsx": "^2.1.1",
-    "katex": "^0.19.1",
-    "lucide-react": "1.92.0",
+    "katex": "^0.19.2",
+    "lucide-react": "1.96.0",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-math": "^3.0.0",
     "micromark-extension-math": "^3.1.0",
@@ -278,7 +278,7 @@
     "remark-math": "^6.0.0",
     "tailwind-merge": "^3.7.3",
     "unified": "^11.0.5",
-    "unist-util-visit": "^5.1.0"
+    "unist-util-visit": "^5.2.0"
   },
   "peerDependencies": {
     "react": "^19.3.1",
