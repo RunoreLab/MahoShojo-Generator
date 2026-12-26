@@ -43,6 +43,19 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
   workerd: true
+# Link only the reviewed skills from these exact releases. Reassess them on upgrade.
+permissions:
+  '@tanstack/react-router@1.172.1':
+    skills: [react-router]
+  '@zumer/snapdom@3.11.1':
+    skills: [snapdom]
+  ai@7.1.20:
+    skills: [ai-sdk]
+  dotenv@17.4.2:
+    skills: false
+skills:
+  dirs:
+    - .agents/skills
 minimumReleaseAgeExclude:
   - katex@0.19.2
   - seroval@1.9.9

@@ -11,6 +11,8 @@ packages/*/node_modules/
 !.yarn/plugins
 !.yarn/releases
 !.yarn/versions
+# pnpm 按本机安装和技能选择生成链接的忽略规则
+/.agents/skills/.gitignore
 
 # testing
 /coverage

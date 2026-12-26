@@ -1,5 +1,6 @@
 .git
 .github
+.agents/skills
 .tmp
 .worktrees
 .cache
