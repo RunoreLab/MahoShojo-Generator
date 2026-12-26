@@ -145,7 +145,9 @@ export function intentFor(hero: Hero): Intent {
   const kind = window ? hero.card.style === 'edge' ? 'guarding' : 'magic'
     : shield ? 'guarding' : magic ? 'magic' : 'physical';
   const power = kind === 'guarding' ? 0.68 : heavy ? 2 : 1;
-  const name = kind === 'guarding' ? '架盾反击' : kind === 'magic' ? heavy ? '魔力重击' : '魔力弹' : heavy ? '蓄力斩' : '突进';
+  const name = fight.foe.id === 'M90'
+    ? kind === 'guarding' ? '缩颈待机' : kind === 'magic' ? heavy ? '震耳长鸣' : '嘎嘎声' : heavy ? '扑翅猛啄' : '啄脚踝'
+    : kind === 'guarding' ? '架盾反击' : kind === 'magic' ? heavy ? '魔力重击' : '魔力弹' : heavy ? '蓄力斩' : '突进';
   const hint = kind === 'guarding' ? '护盾减伤 60%，可被穿透。' : heavy ? '重击将至，留意防御与反击。' : '常规攻击。';
   return { kind, name, hint, damage: Math.round(attack * power), heavy: power >= 1.8, healing: 0 };
 }

@@ -4,7 +4,7 @@ import { PRESET_LIST } from '../src/presets';
 import {
   actionsFor, activeHero, BOSSES, emptyWorld, enlist, generatedCard, getPreset, heroStats, importWorld, intentFor,
   manualCard, opponent, parseWorld, playTurn, prepare, PRESETS, remember, reviewCard, sourceId, startBattle,
-  STYLE_IDS, techniques, updateHero, winReward, type Combat, type Hero, type World,
+  STYLE_IDS, techniqueInfo, techniques, updateHero, winReward, type Combat, type Hero, type World,
 } from '../src/rpg';
 import { gain } from '../src/rpg/characters';
 
@@ -118,6 +118,11 @@ describe('回合制结算', () => {
     expect(intentFor(patch(base, { enemyMarks: 1 })).skill?.name).toBe('空间转送');
     expect(intentFor(patch(base, { enemyMarks: 1, enemyExhausted: true })).skill).toBeUndefined();
     expect(intentFor(patch(base, { enemyMarks: 1, level: 7 })).skill).toBeUndefined();
+  });
+  it('普通鹅有自己的攻击名，反射招式说明计入条件奖励', () => {
+    const fight = startBattle(create(), { mode: 'duel', card: getPreset('M90'), offset: 0 });
+    expect(intentFor(fight).name).toMatch(/缩颈|长鸣|嘎嘎|啄/);
+    expect(techniqueInfo(getPreset('M03').skills[0]).description).toContain('额外威力 16%');
   });
   it('失败有保底，撤退没有收益，回合上限不会无限循环', () => {
     const battle = startBattle(create('M05', 5), { mode: 'boss', id: 'C02' });

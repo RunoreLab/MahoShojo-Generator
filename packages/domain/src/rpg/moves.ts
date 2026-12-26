@@ -40,7 +40,7 @@ export function techniqueInfo(skill: RpgTechnique) {
   ].filter(Boolean);
   const power = base.power + bonus;
   const cooldown = skill.effect === 'finish' ? 3 : 2;
-  const description = [base.name, base.reflect ? '反射至多 160% 攻击' : '威力 ' + Math.round(power * 100) + '%',
+  const description = [base.name, base.reflect ? '反射至多 160% 攻击' + (power ? '，额外威力 ' + Math.round(power * 100) + '%' : '') : '威力 ' + Math.round(power * 100) + '%',
     ...requirements].join(' · ');
   return { ...base, power, energy, cooldown, description };
 }
