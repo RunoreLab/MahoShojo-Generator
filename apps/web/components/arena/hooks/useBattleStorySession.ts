@@ -18,6 +18,8 @@ import { resolveWebBattleStoryRoles, type WebBattleStoryRoleResult } from '../ut
 
 import { advanceBattleStorySaveEvidence, type BattleStorySaveEvidence, buildCompletedBattleStoryCommit, captureBattleStoryCommitExpected, digestBattleStoryCommitValue, createBattleStoryCommitReceipt, freezeBattleStoryCommit } from '@mahoshojo/domain/arena-story-commit';
 
+import { findInvalidAdjudication } from '@mahoshojo/domain/adjudicator-normalize';
+import { focusAdjudicationEvent } from '@mahoshojo/ui-web/arena';
 import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
 import { createBattleStorySessionReader, type BattleStorySessionReader } from '@mahoshojo/ui-web/arena-story-session-read';
 import { formatBattleStoryDisplayTitle } from '@mahoshojo/ui-web/arena-story-session';
@@ -1456,6 +1458,12 @@ export function useBattleStorySession() {
     try {
       await handleResolveRandomPlaceholders();
       const state = useBattleStore.getState();
+      const invalidEvent = findInvalidAdjudication(state.adjudicationEvents);
+      if (invalidEvent) {
+        setActionError(invalidEvent.message);
+        focusAdjudicationEvent(invalidEvent.eventId);
+        return;
+      }
       const readableCombatants = toReadableCombatants(state.combatants);
       // Detach the initial, unamplified input before generation; freezing pending results must not freeze arena drafts.
       const snapshot = structuredClone(buildBattleStorySessionSeedSnapshot({

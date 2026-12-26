@@ -31,7 +31,7 @@ const fixture = vi.hoisted(() => ({
   state: {
     combatants: [{ type: 'magical-girl', data: { codename: '测试角色' }, isValid: true }],
     battleMode: 'daily', scenario: { content: null, fileName: '' }, userProviderConfig: null,
-    auxScenarios: [], materials: [], selectedQuestionnaires: [], adjudicationEvents: [],
+    auxScenarios: [], materials: [], selectedQuestionnaires: [], adjudicationEvents: [] as import('@mahoshojo/domain/arena-types').AdjudicatorEvent[],
     selectedLanguage: 'zh-CN', storyLength: 'standard',
     settings: { userGuidance: '', writeArenaHistory: false, writeCurrentState: false },
   },
@@ -173,6 +173,24 @@ it('normal first anonymous header initialization still dispatches one generation
   expect(fixture.activityHeaders).toHaveBeenCalledExactlyOnceWith({ skipSessionBootstrap: true });
   expect(headers.get('Content-Type')).toBe('application/json');
   expect(headers.get('Accept')).toBe('text/event-stream');
+});
+
+it('创建连续战报前校验判定器，不写入无效种子或请求生成', async () => {
+  await mount();
+  fixture.state.adjudicationEvents.push({
+    id: 'weather', description: '天气', type: 'custom',
+    outcomes: [{ id: 'rain', name: '下雨', probability: 80 }],
+  });
+  try {
+    await act(async () => { await session.handleStartSession(); });
+    expect(session.actionError).toMatch(/天气.*80%/);
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+    expect(fixture.startCooldown).not.toHaveBeenCalled();
+    expect(session.isGenerating).toBe(false);
+    expect(session.sessions).toHaveLength(0);
+  } finally {
+    fixture.state.adjudicationEvents.pop();
+  }
 });
 
 describe('real story hook + IndexedDB completed result persistence', () => {
