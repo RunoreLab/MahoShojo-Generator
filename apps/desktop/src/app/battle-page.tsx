@@ -26,7 +26,7 @@ import { normalizeCustomStoryLength } from '@mahoshojo/domain/story-length';
 import { getCombatantTypeLabel, getCombatantCardLibrarySelectionId, parseCombatantsFromText } from '@mahoshojo/domain/arena-file-parser';
 import { buildArenaMaterialState, type ArenaMaterialState } from '@mahoshojo/domain/arena-materials';
 import type { NarrativeHistorySort } from '@mahoshojo/domain/narrative-history-operations';
-import { getArenaCardLibrarySelectionOptions, AdvancedArenaHeader, ArenaPageLinks, ArenaRankingLinks, AdvancedArenaPageView, ArenaEditorWorkspaceLayout, buildArenaEditorSections, BattleLitePageView, BattleLiteHeader, ArenaRosterSection, ArenaRankingQueueFeedback, ArenaRosterImportPanel, ArenaMaterialSection, ArenaScenarioSection, BattleModeSelector, ArenaCharacterDatabaseSelector, StoryOptionsPanel, CharacterPresetPicker, ArenaDataSettingsPanel, NarrativeHistorySettings, type ArenaRosterSectionModel, type ArenaScenarioSectionModel, type StoryLengthOption } from '@mahoshojo/ui-web/arena';
+import { focusAdjudicationEvent, getArenaCardLibrarySelectionOptions, AdvancedArenaHeader, ArenaPageLinks, ArenaRankingLinks, AdvancedArenaPageView, ArenaEditorWorkspaceLayout, buildArenaEditorSections, BattleLitePageView, BattleLiteHeader, ArenaRosterSection, ArenaRankingQueueFeedback, ArenaRosterImportPanel, ArenaMaterialSection, ArenaScenarioSection, BattleModeSelector, ArenaCharacterDatabaseSelector, StoryOptionsPanel, CharacterPresetPicker, ArenaDataSettingsPanel, NarrativeHistorySettings, type ArenaRosterSectionModel, type ArenaScenarioSectionModel, type StoryLengthOption } from '@mahoshojo/ui-web/arena';
 import { ArenaReportFormatSelectorView, BattleReportCard, StreamingBattleReportCard, CombatantUpdatesPresentation } from '@mahoshojo/ui-web/arena-report';
 import { Button, CardLibraryModal, mapPublicDataCardRowToSourceData, type CardLibrarySelectionContext } from '@mahoshojo/ui-web/card-library';
 import { NarrativeDraftsPanel, NarrativeLegacyDraftsSection } from '@mahoshojo/ui-web/narrative-history';
@@ -36,7 +36,7 @@ import { ThemeImage } from '@mahoshojo/ui-web/media';
 import { DENY_EXTERNAL_MEDIA, MarkdownBlock } from '@mahoshojo/ui-web/markdown';
 import { BackHomeLink, ProductFooter } from '@mahoshojo/ui-web/shell';
 import { generationActionClassNames, generationSubmitClassName } from '@mahoshojo/ui-web/generation-actions';
-import { DesktopArenaSession, arenaReadinessMessage, arenaReferenceCount, inheritedArenaAdjudication, type ArenaDraft, type DesktopArenaProduct } from '../features/arena/session';
+import { DesktopArenaSession, arenaAdjudicationIssue, arenaReadinessMessage, arenaReferenceCount, inheritedArenaAdjudication, type ArenaDraft, type DesktopArenaProduct } from '../features/arena/session';
 import { getCombatantAdjudicationSourceKey, removeAdjudicationEventsForKeys } from '@mahoshojo/domain/arena-adjudication-events';
 import { AdvancedArenaControls } from '../features/arena/advanced-controls';
 import { DesktopArenaHistoryControls } from '../features/arena/history-controls';
@@ -193,6 +193,7 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
   const reportCardWidth = useDesktopReportCardWidth();
   const cardWidthPx = resolveBattleReportCardManualWidthPx(reportCardWidth.value);
   const draft = state.draft;
+  const adjudicationIssue = useMemo(() => arenaAdjudicationIssue(draft, product), [draft, product]);
   const readinessMessage = useMemo(() => arenaReadinessMessage(draft, product, true, strictActive), [draft, product, strictActive]);
   const referenceCount = useMemo(() => arenaReferenceCount(draft), [draft]);
   const inheritedAdjudication = useMemo(() => inheritedArenaAdjudication(draft, product), [draft, product]);
@@ -604,7 +605,12 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
     if (storyOwner.hasUnsavedResult()) { if (!window.confirm('开始新章节会清除当前未保存原文，请先导出。继续？')) return false; storyOwner.discardResult(); }
     return true;
   };
-  const startStory = (chapterPlan?: BattleStoryChapterPlan) => { if (allowStoryGeneration()) void storyOwner.start({ draft: session.getSnapshot().draft, product, chapterPlan }, prepareStoryExecution); };
+  const startStory = (chapterPlan?: BattleStoryChapterPlan) => {
+    const current = session.getSnapshot().draft;
+    const issue = arenaAdjudicationIssue(current, product);
+    if (issue) { focusAdjudicationEvent(issue.eventId); return; }
+    if (allowStoryGeneration()) void storyOwner.start({ draft: current, product, chapterPlan }, prepareStoryExecution);
+  };
   const continueStory = (guidance: string) => { if (allowStoryGeneration()) void storyOwner.continue(guidance, prepareStoryExecution); };
   const branchStory = (anchor: StoryBranchAnchorRequest, guidance: string) => {
     if (hostedTarget) { setError('分支仅支持客户端 Direct，请自行选择客户端模型。'); return; }
@@ -823,7 +829,10 @@ export function DesktopBattleForm({ session, repository, product = 'battle', web
             onDiscard={() => { if (window.confirm('清除无法读取的本机恢复记录？不会停止服务器任务，也不会清除上次访问身份。')) session.hostedRecovery.discard(); }} onExport={exportAll} />
           {state.phase === 'generating' && state.hosted?.softTimeoutWarning ? <p role="status" className={infoClass}>{state.hosted.softTimeoutWarning} 此提示不会自动停止或重新创建请求。</p> : null}
           {hostedUnavailable ? <p role="status" className={infoClass}>{hostedUnavailable}</p> : null}
-          {readinessMessage ? <p className={infoClass}>{readinessMessage}</p> : null}
+          {readinessMessage ? <p className={infoClass}>{readinessMessage}
+            {adjudicationIssue ? <button type="button" className={secondary} disabled={disabled}
+              onClick={() => focusAdjudicationEvent(adjudicationIssue.eventId)}>定位判定事件</button> : null}
+          </p> : null}
           {importWarnings.length ? <ul role="status" className={`${infoClass} list-inside list-disc`}>{importWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul> : null}
           {error ? feedback?.presentation === 'default'
             ? <DesktopArenaErrorMessage message={error} />

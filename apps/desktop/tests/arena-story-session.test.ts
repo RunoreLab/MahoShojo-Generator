@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DesktopArenaStorySession } from '../src/features/arena/story-session';
 import { prepareStoryStorageCommit, streamCommittedStoryMarkdown } from '../src/platform/arena-story-storage';
 import { createBattleStoryExportMarkdownWriter, projectBattleStoryExportChapter } from '@mahoshojo/domain/arena-story-export';
+import { arenaAdjudicationIssue, arenaReadinessMessage, validateArenaDraft } from '../src/features/arena/session';
 import { deferred, installStoryCrypto, StoryFixturePort, storyDraft, storyExecution } from './helpers/story-fixture';
 
 installStoryCrypto();
@@ -12,6 +13,24 @@ const setup = (extra: Partial<ConstructorParameters<typeof DesktopArenaStorySess
 };
 
 describe('device-owned continuous story journey',()=>{
+  it('keeps unfinished Arena probabilities editable but blocks reports and new story seeds', async () => {
+    const { owner, port, execution } = setup();
+    const draft = storyDraft();
+    draft.adjudicationEvents = [{ id: 'root', description: '触发', type: 'binary', probability: 50, onSuccess: {
+      event: { id: 'child', description: '结果', type: 'custom', outcomes: [{ id: 'a', name: '甲', probability: 85 }] },
+    } }];
+    const restored = validateArenaDraft(draft, 'arena');
+    const issue = arenaAdjudicationIssue(restored, 'arena');
+    expect(issue?.eventId).toBe('child');
+    expect(issue?.message).toContain('85%');
+    expect(arenaReadinessMessage(restored, 'arena', true)).toBe(issue?.message);
+    expect(arenaReadinessMessage(restored, 'arena')).toBe(issue?.message);
+    expect(arenaAdjudicationIssue(restored, 'battle')).toBeNull();
+    await owner.start({ draft: restored, product: 'arena' }, execution.prepare);
+    expect(owner.getSnapshot().message).toBe(issue?.message);
+    expect(port.begin).not.toHaveBeenCalled();
+    expect(execution.requests).toHaveLength(0);
+  });
   it('first chapter and explicit continuation use actual Direct transport, frozen seed and atomic records, never change either draft',async()=>{
     const {owner,port,execution}=setup(); const draft=storyDraft(), original=structuredClone(draft);
     await owner.start({draft,product:'battle'},execution.prepare);

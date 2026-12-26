@@ -34,7 +34,8 @@ import { DesktopArenaHostedGenerationIdSchema, type DesktopArenaHostedActor } fr
 import { DesktopArenaHostedRecovery } from './hosted-recovery';
 import { ARENA_HOSTED_DETACH, ARENA_HOSTED_USER_STOP, executeArenaHosted, resumeArenaHosted, parseArenaHostedDetails, type ArenaHostedContext, type ArenaHostedDetails, type ArenaHostedIntent, type ArenaHostedOutcome } from './hosted';
 import { parseDesktopLoreSelections } from '../questionnaire/lore-source';
-import type { AdjudicationResult } from '@mahoshojo/domain/arena-types';
+import { findInvalidAdjudication } from '@mahoshojo/domain/adjudicator-normalize';
+import type { AdjudicatorEvent, AdjudicationResult } from '@mahoshojo/domain/arena-types';
 import { AdjudicatorEventSchema } from '@mahoshojo/domain/data-card-schemas';
 import { NarrativeHistorySchema } from '@mahoshojo/domain/narrative-history';
 import { localLibraryRecordBytes } from '@mahoshojo/local-library/archive-export';
@@ -135,7 +136,13 @@ const projectArenaLibraryMaterial = (value: unknown): unknown => {
 };
 export const buildDesktopArenaInput = (draft: ArenaDraft, product: DesktopArenaProduct = 'battle'): ArenaDirectInput => ({ ...withoutNarrativeDrafts(draft), combatants: requireArenaRealCombatants(draft.combatants).map(projectDesktopArenaCombatant), materials: draft.materials.map(projectArenaLibraryMaterial), scenario: { ...draft.scenario, fileName: draft.scenario.isPreset === true ? draft.scenario.fileName : null }, ...(draft.selectedQuestionnaires ? buildArenaQuestionnaireRequest(draft.selectedQuestionnaires) : {}), adjudicationEvents: inheritedArenaAdjudication(draft, product).events, narrativeHistoryEntries: [...draft.historyReferences, ...draft.narrativeHistoryEntries] });
 export const arenaReferenceCount = (draft: ArenaDraft): number => { const input = buildArenaGenerationInputSnapshot(buildDesktopArenaInput({ ...draft, combatants: draft.combatants.filter(isArenaRealCombatant) })); return (input.materials?.length ?? 0) + (input.auxScenarios?.length ?? 0) + (input.questionnaires?.length ?? 0) + (input.narrativeHistory?.length ?? 0); };
+// Only the advanced Arena exposes an editable adjudication tree. Battle inherits card data.
+export const arenaAdjudicationIssue = (draft: ArenaDraft, product: DesktopArenaProduct) =>
+  product === 'arena' ? findInvalidAdjudication(draft.adjudicationEvents as AdjudicatorEvent[]) : null;
+
 export const arenaReadinessMessage = (draft: ArenaDraft, product: DesktopArenaProduct = 'battle', editorPreview = false, strictRandom = false): string | null => {
+  const adjudication = arenaAdjudicationIssue(draft, product);
+  if (adjudication) return adjudication.message;
   if (strictRandom && draft.combatants.length !== 1) return '严格排位需选择一张自有角色卡。';
   if (!editorPreview && draft.combatants.some(item => !isArenaRealCombatant(item))) return '随机角色尚未生成。';
   const issue = evaluateArenaBasicGenerationReadiness({ battleMode: draft.battleMode, combatantCount: strictRandom ? 2 : draft.combatants.length, hasScenario: !!draft.scenario.content })[0];

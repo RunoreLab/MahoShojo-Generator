@@ -33,7 +33,7 @@ import {
 import { readStoryTailRewriteSource, type StoryTailRewriteSourcePort } from '../../platform/arena-story-tail-rewrite-source';
 import type { StoryTailRewriteSourceRequest } from '@mahoshojo/contracts/desktop-arena-story-tail-rewrite';
 import { executeArenaDirect, type ArenaDirectIntent, type ArenaDirectPartial } from './direct';
-import { createInitialArenaDraft, type ArenaDraft, type DesktopArenaProduct } from './session';
+import { arenaAdjudicationIssue, createInitialArenaDraft, type ArenaDraft, type DesktopArenaProduct } from './session';
 import { DesktopStoryBranchReader } from './story-branch-reader';
 import { DesktopHostedStorySession, type DesktopHostedStoryState, type HostedStoryExecutionTarget } from './hosted-story-session';
 import type { DesktopArenaHostedActor } from '@mahoshojo/contracts/desktop-arena-hosted';
@@ -377,6 +377,8 @@ export class DesktopArenaStorySession {
     return { controller, epoch: this.executionEpoch, selection };
   }
   async start(input: { draft: ArenaDraft; product: DesktopArenaProduct; chapterPlan?: BattleStoryChapterPlan }, prepare: PrepareStoryExecution) {
+    const adjudication = arenaAdjudicationIssue(input.draft, input.product);
+    if (adjudication) { this.publish({ message: adjudication.message }); return; }
     const issue = evaluateArenaBasicGenerationReadiness({ battleMode: input.draft.battleMode, combatantCount: input.draft.combatants.length, hasScenario: !!input.draft.scenario.content })[0];
     if (issue) { this.publish({ message: issue.code === 'GENERATION_SCENARIO_REQUIRED' ? '请先选择主情景。' : `当前模式至少需要 ${ARENA_CANONICAL_CAPABILITIES.minCombatantsByMode[input.draft.battleMode]} 位角色。` }); return; }
     const run = this.beginGeneration(); if (!run) return;
