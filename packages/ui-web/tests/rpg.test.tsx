@@ -12,6 +12,7 @@ import type { RpgSourcePanelProps, RpgProvider } from '../src/rpg/ports';
 
 let root: Root;
 let host: HTMLDivElement;
+let hosted = true;
 let protection = { current: createRpgProtection() };
 const download = vi.fn();
 const generate = vi.fn<RpgProvider['generate']>();
@@ -22,7 +23,7 @@ const draft: RpgDraft = {
 const source = { name: '行灯', content: '灯芯化为火焰', signature: 'secret', userAnswers: ['私有问卷'] };
 function Panel({ onSelectCard, onProvider }: RpgSourcePanelProps) {
   useEffect(() => {
-    onProvider({ label: '测试通道', generate });
+    onProvider({ label: '测试通道', hosted, generate });
     return () => onProvider(null);
   }, [onProvider]);
   return <button type="button" onClick={() => onSelectCard(source)}>载入行灯</button>;
@@ -59,6 +60,7 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   protection = { current: createRpgProtection() };
+  hosted = true;
   generate.mockReset().mockResolvedValue(draft);
 });
 afterEach(() => {
@@ -120,6 +122,7 @@ describe('双端历练页面', () => {
     expect(readText('设定摘录')).toBe('灯芯化为火焰');
     expect(needsRpgGuard(protection.current)).toBe(true);
     expect(generate).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('站方还可能使用 AI 审核');
     await click('发送摘录并生成一次');
     expect(generate).toHaveBeenCalledWith({ name: '行灯', text: '灯芯化为火焰' }, expect.any(AbortSignal));
     expect(read().library[0]).toMatchObject({ name: '行灯', origin: 'ai' });
@@ -136,6 +139,16 @@ describe('双端历练页面', () => {
     expect(activeHero(read())?.combat?.foe.id).toBe(activeHero(read())?.card.id);
     expect(generate).toHaveBeenCalledTimes(1);
   });
+  it('桌面直连只展示实际发送路径，未确认前不调用模型', async () => {
+    hosted = false;
+    await mount(storageOf().storage);
+    await click('导入角色卡');
+    await click('载入行灯');
+    expect(host.textContent).toContain('桌面端将资料直接交给所选服务');
+    expect(host.textContent).not.toContain('站方还可能使用 AI 审核');
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it('停止等待保留编辑内容，取消后使用本地模板不会重放', async () => {
     const { storage, read } = storageOf();
     generate.mockImplementation((_source, signal) => new Promise((_resolve, reject) => {

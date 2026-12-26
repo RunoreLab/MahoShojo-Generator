@@ -47,6 +47,7 @@ export function RpgSourcePanel({ onSelectCard, onProvider, busy }: RpgSourcePane
     );
     return {
       label: describeRecipient(target),
+      hosted,
       unavailable,
       async generate(source, signal) {
         if (unavailable) throw new Error(unavailable);

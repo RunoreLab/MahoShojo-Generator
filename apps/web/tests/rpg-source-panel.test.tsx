@@ -39,6 +39,7 @@ describe('Web 历练角色来源', () => {
     await render();
     const provider = current();
     expect(provider.label).toContain('站方');
+    expect(provider.hosted).toBe(true);
     expect(provider.unavailable).toBeUndefined();
     expect(fetcher).not.toHaveBeenCalled();
     await render();

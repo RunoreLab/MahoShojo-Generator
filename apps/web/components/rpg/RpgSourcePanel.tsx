@@ -23,6 +23,7 @@ export function RpgSourcePanel({ onSelectCard, onProvider, busy }: RpgSourcePane
     const unavailable = current.unavailable ?? (isCooldown ? '生成冷却中，还需 ' + remainingTime + ' 秒。' : undefined);
     return {
       label: current.label,
+      hosted: true,
       unavailable,
       async generate(source, signal) {
         if (!config || unavailable) throw new Error(unavailable ?? '请选择生成模型。');

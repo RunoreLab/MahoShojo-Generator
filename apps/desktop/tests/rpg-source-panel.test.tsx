@@ -57,6 +57,7 @@ describe('Desktop 历练角色来源', () => {
     await render();
     const provider = current();
     expect(provider.label).toContain('站方');
+    expect(provider.hosted).toBe(true);
     await act(async () => container.querySelector('button')!.click());
     expect(current()).toBe(provider);
     expect(boundary.picker).toMatchObject({ isOpen: true, initialTab: 'local', selectedType: 'character', allowDeckImport: false });

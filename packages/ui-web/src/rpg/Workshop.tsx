@@ -170,7 +170,13 @@ export function Workshop({ SourcePanel, protection, target, library, apply, exit
             <>
               <div className={inset + ' space-y-2'}>
                 <strong className="text-sm">接收方 · {provider?.label ?? '正在读取模型设置'}</strong>
-                <p className={prose}>仅在点击下方按钮时发送预览中的角色名和摘录。生成可能消耗额度，自备模型按供应商规则计费。方案保存到本机，玩家和对手都能用。</p>
+                <p className={prose}>
+                  点击下方按钮才会发送角色名和摘录。
+                  {provider && (provider.hosted
+                    ? '经项目服务生成时，站方还可能使用 AI 审核这份资料。'
+                    : '桌面端将资料直接交给所选服务，不经过项目服务器。')}
+                  生成可能消耗额度，自备模型按供应商规则计费。确认后方案保存在本机，玩家和对手都能用。
+                </p>
                 {provider?.unavailable && !busy && <p className={muted}>{provider.unavailable}</p>}
               </div>
               {busy ? <>
