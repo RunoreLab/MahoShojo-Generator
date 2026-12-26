@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./rpg/storage": "./src/rpg/storage.ts",
     "./creator/input-estimate": "./src/creator/input-estimate.ts",
     "./flowers": "./src/flowers.ts",
     ".": {

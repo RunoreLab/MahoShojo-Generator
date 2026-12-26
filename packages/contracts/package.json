@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./rpg": "./src/rpg.ts",
     "./fixtures/anthropic-messages-stream.json": "./fixtures/anthropic-messages-stream.json",
     "./fixtures/gemini-generate-content-stream.json": "./fixtures/gemini-generate-content-stream.json",
     "./fixtures/openai-responses-stream.json": "./fixtures/openai-responses-stream.json",
