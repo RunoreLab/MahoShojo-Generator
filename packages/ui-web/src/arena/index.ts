@@ -30,7 +30,7 @@ export type { ArenaInputLifecyclePorts } from './input-lifecycle';
 
 export { AdvancedArenaPageView, type AdvancedArenaPageViewProps } from './AdvancedArenaPageView';
 export { ArenaEditorWorkspaceLayout, type ArenaEditorWorkspaceSection } from './ArenaEditorWorkspaceLayout';
-export { AdjudicatorSettingsPanel, type AdjudicatorSettingsPanelProps } from './AdjudicatorSettingsPanel';
+export { focusAdjudicationEvent, AdjudicatorSettingsPanel, type AdjudicatorSettingsPanelProps } from './AdjudicatorSettingsPanel';
 export { QuestionnaireLorePanel, type QuestionnaireLorePanelProps, type QuestionnaireLoreActionResult } from './QuestionnaireLorePanel';
 export { AdvancedArenaHeaderView, type AdvancedArenaHeaderViewProps } from './AdvancedArenaHeaderView';
 

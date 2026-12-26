@@ -44,3 +44,20 @@ export function AdjudicatorSettingsPanel({ events, onEventsChange, onClearEvents
     </div>
   );
 }
+
+/** 调用方负责先挂载未打开的面板。保留挂载的折叠区通过原按钮展开。 */
+export function focusAdjudicationEvent(eventId: string) {
+  if (typeof document === 'undefined') return;
+  const id = `adjudication-${eventId}`;
+  const target = document.getElementById(id);
+  for (let node = target?.parentElement; node; node = node.parentElement) {
+    if (node.hidden && node.id.startsWith('collapsible-')) {
+      document.querySelector<HTMLButtonElement>(`button[aria-controls="${node.id}"][aria-expanded="false"]`)?.click();
+    }
+  }
+  requestAnimationFrame(() => {
+    const event = document.getElementById(id);
+    event?.focus({ preventScroll: true });
+    event?.scrollIntoView?.({ block: 'start' });
+  });
+}

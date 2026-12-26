@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId } from 'react';
 
-import { normalizeAdjudicationEvents, createAdjudicatorId } from '@mahoshojo/domain/adjudicator-normalize';
+import { normalizeAdjudicationEvents, createAdjudicatorId, distributeProbability, probabilitySummary } from '@mahoshojo/domain/adjudicator-normalize';
 import type { AdjudicatorEvent } from '@mahoshojo/domain/arena-types';
 
 /**
@@ -15,6 +15,23 @@ export interface AdjudicatorEditorProps {
     onEventsChange: (events: AdjudicatorEvent[]) => void;
     // 递归深度，用于UI缩进
     depth?: number;
+}
+
+function ProbabilityInput({ value, id, summaryId, onChange }: {
+    value: number; id: string; summaryId: string; onChange: (probability: number) => void;
+}) {
+    const [empty, setEmpty] = React.useState(false);
+    return (
+        <input id={id} aria-labelledby={`${id}-label`} type="text" inputMode="numeric" aria-describedby={summaryId}
+            value={empty && value === 0 ? '' : value}
+            onBlur={() => setEmpty(false)}
+            onChange={({ target }) => {
+                if (!/^[0-9]*$/.test(target.value) || Number(target.value) > 100) return;
+                setEmpty(target.value === '');
+                onChange(Number(target.value));
+            }}
+            className="input-field w-full text-center pr-6" />
+    );
 }
 
 const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
@@ -70,44 +87,17 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
     const renderEvent = (event: AdjudicatorEvent, index: number) => {
         const controlId = `${editorId}-event-${event.id}`;
         
-        /**
-         * 处理自定义结果的概率变化，并自动重新分配以确保总和为100。
-         */
-        const handleOutcomeProbabilityChange = (outcomeIndex: number, newProb: number) => {
-            const newOutcomes = [...(event.outcomes || [])];
-            const changedOutcome = newOutcomes[outcomeIndex];
-            if (!changedOutcome) return;
-
-            const oldValue = changedOutcome.probability;
-            const newValue = Math.max(0, Math.min(100, newProb));
-            changedOutcome.probability = newValue;
-
-            const otherOutcomes = newOutcomes.filter((_, i) => i !== outcomeIndex);
-            const remainingProb = 100 - newValue;
-            const oldRemainingProb = 100 - oldValue;
-
-            // 如果其他结果的总概率不为零，则按比例分配剩余概率
-            if (oldRemainingProb > 0) {
-                otherOutcomes.forEach(o => {
-                    o.probability = Math.round((o.probability / oldRemainingProb) * remainingProb);
-                });
-            } else if (otherOutcomes.length > 0) {
-                // 如果其他结果总概率为零，则平均分配
-                const avgProb = Math.floor(remainingProb / otherOutcomes.length);
-                otherOutcomes.forEach(o => o.probability = avgProb);
-            }
-
-            // 确保总和精确为100
-            const currentTotal = newOutcomes.reduce((sum, o) => sum + o.probability, 0);
-            if (currentTotal !== 100 && newOutcomes.length > 0) {
-                const diff = 100 - currentTotal;
-                // 将差值加到第一个结果上（或最后一个）
-                const adjustIndex = newOutcomes.length -1;
-                newOutcomes[adjustIndex].probability += diff;
-            }
-
-            handleEventChange(index, { ...event, outcomes: newOutcomes });
+        const outcomes = event.outcomes ?? [];
+        const { total, valid, remaining, message } = probabilitySummary(outcomes);
+        const updateProbability = (position: number, probability: number) =>
+            handleEventChange(index, { ...event, outcomes: outcomes.map((item, i) =>
+                i === position ? { ...item, probability } : item) });
+        const distribute = (even: boolean) => {
+            const values = distributeProbability(outcomes.map(item => even ? 1 : item.probability));
+            if (values.length) handleEventChange(index, { ...event, outcomes: outcomes.map((item, i) =>
+                ({ ...item, probability: values[i] })) });
         };
+        const actionClass = 'min-h-8 rounded px-2 text-sm underline focus-visible:ring-2 disabled:opacity-50 disabled:no-underline';
 
         const renderChainedEventEditor = (
             chainedEvent: { event: AdjudicatorEvent } | undefined,
@@ -140,7 +130,9 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
         );
 
         return (
-            <div key={event.id} className="min-w-0 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
+            <div key={event.id} id={`adjudication-${event.id}`} tabIndex={-1}
+                role="group" aria-label={event.description || '判定事件'}
+                aria-describedby={event.type === 'custom' ? `${controlId}-summary` : undefined} className="min-w-0 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
                 {/* 事件描述和删除按钮 */}
                 <div className="flex min-w-0 items-start gap-2">
                     <span className="text-sm font-semibold text-gray-500 pt-2">{depth > 0 ? ' L' : ''} {index + 1}.</span>
@@ -168,7 +160,7 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
                     </div>
                     <div className="flex items-center gap-2">
                         <input type="radio" id={`${controlId}-custom`} name={`${controlId}-type`} value="custom" checked={event.type === 'custom'}
-                            onChange={() => handleEventChange(index, { ...event, type: 'custom', outcomes: event.outcomes?.length ? event.outcomes : [{ id: createAdjudicatorId('outcome'), name: '结果1', probability: 100 }] })} />
+                            onChange={() => handleEventChange(index, { ...event, type: 'custom', outcomes: event.outcomes?.length ? event.outcomes : [1, 2].map(n => ({ id: createAdjudicatorId('outcome'), name: `结果${n}`, probability: 50 })) })} />
                         <label htmlFor={`${controlId}-custom`}>自定义结果</label>
                     </div>
                 </div>
@@ -197,29 +189,38 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
                 ) : (
                     // 自定义结果编辑器
                     <div className="min-w-0 space-y-2">
-                        {(event.outcomes || []).map((outcome, oIndex) => (
+                        <p className="text-xs">每项填写 0～100 的整数，合计须为 100%。清空按 0% 计算。</p>
+                        <p role="status" id={`${controlId}-summary`} className="text-sm font-semibold">{message}</p>
+                        {outcomes.map((outcome, oIndex) => (
                             <div key={outcome.id} className="min-w-0 rounded border bg-white p-3">
                                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                                     <label htmlFor={`${controlId}-outcome-${oIndex}-name`} className="sr-only">结果名称</label>
                                     <input id={`${controlId}-outcome-${oIndex}-name`} type="text" value={outcome.name}
                                         onChange={(e) => {
                                             const newOutcomes = [...(event.outcomes || [])];
-                                            newOutcomes[oIndex].name = e.target.value;
+                                            newOutcomes[oIndex] = { ...outcome, name: e.target.value };
                                             handleEventChange(index, { ...event, outcomes: newOutcomes });
                                         }}
                                         placeholder="结果名称" className="input-field min-w-0 flex-1" />
                                     <div className="relative w-28 flex-shrink-0">
-                                        <label htmlFor={`${controlId}-outcome-${oIndex}-probability`} className="sr-only">结果概率</label>
-                                        <input id={`${controlId}-outcome-${oIndex}-probability`} type="number" value={outcome.probability}
-                                            onChange={(e) => handleOutcomeProbabilityChange(oIndex, parseInt(e.target.value, 10) || 0)}
-                                            className="input-field w-full text-center pr-6" />
+                                        <label id={`${controlId}-outcome-${oIndex}-probability-label`} htmlFor={`${controlId}-outcome-${oIndex}-probability`} className="sr-only">{outcome.name || `结果${oIndex + 1}`}概率（0 至 100 的整数）</label>
+                                        <ProbabilityInput id={`${controlId}-outcome-${oIndex}-probability`}
+                                            summaryId={`${controlId}-summary`} value={outcome.probability}
+                                            onChange={value => updateProbability(oIndex, value)} />
                                         <span className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">%</span>
                                     </div>
-                                    <button onClick={() => {
+                                    <button type="button" aria-label={`删除结果 ${outcome.name}`} onClick={() => {
                                         const newOutcomes = (event.outcomes || []).filter((_, i) => i !== oIndex);
                                         handleEventChange(index, { ...event, outcomes: newOutcomes });
                                     }} className="text-gray-400 hover:text-red-500">&times;</button>
                                 </div>
+                                {valid && remaining > 0 && (
+                                    <button type="button" className={actionClass}
+                                        aria-label={`为${outcome.name}填入剩余 ${remaining}%`}
+                                        onClick={() => updateProbability(oIndex, outcome.probability + remaining)}>
+                                        填入剩余 {remaining}%
+                                    </button>
+                                )}
                                  {/* 连锁事件编辑器 */}
                                 {renderChainedEventEditor(outcome.chainedEvent, (ce) => {
                                     const newOutcomes = [...(event.outcomes || [])];
@@ -228,17 +229,19 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
                                 }, outcome.name)}
                             </div>
                         ))}
-                        <button onClick={() => {
-                            const newOutcomes = [...(event.outcomes || []), { id: createAdjudicatorId('outcome'), name: `结果${(event.outcomes?.length || 0) + 1}`, probability: 0 }];
-                            // 重新分配概率
-                            const avgProb = Math.floor(100 / newOutcomes.length);
-                            newOutcomes.forEach(o => o.probability = avgProb);
-                            const remainder = 100 - (avgProb * newOutcomes.length);
-                            if (newOutcomes.length > 0) newOutcomes[0].probability += remainder;
-                            handleEventChange(index, { ...event, outcomes: newOutcomes });
-                        }} className="text-xs text-blue-600 hover:underline">
-                            + 添加新结果
-                        </button>
+                        <div className="flex flex-wrap gap-2">
+                            <button type="button" className={actionClass} onClick={() => {
+                                const names = new Set(outcomes.map(item => item.name));
+                                let next = outcomes.length + 1;
+                                while (names.has(`结果${next}`)) next += 1;
+                                const item = { id: createAdjudicatorId('outcome'), name: `结果${next}`, probability: 0 };
+                                handleEventChange(index, { ...event, outcomes: [...outcomes, item] });
+                            }}>+ 添加新结果</button>
+                            <button type="button" className={actionClass} disabled={!outcomes.length}
+                                onClick={() => distribute(true)}>平均分配</button>
+                            <button type="button" className={actionClass} disabled={!valid || !total || !remaining}
+                                onClick={() => distribute(false)}>按比例调整至 100%</button>
+                        </div>
                     </div>
                 )}
             </div>

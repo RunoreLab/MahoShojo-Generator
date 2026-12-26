@@ -1,3 +1,5 @@
+import type { AdjudicatorEvent } from '@mahoshojo/domain/arena-types';
+import { AdjudicatorSettingsPanel } from '../arena/AdjudicatorSettingsPanel';
 import { useEffect, useState, type ReactNode } from 'react';
 import { DEFAULT_MODELSCOPE_SIZE, DEFAULT_MODELSCOPE_MODEL, type ModelScopePresetSize } from '@mahoshojo/ai-core/modelscope';
 import { DEFAULT_NOVELAI_SETTINGS } from '@mahoshojo/ai-core/novelai';
@@ -309,6 +311,10 @@ function BulkAnswerToolsSample() {
 }
 
 function FormsSection() {
+  const [events, setEvents] = useState<AdjudicatorEvent[]>([{
+    id: 'sample-weather', description: '天气', type: 'custom',
+    outcomes: [{ id: 'sun', name: '晴', probability: 60 }, { id: 'rain', name: '雨', probability: 25 }],
+  }]);
   const [toggle, setToggle] = useState<UserGenerationOverrides>();
   const [overrides, setOverrides] = useState<UserGenerationOverrides>();
   const [forgeSource, setForgeSource] = useState('{"name":"蔷薇"}');
@@ -317,6 +323,7 @@ function FormsSection() {
   const [generationMode, setGenerationMode] = useState<GenerationMode>('non-stream');
   return (
     <div className={`${PANEL_CLASS} flex flex-col gap-5`}>
+      <AdjudicatorSettingsPanel events={events} onEventsChange={setEvents} />
       <div className="max-w-md">
         <div className="input-group">
           <label id="showroom-input-label" className="input-label" htmlFor="showroom-input">输入标签（.input-label）</label>
