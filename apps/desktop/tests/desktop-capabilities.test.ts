@@ -50,6 +50,7 @@ describe('desktop capability snapshot', () => {
       .map(([href]) => href);
     expect(availableInternal.sort()).toEqual([...DELIVERED_ROUTES].sort());
     expect(readCapability(snapshot, '/magic-tavern')).toEqual({ kind: 'available' });
+    expect(readCapability(snapshot, '/rpg')).toEqual({ kind: 'available' });
   });
 
   it('marks undelivered internal product pages as not implemented rather than unknown', () => {

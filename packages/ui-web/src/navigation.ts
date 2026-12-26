@@ -34,6 +34,7 @@ export interface NavGroup {
 export const TOPBAR_COVERED_ROUTES = [
   '/',
   '/battle',
+  '/rpg',
   '/arena',
   '/arena-stream',
   '/creator',
@@ -111,6 +112,12 @@ export const NAV_GROUPS: NavGroup[] = [
         label: '完整竞技场',
         href: '/arena',
         description: '完整竞技场控制台',
+        isTopbarCovered: true,
+      },
+      {
+        label: '角色历练',
+        href: '/rpg',
+        description: '本机回合战斗，培养角色、习得招式并挑战首领',
         isTopbarCovered: true,
       },
       {

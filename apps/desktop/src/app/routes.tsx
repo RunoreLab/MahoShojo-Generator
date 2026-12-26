@@ -102,7 +102,7 @@ const ESCAPE_MENU_ENTRIES: readonly ShellEscapeMenuEntry[] = (
   ] as const
 ).filter((entry) => readCapability(CAPABILITIES, entry.href).kind === 'available');
 
-const FULL_BLEED_PATHS = new Set(['/', '/name', '/details', '/canshou', '/free', '/scenario', '/sublimation', '/battle', '/arena', '/ranking', '/magic-tea-party', '/tavern', '/character-party', '/questionnaire-editor', '/card-forge', '/creator', '/character-manager', '/encyclopedia', '/messages', '/settings', '/me', '/local-library']);
+const FULL_BLEED_PATHS = new Set(['/', '/name', '/details', '/canshou', '/free', '/scenario', '/sublimation', '/battle', '/rpg', '/arena', '/ranking', '/magic-tea-party', '/tavern', '/character-party', '/questionnaire-editor', '/card-forge', '/creator', '/character-manager', '/encyclopedia', '/messages', '/settings', '/me', '/local-library']);
 
 /** 条目页是前缀而不是字面路径：`/encyclopedia/<slug>`。 */
 const isFullBleedPath = (pathname: string) =>
@@ -435,6 +435,12 @@ const sublimationRoute = createRoute({
   component: lazyRouteComponent(() => import('./sublimation-page'), 'DesktopSublimation'),
 });
 
+const rpgRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/rpg',
+  component: lazyRouteComponent(() => import('./rpg-page'), 'DesktopRpg'),
+});
+
 const advancedArenaRoute = createRoute({ getParentRoute: () => rootRoute, path: '/arena', component: lazyRouteComponent(() => import('./battle-page'), 'DesktopAdvancedArena') });
 const battleRoute = createRoute({ getParentRoute: () => rootRoute, path: '/battle', component: lazyRouteComponent(() => import('./battle-page'), 'DesktopBattle') });
 
@@ -474,6 +480,7 @@ export const routeTree = rootRoute.addChildren([
   scenarioRoute,
   sublimationRoute,
   battleRoute,
+  rpgRoute,
   advancedArenaRoute,
   rankingRoute,
   tavernRoute,

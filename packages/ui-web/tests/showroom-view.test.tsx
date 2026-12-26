@@ -29,6 +29,10 @@ it('renders every registered section, the real result card, and a working modal 
   // 结果卡分区渲染的是真实 MagicalGirlCard（.result-card 来自 product-shell.css）。
   expect(container.querySelector('#showroom-result-surfaces .result-card')).not.toBeNull();
   const results = container.querySelector('#showroom-result-surfaces')!;
+  const rpg = results.querySelector('[aria-label="角色历练战斗样板"]')!;
+  expect(rpg.textContent).toContain('敌方意图');
+  act(() => rpg.querySelector<HTMLButtonElement>('button[aria-label^="返照"]')!.click());
+  expect(rpg.textContent).toContain('第 3 / 18 回合');
   expect(results.querySelector('[data-testid="local-images-panel"]')).not.toBeNull();
   expect(results.textContent).toContain('独立保存在这台设备上的原图');
   expect(results.textContent).toContain('模型：showroom-example-model');

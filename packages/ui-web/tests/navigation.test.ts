@@ -14,6 +14,7 @@ describe('navigation config', () => {
     expect(TOPBAR_COVERED_ROUTES).toEqual([
       '/',
       '/battle',
+      '/rpg',
       '/arena',
       '/arena-stream',
       '/creator',
@@ -68,6 +69,8 @@ describe('navigation config', () => {
     expect(targets).toContainEqual(['/scenario', true]);
     expect(targets).toContainEqual(['/sublimation', true]);
     expect(targets).toContainEqual(['/battle', true]);
+    expect(targets).toContainEqual(['/rpg', true]);
+    expect(getTopbarCoverage('/rpg')).toEqual({ isCovered: true, activeGroupId: 'battle' });
     expect(targets.map(([href]) => href)).not.toContain('/messages');
   });
 

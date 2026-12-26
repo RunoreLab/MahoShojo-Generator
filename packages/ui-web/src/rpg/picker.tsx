@@ -1,0 +1,118 @@
+import { useState, type ReactNode } from 'react';
+import { ArrowRight, BookOpen, Check, ChevronDown, ChevronUp, FilePlus2, Search, Sparkles } from 'lucide-react';
+import {
+  baseStats, GROWTH, PRESETS, STYLES, techniqueInfo, techniques, type Blueprint,
+} from '@mahoshojo/domain/rpg';
+import { Action, Crest, Title, accent, field, inset, muted, panel, prose, styleIcon, summary } from './bits';
+
+export function SkillList({ card }: { card: Blueprint }) {
+  return <ol className="mt-2 space-y-3">
+    {techniques(card).map((s) => {
+      const info = techniqueInfo(s);
+      return <li key={s.slot} className="border-l-2 border-(--app-input-border) pl-3">
+        <div className="text-sm"><strong>{s.level} 级 · {s.name}</strong>　{info.energy} 能量 · 冷却 {info.cooldown} 回合</div>
+        <p className={muted}>{info.description}</p>
+        <p className={prose}>「{s.source}」</p>
+      </li>;
+    })}
+  </ol>;
+}
+
+export function Portrait({ card, children }: { card: Blueprint; children?: ReactNode }) {
+  const stats = baseStats(card, 1);
+  const style = STYLES[card.style];
+  return <section aria-label="成长方案预览" className={panel + ' flex flex-col gap-4'}>
+    <div className="flex flex-wrap items-center justify-center gap-3 sm:flex-nowrap sm:justify-start">
+      <Crest card={card} large />
+      <div className="min-w-0 text-center [overflow-wrap:anywhere] sm:text-left">
+        <p className={'text-sm font-medium ' + accent}>
+          {{ preset: '预设角色', ai: 'AI 提炼', manual: '本地模板' }[card.origin]} · {GROWTH[card.growth]}
+        </p>
+        <h2 className="my-1 font-(family-name:--app-font-serif) text-3xl font-bold">{card.name}</h2>
+        <p className={muted}>1 级　生命 {stats.hp}　攻击 {stats.attack}</p>
+      </div>
+    </div>
+    {card.origin !== 'manual' && <p className={prose}>{card.trait}</p>}
+    <div className={inset}>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <Sparkles className={'size-4 ' + accent} aria-hidden="true" />
+        <strong>招牌技 · {style.skill}</strong><span className={muted}>{style.name}流派</span>
+      </div>
+      <p className={prose + ' mt-1'}>{style.hint}</p>
+      <details className="mt-1">
+        <summary className={summary}>查看成长招式与出处</summary>
+        <SkillList card={card} />
+      </details>
+    </div>
+    {card.caution && <p className={prose}>{card.caution}</p>}
+    {children}
+  </section>;
+}
+
+export function Catalogue({ library, selected, onSelect, onCustom, title, expanded = false }: {
+  library: Blueprint[]; selected?: Blueprint; onSelect: (card: Blueprint) => void;
+  onCustom: () => void; title: string; expanded?: boolean;
+}) {
+  const [all, setAll] = useState(expanded);
+  const [query, setQuery] = useState('');
+  const [mine, setMine] = useState(Boolean(selected && library.some((card) => card.id === selected.id)));
+  const list = mine ? library : PRESETS;
+  const filter = query.trim().toLowerCase();
+  const filtered = filter
+    ? list.filter((c) => [c.name, c.trait, STYLES[c.style].name, ...c.skills.map((s) => s.name)].join(' ').toLowerCase().includes(filter))
+    : list;
+  const cards = all || filter || mine ? filtered : filtered.slice(0, 6);
+  return <section className={panel + ' space-y-4'}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Title icon={BookOpen}>{title}</Title>
+      <Action onClick={onCustom} icon={FilePlus2}>导入角色卡</Action>
+    </div>
+    {library.length > 0 && <div className="flex flex-wrap gap-2">
+      <Action icon={Sparkles} selected={!mine} onClick={() => setMine(false)}>预设 · {PRESETS.length}</Action>
+      <Action icon={BookOpen} selected={mine} onClick={() => setMine(true)}>我的方案 · {library.length}</Action>
+    </div>}
+    <label className="relative block">
+      <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 size-5 text-(--app-text-subtle)" />
+      <input type="search" className={field + ' pl-10'} placeholder="搜索名字、流派或招式" aria-label="搜索角色"
+        value={query} onChange={(e) => setQuery(e.target.value)} />
+    </label>
+    {cards.length === 0 && <p role="status" className={muted}>没有找到匹配的角色。</p>}
+    <div className="grid max-h-80 grid-cols-2 gap-2 overflow-y-auto p-1">
+      {cards.map((card) => {
+        const active = selected?.id === card.id;
+        return <Action key={card.id} selected={active} icon={styleIcon[card.style]} onClick={() => onSelect(card)}
+          className="min-h-16 min-w-0 justify-start gap-2 text-left">
+          <span className="min-w-0 grow [overflow-wrap:anywhere]">
+            <span className="block font-semibold">{card.name}</span>
+            <span className="text-xs text-(--app-text-muted)">{STYLES[card.style].name} · {GROWTH[card.growth]}</span>
+          </span>
+          {active && <Check aria-hidden="true" className="size-4 shrink-0" />}
+        </Action>;
+      })}
+    </div>
+    {!mine && !filter && <Action icon={all ? ChevronUp : ChevronDown} className="w-full" onClick={() => setAll(!all)} aria-expanded={all}>
+      {all ? '收起其余预设' : '查看全部 ' + PRESETS.length + ' 个预设'}
+    </Action>}
+  </section>;
+}
+
+export function NewHero({ library, onChoose, onCustom }: {
+  library: Blueprint[]; onChoose: (card: Blueprint) => void; onCustom: () => void;
+}) {
+  const [selected, setSelected] = useState(PRESETS[0]);
+  return <div className="space-y-5">
+    <div className="space-y-2">
+      <h2 className="text-2xl font-bold">选一位角色，开始第一场战斗</h2>
+      <p className={prose}>从 1 级开始，逐步学会卡里的招式。每回合亲自下令，读懂对手的意图，挑战六位首领。</p>
+    </div>
+    <div className="grid items-start gap-4 lg:grid-cols-2">
+      <Catalogue title="选择角色" selected={selected} onSelect={setSelected} library={library} onCustom={onCustom} />
+      <Portrait card={selected}>
+        <Action main icon={ArrowRight} className="min-h-12 w-full" onClick={() => onChoose(selected)}>
+          <span className="[overflow-wrap:anywhere]">以{selected.name}开始初战</span>
+        </Action>
+        <p className={muted}>预设和已有方案无需 AI。每个角色独立存档，每场战斗后自动恢复。</p>
+      </Portrait>
+    </div>
+  </div>;
+}

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./rpg": "./src/rpg/index.tsx",
     "./rpg/ports": "./src/rpg/ports.ts",
     "./pagination": {
       "types": "./src/pagination/index.tsx",

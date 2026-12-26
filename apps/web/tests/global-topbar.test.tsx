@@ -110,6 +110,8 @@ describe('GlobalTopBar adapter', () => {
 
     expect(html).toContain('data-active-group="creative"');
     expect(html).toContain('href="/ranking"');
+    expect(html).toContain('href="/rpg"');
+    expect(html).toContain('角色历练');
     expect(html).toContain('href="/encyclopedia"');
     expect(html).toContain('href="/name"');
   });

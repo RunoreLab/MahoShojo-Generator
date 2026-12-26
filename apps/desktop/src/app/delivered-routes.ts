@@ -29,6 +29,7 @@ export const DELIVERED_ROUTES: readonly string[] = [
   '/scenario',
   '/sublimation',
   '/battle',
+  '/rpg',
   '/arena',
   '/ranking',
   '/tavern',

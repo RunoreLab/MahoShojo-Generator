@@ -31,6 +31,7 @@ import type { HomeAssetSource } from '../home/feature-catalog';
 import { BaseModal } from '../modal';
 import { PageJump } from '../pagination';
 import { NarrativeHistoryPicker } from '../narrative-history';
+import { RpgSample } from '../rpg/RpgSample';
 import { ProductFooter } from '../shell';
 import type { ArenaHistoryRetentionStrategy } from '@mahoshojo/domain/sublimation';
 import { SublimationArenaHistoryStrategyFieldset } from '../sublimation/SublimationArenaHistoryStrategyFieldset';
@@ -479,6 +480,7 @@ function ResultSurfacesSection() {
   const [width, setWidth] = useState<BattleReportCardWidthSettingsValue>({ battleReportCardWidthMode: 'manual', battleReportCardWidthPx: 760 });
   return (
     <div className="flex flex-col gap-3">
+      <RpgSample />
       <div className={PANEL_CLASS} aria-label="情景 Markdown 预览样板">
         <ScenarioResultContent data={{
           description: '## 场景概览\n\n**钟楼**中的一次调查。\n\n- 寻找线索\n- 观察星空',
