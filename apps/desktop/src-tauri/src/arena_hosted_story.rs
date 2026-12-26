@@ -386,10 +386,8 @@ pub(super) fn intent_hash(
     digest: &str,
     funding: &story_pending::NativeFunding,
 ) -> Result<String, ArenaError> {
-    Ok(format!(
-        "{:x}",
-        Sha256::digest(encode_intent(digest, funding)?)
-    ))
+    let bytes = encode_intent(digest, funding)?;
+    Ok(crate::sha256::hex(Sha256::digest(bytes)))
 }
 fn wire_body(raw: &str, provider: Option<Value>) -> Result<Vec<u8>, ArenaError> {
     let mut fields: BTreeMap<String, Box<RawValue>> =

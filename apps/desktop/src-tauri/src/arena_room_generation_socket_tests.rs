@@ -314,7 +314,7 @@ async fn socket_control_interleaves_with_large_get_and_ack_fragments_without_htt
     assert_eq!(descriptor["byteLength"], live.raw.len());
     assert_eq!(
         descriptor["digest"],
-        format!("{:x}", Sha256::digest(live.raw.as_bytes()))
+        crate::sha256::hex(Sha256::digest(live.raw.as_bytes()))
     );
     let first = live.attached.batch().await;
     assert_eq!(first["event"]["kind"], "generation-fragment");

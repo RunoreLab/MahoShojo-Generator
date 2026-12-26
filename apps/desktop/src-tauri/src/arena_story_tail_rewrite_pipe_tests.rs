@@ -190,7 +190,7 @@ fn snapshot(store: &StoryStore) -> Result<Value, StoryError> {
         }
         graph.insert(
             table.into(),
-            json!({"rows":count,"digest":format!("sha256:{:x}", hash.finalize())}),
+            json!({"rows":count,"digest":crate::sha256::tagged(hash.finalize())}),
         );
     }
     Ok(json!({"version":version,"stages":stages,"graph":graph}))

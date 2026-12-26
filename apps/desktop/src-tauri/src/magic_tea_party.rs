@@ -297,7 +297,7 @@ fn encoded(value: &Value) -> Result<String, TeaError> {
     serde_json::to_string(value).map_err(|_| TeaError::Invalid)
 }
 fn digest(text: &str) -> String {
-    format!("{:x}", Sha256::digest(text.as_bytes()))
+    crate::sha256::hex(Sha256::digest(text.as_bytes()))
 }
 fn json_boundary(value: &Value, bytes: usize, nodes: usize) -> Result<String, TeaError> {
     json_boundary_depth(value, bytes, nodes, 64)

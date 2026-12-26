@@ -304,7 +304,7 @@ fn valid_digest(value: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 pub(super) fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
+    crate::sha256::tagged(Sha256::digest(bytes))
 }
 fn random_id() -> Result<String, StoryError> {
     let mut bytes = [0_u8; 16];
@@ -392,7 +392,7 @@ impl CommitManifest {
         let mut hash = Sha256::new();
         hash.update(b"arena-story-wire-v1\n");
         hash.update(serde_json::to_vec(&canonical).map_err(|_| StoryError::Invalid)?);
-        Ok(format!("sha256:{:x}", hash.finalize()))
+        Ok(crate::sha256::tagged(hash.finalize()))
     }
 }
 
@@ -782,7 +782,7 @@ fn preview_valid(preview: &str) -> bool {
 fn validate_stage(stage: &mut Stage) -> Result<Validated, StoryError> {
     for part in &stage.parts {
         if part.received != part.declaration.byte_length
-            || format!("sha256:{:x}", part.hash.clone().finalize()) != part.declaration.digest
+            || crate::sha256::tagged(part.hash.clone().finalize()) != part.declaration.digest
         {
             return Err(StoryError::Corrupt);
         }
@@ -1192,7 +1192,7 @@ pub(crate) fn audit_relations(connection: &Connection) -> Result<(), StoryError>
                 }
                 hash.update(&buffer[..n]);
             }
-            if format!("sha256:{:x}", hash.finalize()) != expected {
+            if crate::sha256::tagged(hash.finalize()) != expected {
                 return Err(StoryError::Corrupt);
             }
         }

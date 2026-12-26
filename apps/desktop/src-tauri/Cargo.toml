@@ -43,7 +43,7 @@ serde = { version = "1", features = ["derive"] }
 # 从而在桌面端静默拒收 Web 已有的合法数据。依据 SPEC-desktop-client-v1 DESK-062。
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 # 内容寻址 blob 的摘要计算。MIT / Apache-2.0，纯 Rust。
-sha2 = "0.10"
+sha2 = "0.11.3"
 # 跨进程 advisory 文件锁。MIT / Apache-2.0，纯 Rust（以 rustix 取代 libc）。
 # V1 单实例的机制选择：按**数据目录**加锁，而不是 tauri-plugin-single-instance
 # 按 app id 加锁——dev 构建与另一个构建可以有不同 app id 却共享同一个数据目录，

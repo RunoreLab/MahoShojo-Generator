@@ -74,7 +74,7 @@ async fn generation_read_raw_round_trip_demand_ack_and_complete_fence() {
     assert_eq!(descriptor["event"]["byteLength"], raw.len());
     assert_eq!(
         descriptor["event"]["digest"],
-        format!("{:x}", Sha256::digest(raw.as_bytes()))
+        crate::sha256::hex(Sha256::digest(raw.as_bytes()))
     );
     wait_http_idle(&attached.instance).await;
     assert_eq!(error_code(attached.request(read_action())), "busy");

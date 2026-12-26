@@ -794,7 +794,7 @@ async fn json_capacity_consumer_measures_native_alone_without_retained_channel_c
     assert!(output.ended);
     assert_eq!(output.finals, 1);
     assert_eq!(
-        format!("{:x}", output.hasher.clone().finalize()),
+        crate::sha256::hex(output.hasher.clone().finalize()),
         expected_hash
     );
     let measured = std::fs::read_to_string("/proc/self/status").unwrap();

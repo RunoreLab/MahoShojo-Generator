@@ -106,7 +106,7 @@ impl TailRewriteManifest {
         let mut hash = Sha256::new();
         hash.update(b"arena-story-tail-rewrite-wire-v3\n");
         hash.update(serde_json::to_vec(self).map_err(|_| StoryError::Invalid)?);
-        Ok(format!("sha256:{:x}", hash.finalize()))
+        Ok(crate::sha256::tagged(hash.finalize()))
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

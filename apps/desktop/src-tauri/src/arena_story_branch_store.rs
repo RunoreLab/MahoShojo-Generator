@@ -95,7 +95,7 @@ impl BranchManifest {
         let mut hash = Sha256::new();
         hash.update(b"arena-story-branch-wire-v2\n");
         hash.update(serde_json::to_vec(self).map_err(|_| StoryError::Invalid)?);
-        Ok(format!("sha256:{:x}", hash.finalize()))
+        Ok(crate::sha256::tagged(hash.finalize()))
     }
 }
 

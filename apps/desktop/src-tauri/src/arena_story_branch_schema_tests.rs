@@ -395,7 +395,7 @@ pub(crate) fn all_column_hashes(c: &Connection) -> Vec<String> {
                     }
                 }
             }
-            result.push(format!("{table}:{:x}", hash.finalize()));
+            result.push(format!("{table}:{}", crate::sha256::hex(hash.finalize())));
         }
     }
     result

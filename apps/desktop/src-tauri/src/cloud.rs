@@ -712,7 +712,7 @@ pub(crate) fn arena_account_snapshot(
             .into_bytes()
         },
     );
-    let fingerprint = format!("{epoch}:{:x}", Sha256::digest(&material));
+    let fingerprint = format!("{epoch}:{}", crate::sha256::hex(Sha256::digest(&material)));
     Ok(ArenaAccountSnapshot {
         user_id: session.as_ref().map(|s| s.account.user_id),
         cookie: session.as_ref().map(|s| s.cookie.clone()),

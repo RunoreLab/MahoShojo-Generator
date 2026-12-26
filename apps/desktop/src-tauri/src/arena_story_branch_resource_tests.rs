@@ -140,7 +140,7 @@ pub(super) fn source_fingerprint(store: &StoryStore) -> String {
             }
         }
     }
-    format!("{:x}", hash.finalize())
+    crate::sha256::hex(hash.finalize())
 }
 
 fn raw_key_token(member: &str) -> &str {

@@ -12,7 +12,7 @@ use std::sync::Barrier;
 const RAW_CARD: &str = r#"{"name":"原始角色","apiKey":"ordinary-business-field","isolated":"\ud800","decimal":1.2300e+2}"#;
 
 fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
+    crate::sha256::tagged(Sha256::digest(bytes))
 }
 fn story_actor(account: bool) -> Actor {
     if account {

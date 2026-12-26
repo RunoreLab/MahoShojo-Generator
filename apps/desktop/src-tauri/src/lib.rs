@@ -64,6 +64,7 @@ mod provider_target;
 mod public_cache;
 mod restore;
 mod secret;
+mod sha256;
 mod siwc;
 mod sse;
 mod store;

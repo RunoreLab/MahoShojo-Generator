@@ -265,7 +265,7 @@ impl RoomHttp {
         Ok(GenerationReadResponse {
             raw,
             meta,
-            digest: format!("{:x}", hash.finalize()),
+            digest: crate::sha256::hex(hash.finalize()),
         })
     }
 
@@ -921,7 +921,7 @@ mod tests {
         assert_eq!(response.raw, spaced);
         assert_eq!(
             response.digest,
-            format!("{:x}", Sha256::digest(spaced.as_bytes()))
+            crate::sha256::hex(Sha256::digest(spaced.as_bytes()))
         );
         assert_ne!(
             response.digest,
@@ -1004,7 +1004,7 @@ mod tests {
         assert_eq!(response.raw, raw);
         assert_eq!(
             response.digest,
-            format!("{:x}", Sha256::digest(raw.as_bytes()))
+            crate::sha256::hex(Sha256::digest(raw.as_bytes()))
         );
         assert!(response.meta.generation.get("startedAt").is_none());
         assert!(response.meta.generation.get("finishedAt").is_none());
@@ -1338,7 +1338,7 @@ mod tests {
                     hash.update(&padding[..count]);
                     left -= count;
                 }
-                assert_eq!(response.digest, format!("{:x}", hash.finalize()));
+                assert_eq!(response.digest, crate::sha256::hex(hash.finalize()));
             }
             task.await.unwrap();
         }

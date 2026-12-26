@@ -74,7 +74,7 @@ pub(super) fn copy_id(
     hash.update(index.to_be_bytes());
     hash.update((target_session.len() as u64).to_be_bytes());
     hash.update(target_session.as_bytes());
-    Ok(format!("branch_{:x}", hash.finalize()))
+    Ok(format!("branch_{}", crate::sha256::hex(hash.finalize())))
 }
 
 pub(super) struct CopyRecord {

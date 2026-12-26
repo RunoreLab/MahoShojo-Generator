@@ -713,7 +713,7 @@ impl StoryStore {
             return Err(StoryError::Incomplete);
         }
         let prepare = (|| {
-            if format!("sha256:{:x}", session.hash.clone().finalize()) != expected_digest {
+            if crate::sha256::tagged(session.hash.clone().finalize()) != expected_digest {
                 return Err(StoryError::Corrupt);
             }
             require_directory(self.markdown_export.paths.root())?;

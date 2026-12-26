@@ -96,7 +96,7 @@ fn fingerprint(c: &Connection, original10: bool, skip: Option<&str>) -> String {
             }
         }
     }
-    format!("{:x}", hash.finalize())
+    crate::sha256::hex(hash.finalize())
 }
 fn stored_fingerprint(store: &StoryStore, original10: bool, skip: Option<&str>) -> String {
     fingerprint(

@@ -86,7 +86,7 @@ fn file_sha256(path: &std::path::Path) -> String {
         }
         hasher.update(&buffer[..count]);
     }
-    format!("{:x}", hasher.finalize())
+    crate::sha256::hex(hasher.finalize())
 }
 
 /// Required environment:
@@ -198,7 +198,7 @@ async fn reconciliation_wire_fixture_crosses_native_channel_byte_exact() {
         assert!(captured.ended);
         assert_eq!(captured.finals, 1);
         assert_eq!(
-            format!("{:x}", captured.hasher.clone().finalize()),
+            crate::sha256::hex(captured.hasher.clone().finalize()),
             expected_hash
         );
         eprintln!("ARENA_RECONCILIATION_WIRE_CHAIN status={http_status} bytes={expected_bytes} sha256={expected_hash} channel_messages={}", captured.sequence);

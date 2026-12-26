@@ -139,7 +139,7 @@ pub(super) fn audit_scope(
                 }
                 hash.update(&buffer[..n]);
             }
-            if format!("sha256:{:x}", hash.finalize()) != expected {
+            if crate::sha256::tagged(hash.finalize()) != expected {
                 return Err(StoryError::Corrupt);
             }
             drop(blob);
