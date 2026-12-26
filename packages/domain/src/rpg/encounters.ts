@@ -142,7 +142,8 @@ export function intentFor(hero: Hero): Intent {
   const heavy = window || (!practice && !fight.heavy && roll < (style === 'echo' ? 0.38 : 0.27));
   const shield = !heavy && fight.previousEnemy !== 'guarding' && roll > (style === 'weave' ? 0.65 : 0.8);
   const magic = ((fight.seed >>> 8) % 100) < (style === 'edge' ? 35 : style === 'mirror' || style === 'ember' ? 70 : 52);
-  const kind = window ? hero.card.style === 'edge' ? 'guarding' : 'magic'
+  const kind = fight.mode === 'tutorial' && fight.round === 1 ? 'physical'
+    : window ? hero.card.style === 'edge' ? 'guarding' : 'magic'
     : shield ? 'guarding' : magic ? 'magic' : 'physical';
   const power = kind === 'guarding' ? 0.68 : heavy ? 2 : 1;
   const name = fight.foe.id === 'M90'

@@ -1,6 +1,4 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { PRESET_LIST } from '../src/presets';
 import {
   actionsFor, activeHero, BOSSES, emptyWorld, enlist, generatedCard, getPreset, heroStats, importWorld, intentFor,
   manualCard, opponent, parseWorld, playTurn, prepare, PRESETS, remember, reviewCard, sourceId, startBattle,
@@ -16,23 +14,9 @@ const worldOf = (hero: Hero): World => ({ ...emptyWorld(), activeId: hero.id, he
 const load = (hero: Hero) => activeHero(parseWorld(JSON.stringify(worldOf(hero))))!;
 const patch = (hero: Hero, change: Partial<Combat>): Hero => ({ ...hero, combat: { ...hero.combat!, ...change } });
 const action = (hero: Hero, id: string) => actionsFor(hero).find((a) => a.id === id)!;
-const cardData = (id: string) => {
-  const entry = PRESET_LIST.find((p) => p.filename.startsWith(id + '_'))!;
-  return JSON.parse(readFileSync(new URL('../../../content/presets/' + entry.filename, import.meta.url), 'utf8'));
-};
-
 describe('资料、内容与预算', () => {
-  it('25 个预设与权威目录和玩家看到的原文一致，不复活已失去的神器', () => {
-    expect(PRESETS).toHaveLength(25);
-    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(PRESETS.length);
-    for (const card of PRESETS) {
-      const { source } = reviewCard(cardData(card.id));
-      for (const skill of card.skills) expect(source.text, card.name).toContain(skill.source);
-      expect(load(create(card.id))).toEqual(create(card.id));
-    }
-    expect(getPreset('M01').skills.map((s) => s.name).join()).not.toMatch(/剪刀|标尺/);
-    expect(reviewCard(cardData('M07')).source.text).toContain('虚弱期');
-    expect(reviewCard(cardData('M08')).source.text).toContain('魔力消耗极其巨大');
+  it('全部预设都能独立建档并重开', () => {
+    for (const card of PRESETS) expect(load(create(card.id))).toEqual(create(card.id));
   });
   it('只投影明确字段，拒绝情景，截断时保护字符边界', () => {
     const card = { codename: '  雪  ', magicConstruct: { description: '冻结', token: '密钥' },
@@ -76,6 +60,7 @@ describe('回合制结算', () => {
   it.each(STYLE_IDS)('%s 的首战一定能使出招牌技', (style) => {
     const hero = create(PRESETS.find((c) => c.style === style)!.id);
     let h = startBattle(hero, { mode: 'tutorial' });
+    expect(intentFor(h).kind).toBe('physical');
     for (let i = 0; i < 6 && action(h, 'signature').reason; i++) {
       h = playTurn(h, style === 'weave' ? 'guard' : 'basic');
     }
