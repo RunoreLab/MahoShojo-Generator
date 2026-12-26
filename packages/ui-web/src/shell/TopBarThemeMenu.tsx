@@ -62,17 +62,18 @@ export function TopBarThemeMenu() {
         ref={triggerRef}
         type="button"
         aria-expanded={open}
-        className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/50 bg-white/70 px-3 text-sm font-medium text-gray-700 shadow-sm backdrop-blur transition hover:bg-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-200 dark:border-slate-600/60 dark:bg-slate-900/70 dark:text-slate-100"
+        onClick={() => setOpen(true)}
+        className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap max-[360px]:w-9 max-[360px]:justify-center max-[360px]:px-0 rounded-full border border-white/50 bg-white/70 px-3 text-sm font-medium text-gray-700 shadow-sm backdrop-blur transition hover:bg-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-200 dark:border-slate-600/60 dark:bg-slate-900/70 dark:text-slate-100"
       >
         <Palette className="h-4 w-4" aria-hidden="true" />
-        <span>外观</span>
+        <span className="max-[360px]:sr-only">外观</span>
         <span className="hidden text-xs text-gray-500 lg:inline dark:text-slate-300">
           {isHydrated ? current.label : '跟随系统'}
         </span>
       </button>
       <div
         aria-label="外观设置"
-        className={`${open ? 'visible opacity-100' : 'invisible opacity-0'} absolute right-0 top-full z-[45] min-w-40 pt-2 transition`}
+        className={`${open ? 'visible opacity-100' : 'invisible opacity-0'} absolute right-0 max-[400px]:right-auto max-[400px]:left-0 top-full z-[45] min-w-40 pt-2 transition`}
       >
         <div className="space-y-2 rounded-2xl border border-white/60 bg-white/95 p-2 shadow-xl backdrop-blur dark:border-slate-600/60 dark:bg-slate-950/95">
           {COLOR_MODE_OPTIONS.map((option) => {

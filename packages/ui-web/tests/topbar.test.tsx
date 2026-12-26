@@ -332,6 +332,9 @@ describe('ProductTopBar', () => {
     });
     expect(themeTrigger.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(themeTrigger);
+    // Escape 后焦点仍在触发器上，再次激活不会有新的 focus 事件。
+    act(() => themeTrigger.click());
+    expect(themeTrigger.getAttribute('aria-expanded')).toBe('true');
 
     const accountTrigger = [...container.querySelectorAll<HTMLButtonElement>('header button')].find(
       (button) => button.textContent?.includes('madoka'),

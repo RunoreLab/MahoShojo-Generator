@@ -257,7 +257,7 @@ export function ProductTopBar({
             })}
           </nav>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex items-center gap-2 max-[400px]:gap-1">
             <TopBarThemeMenu />
             <TopBarSettingsButton
               availability={readCapability(capabilities, TOPBAR_SETTINGS_HREF)}
