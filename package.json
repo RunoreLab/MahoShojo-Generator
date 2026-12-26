@@ -75,7 +75,7 @@
   },
   "devDependencies": {
     "@types/node": "^22",
-    "@typescript-eslint/parser": "^8.75.0",
+    "@typescript-eslint/parser": "^8.77.0",
     "comment-json": "4.6.2",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
