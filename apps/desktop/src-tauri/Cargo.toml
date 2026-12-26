@@ -72,7 +72,7 @@ http-range = "0.1.5"
 # IMG-ASSET-001: MIT/Apache-2.0 pure Rust; only supported static raster decoders.
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 open = "5"
-getrandom = "0.3"
+getrandom = "0.4.4"
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1.9.2"
