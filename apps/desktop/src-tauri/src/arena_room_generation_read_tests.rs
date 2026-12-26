@@ -291,11 +291,14 @@ async fn generation_read_retires_on_real_document_change_without_refunding_old_a
     server.await.unwrap();
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn generation_read_stalled_local_consumer_releases_raw_and_emits_failure() {
     let (mut attached, server) = read_setup(generation_raw(false)).await;
     attached.request(read_action()).unwrap();
     let descriptor = attached.batch().await;
+    assert_eq!(descriptor["event"]["kind"], "generation-descriptor");
+    // 首个通知依赖真实 TCP。收到描述符后再暂停时钟，避免自动推进先触发接收超时。
+    tokio::time::pause();
     // 固定最大片只持本机原件，不让无 ACK 消费者永久占槽。
     tokio::time::advance(Duration::from_secs(31)).await;
     tokio::task::yield_now().await;
