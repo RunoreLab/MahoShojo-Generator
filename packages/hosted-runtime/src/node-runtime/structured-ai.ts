@@ -1,7 +1,5 @@
 import { generateObject, generateText, NoObjectGeneratedError } from "ai";
-import { createOpenAI } from "@ai-sdk/openai";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createDeepSeek } from "@ai-sdk/deepseek";
+import { createProviderModel } from './provider-model';
 import { findAiProviderPreset } from '@mahoshojo/ai-core/provider-catalog';
 import { withModelReasoning } from './model-reasoning';
 import { getProviderFetch } from './provider-fetch';
@@ -34,33 +32,6 @@ import { markAiRetrySafety } from './retry-safety';
 
 // 延迟函数
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const createAIClient = (
-  provider: AIProvider,
-  fetchImpl: typeof fetch,
-  onDispatch: () => void,
-) => {
-  const providerFetch = getProviderFetch(provider, fetchImpl, onDispatch);
-  if (provider.type === 'google') {
-    return createGoogleGenerativeAI({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseUrl,
-      fetch: providerFetch,
-    });
-  } else if (provider.type === 'deepseek') {
-    return createDeepSeek({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseUrl,
-      fetch: providerFetch,
-    });
-  }
-  else {
-    return createOpenAI({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseUrl,
-      fetch: providerFetch,
-    });
-  }
-};
 
 const getErrorText = (error: unknown): string => {
   if (!error) return '';
@@ -391,12 +362,12 @@ async function generateWithAIUsing<T, I = string>(
           ? `${generationConfig.systemPrompt}\n\n${taskPrompt}`
           : requestPrompt;
         attemptSensitiveTexts = [attemptPrompt, generationConfig.systemPrompt, taskPrompt];
-        const llm = createAIClient(provider, fetchImpl, () => {
+        const providerFetch = getProviderFetch(provider, fetchImpl, () => {
           providerRequestDispatched = true;
         });
         log.info(`provider.type: ${provider.type}`);
 
-        const model = withModelReasoning(provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel));
+        const model = withModelReasoning(createProviderModel(provider, selectedModel, providerFetch));
 
         const buildPromptMessages = (promptText: string) => ([
           {

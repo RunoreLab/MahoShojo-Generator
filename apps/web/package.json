@@ -26,10 +26,10 @@
     "generate:content": "node ../../scripts/generate-encyclopedia-content.mjs --target web"
   },
   "dependencies": {
-    "@ai-sdk/deepseek": "3.0.98",
-    "@ai-sdk/google": "4.0.139",
-    "@ai-sdk/openai": "4.0.134",
-    "@ai-sdk/react": "4.0.201",
+    "@ai-sdk/deepseek": "3.0.105",
+    "@ai-sdk/google": "4.0.149",
+    "@ai-sdk/openai": "4.0.144",
+    "@ai-sdk/react": "4.0.216",
     "@hookform/resolvers": "^5.2.2",
     "@mahoshojo/ai-core": "workspace:*",
     "@mahoshojo/contracts": "workspace:*",
@@ -46,7 +46,7 @@
     "@tanstack/react-query": "^5.108.7",
     "@types/mdast": "^4.0.4",
     "@zumer/snapdom": "3.10.1",
-    "ai": "7.1.5",
+    "ai": "7.1.20",
     "aws4fetch": "^1.0.20",
     "better-auth": "~1.7.32",
     "clsx": "^2.1.1",

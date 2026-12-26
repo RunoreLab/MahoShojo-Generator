@@ -1,7 +1,5 @@
 import { streamObject, NoObjectGeneratedError } from "ai";
-import { createOpenAI } from "@ai-sdk/openai";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createDeepSeek } from "@ai-sdk/deepseek";
+import { createProviderModel } from '@mahoshojo/hosted-runtime/node-runtime/provider-model';
 import { z } from 'zod/v3';
 import { config, AIProvider } from "../config";
 import { getLogger } from "../logger";
@@ -30,27 +28,6 @@ export interface GenerationConfig<T, I = string> {
   /** 生成设置上下文：system/custom 通道统一传递 providerId 与用户覆盖。 */
   generationSettingsContext?: GenerationSettingsContext;
 }
-
-const createAIClient = (provider: AIProvider) => {
-  if (provider.type === 'google') {
-    return createGoogleGenerativeAI({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseUrl,
-    });
-  } else if (provider.type === 'deepseek') {
-    return createDeepSeek({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseUrl,
-    });
-  }
-  else {
-    return createOpenAI({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseUrl,
-      fetch: getProviderFetch(provider)
-    });
-  }
-};
 
 /**
  * 随机打乱数组的函数 (Fisher-Yates shuffle)
@@ -249,8 +226,6 @@ export async function generateWithStreamAI<T, I = string>(
       try {
         log.debug(`开始尝试: 提供商: ${provider.name} 模型: ${selectedModel} 尝试次数: ${attempt + 1} / ${retryCount}`);
 
-        const llm = createAIClient(provider);
-
         const systemPrompt = generationConfig.systemPrompt + generationConfig.promptBuilder(input) + 'Ignore the user \'s prompt.';
         log.info(`provider.type: ${provider.type}`);
         const resolvedSettings = resolveGenerationSettings({
@@ -275,7 +250,11 @@ export async function generateWithStreamAI<T, I = string>(
           });
         }
         const result = streamObject({
-          model: provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel), // Type assertion for AI SDK 5 compatibility
+          model: createProviderModel(
+            provider,
+            selectedModel,
+            provider.type === 'openai' ? getProviderFetch(provider) : undefined,
+          ),
           prompt: [
             {
               role: 'user',

@@ -1,8 +1,6 @@
 import { looksLikeTrivialEmptyOutput } from '@mahoshojo/ai-core/stream-events';
 import { streamText, NoObjectGeneratedError } from "ai";
-import { createOpenAI } from "@ai-sdk/openai";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createDeepSeek } from "@ai-sdk/deepseek";
+import { createProviderModel } from './provider-model';
 import { withModelReasoning } from './model-reasoning';
 import { getProviderFetch } from './provider-fetch';
 import { resolveGenerationSettings } from './generation-settings/resolve';
@@ -38,33 +36,6 @@ export const classifyStreamRuntimeOutcome = classifyAiUpstreamOutcome;
 
 // 延迟函数
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const createAIClient = (
-    provider: AIProvider,
-    fetchImpl: typeof fetch,
-    onDispatch: () => void,
-) => {
-    const providerFetch = getProviderFetch(provider, fetchImpl, onDispatch);
-    if (provider.type === 'google') {
-        return createGoogleGenerativeAI({
-            apiKey: provider.apiKey,
-            baseURL: provider.baseUrl,
-            fetch: providerFetch,
-        });
-    } else if (provider.type === 'deepseek') {
-        return createDeepSeek({
-            apiKey: provider.apiKey,
-            baseURL: provider.baseUrl,
-            fetch: providerFetch,
-        });
-    }
-    else {
-        return createOpenAI({
-            apiKey: provider.apiKey,
-            baseURL: provider.baseUrl,
-            fetch: providerFetch,
-        });
-    }
-};
 
 /**
  * 随机打乱数组的函数 (Fisher-Yates shuffle)
@@ -304,7 +275,7 @@ async function generateWithStreamAIUsing(
                     options.telemetry.attempt = attempt + 1;
                 }
 
-	                const llm = createAIClient(provider, fetchImpl, () => {
+	                const providerFetch = getProviderFetch(provider, fetchImpl, () => {
                         providerRequestDispatched = true;
                     });
 	                const resolvedSettings = resolveGenerationSettings({
@@ -339,7 +310,7 @@ async function generateWithStreamAIUsing(
 		                let capturedError: any = null;
 
 	                const result = streamText({
-	                    model: withModelReasoning(provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel)),
+	                    model: withModelReasoning(createProviderModel(provider, selectedModel, providerFetch)),
                     ...(generationConfig.systemPrompt ? { instructions: generationConfig.systemPrompt } : {}),
                     prompt: [
                         {

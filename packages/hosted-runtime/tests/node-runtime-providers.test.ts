@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { createProviderModel } from '../src/node-runtime/provider-model';
 import { parseAIProvidersFromEnv } from '../src/node-runtime/providers';
 
 describe('Node AI provider URL boundary', () => {
@@ -47,5 +48,22 @@ describe('Node AI provider URL boundary', () => {
       AI_API_KEY: 'server-secret',
       AI_BASE_URL: 'http://127.0.0.1:11434/v1',
     })).toHaveLength(1);
+  });
+});
+
+describe('AI SDK 提供商模型选择', () => {
+  it.each([
+    ['openai', 'openai.chat'],
+    ['google', 'google.generative-ai'],
+    ['deepseek', 'deepseek.chat'],
+  ] as const)('%s 保留协议及自定义模型 ID', (type, expectedProvider) => {
+    const model = createProviderModel({
+      type,
+      apiKey: 'test-key',
+      baseUrl: 'https://provider.example/v1',
+    }, 'custom-model');
+
+    expect(model.provider).toBe(expectedProvider);
+    expect(model.modelId).toBe('custom-model');
   });
 });

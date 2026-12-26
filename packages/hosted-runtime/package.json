@@ -74,6 +74,11 @@
       "import": "./src/node-runtime/provider-fetch.ts",
       "default": "./src/node-runtime/provider-fetch.ts"
     },
+    "./node-runtime/provider-model": {
+      "types": "./src/node-runtime/provider-model.ts",
+      "import": "./src/node-runtime/provider-model.ts",
+      "default": "./src/node-runtime/provider-model.ts"
+    },
     "./node-runtime/providers": {
       "types": "./src/node-runtime/providers.ts",
       "import": "./src/node-runtime/providers.ts",
@@ -413,15 +418,15 @@
     "build": "node scripts/generate-questionnaire-assets.mjs --check && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@ai-sdk/deepseek": "3.0.98",
-    "@ai-sdk/google": "4.0.139",
-    "@ai-sdk/openai": "4.0.134",
+    "@ai-sdk/deepseek": "3.0.105",
+    "@ai-sdk/google": "4.0.149",
+    "@ai-sdk/openai": "4.0.144",
     "@mahoshojo/ai-core": "workspace:*",
     "@mahoshojo/contracts": "workspace:*",
     "@mahoshojo/domain": "workspace:*",
     "@mahoshojo/hosted-api": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
-    "ai": "7.1.5",
+    "ai": "7.1.20",
     "aws4fetch": "^1.0.20",
     "drizzle-orm": "^0.45.4",
     "pinyin-pro": "^3.29.5",
