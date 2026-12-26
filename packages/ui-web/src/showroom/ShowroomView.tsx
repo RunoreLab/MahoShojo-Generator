@@ -620,7 +620,7 @@ export function ShowroomView({ assetSource = { baseUrl: '/' } }: ShowroomViewPro
               className={`rounded-md border px-3 py-1.5 text-sm transition-colors ${
                 preference === option.value
                   ? 'border-(--app-accent) bg-(--app-surface) font-medium text-(--app-text)'
-                  : 'border-(--app-border) bg-(--app-surface-60) text-(--app-text-muted) hover:bg-(--app-surface)'
+                  : 'border-(--app-border) bg-(--app-surface-80) text-(--app-text-muted) hover:bg-(--app-surface)'
               }`}
             >
               {option.label}

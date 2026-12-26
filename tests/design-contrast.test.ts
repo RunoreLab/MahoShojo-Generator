@@ -245,6 +245,8 @@ const PAIRS: ReadonlyArray<ContrastPair> = [
     note: '中性色按钮边界' },
   { foreground: '--app-text-muted', backdropChain: [PAGE, '--creator-subpanel-bg', '--creator-subpanel-muted-bg'],
     min: 4.5, light: 'required', dark: 'required', note: '创作模板的非流式提示' },
+  { foreground: '--app-text-muted', backdropChain: [PAGE, '--app-surface-80'], min: 4.5, light: 'required', dark: 'required',
+    note: '直接位于渐变页面上的样板间主题切换按钮' },
   { foreground: '--app-text-muted', backdropChain: [PAGE, SURFACE], min: 4.5, light: 'required', dark: 'required' },
   { foreground: '--app-text-muted', backdropChain: [PAGE], min: 4.5, light: 'required', dark: 'known-violation',
     note: '同上：暗色渐变粉端上的页脚弱化文本不达标' },
