@@ -74,7 +74,7 @@
     "ci:test:other": "pnpm --workspace-concurrency=1 --filter \"./packages/*\" --filter \"./apps/*\" --filter \"!@mahoshojo/desktop\" --filter \"!@mahoshojo/web\" --if-present run test"
   },
   "devDependencies": {
-    "@types/node": "^22",
+    "@types/node": "^26.6.12",
     "@typescript-eslint/parser": "^8.77.0",
     "comment-json": "4.6.2",
     "drizzle-kit": "^0.31.11",

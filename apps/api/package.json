@@ -42,7 +42,7 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
-    "@types/node": "^22",
+    "@types/node": "^26.6.12",
     "@types/ws": "^8.18.1",
     "@typescript-eslint/parser": "^8.77.0",
     "esbuild": "^0.28.2",

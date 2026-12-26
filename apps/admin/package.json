@@ -30,6 +30,6 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "miniflare": "5.20261217.1",
-    "@types/node": "^22"
+    "@types/node": "^26.6.12"
   }
 }

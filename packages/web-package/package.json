@@ -52,7 +52,7 @@
   },
   "devDependencies": {
     "@types/css-tree": "3.2.0",
-    "@types/node": "^22",
+    "@types/node": "^26.6.12",
     "@typescript-eslint/parser": "^8.77.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
