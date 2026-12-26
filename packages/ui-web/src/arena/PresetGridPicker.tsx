@@ -143,9 +143,9 @@ export function PresetGridPicker<T extends GridPreset>({
           <button
             type="button"
             onClick={() => onPageChange(Math.max(1, safePage - 1))}
-            disabled={safePage === 1}
+            disabled={disabled || safePage === 1}
             className={`min-h-10 px-3 py-1 rounded text-sm ${
-              safePage === 1 ? 'bg-gray-200 text-gray-400' : 'bg-pink-100 text-pink-700 hover:bg-pink-200'
+              safePage === 1 || disabled ? 'cursor-not-allowed bg-(--app-surface-80) text-(--app-text-subtle)' : 'bg-pink-100 text-pink-800 hover:bg-pink-200 dark:inset-ring dark:inset-ring-(--app-border-strong)'
             }`}
           >
             上一页
@@ -156,9 +156,9 @@ export function PresetGridPicker<T extends GridPreset>({
           <button
             type="button"
             onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
-            disabled={safePage === totalPages}
+            disabled={disabled || safePage === totalPages}
             className={`min-h-10 px-3 py-1 rounded text-sm ${
-              safePage === totalPages ? 'bg-gray-200 text-gray-400' : 'bg-pink-100 text-pink-700 hover:bg-pink-200'
+              safePage === totalPages || disabled ? 'cursor-not-allowed bg-(--app-surface-80) text-(--app-text-subtle)' : 'bg-pink-100 text-pink-800 hover:bg-pink-200 dark:inset-ring dark:inset-ring-(--app-border-strong)'
             }`}
           >
             下一页

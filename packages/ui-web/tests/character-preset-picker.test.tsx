@@ -40,6 +40,10 @@ describe('shared character preset groups', () => {
   it('forwards loading, disabled state and the host download link unchanged', async () => {
     await act(async () => root.render(<Picker disabled loadingFilename="magical-girl-0.json" getDownloadHref={filename => `/presets/${encodeURIComponent(filename)}`} />));
     expect(group('选择预设魔法少女').textContent).toContain('加载中...');
+    const next = [...group('选择预设魔法少女').querySelectorAll('button')].find(button => button.textContent === '下一页')!;
+    expect(next.disabled).toBe(true);
+    await act(async () => next.click());
+    expect(group('选择预设魔法少女').textContent).toContain('第 1 / 2 页');
     expect(action('选择预设角色：magical-girl-0').disabled).toBe(true);
     const link = container.querySelector<HTMLAnchorElement>('[aria-label="下载预设：magical-girl-0"]')!;
     expect(link.getAttribute('href')).toBe('/presets/magical-girl-0.json'); expect(link.download).toBe('magical-girl-0.json');

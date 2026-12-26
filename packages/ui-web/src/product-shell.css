@@ -1271,6 +1271,7 @@
       .hover\:bg-purple-50\/40, .hover\:bg-red-100, .hover\:bg-red-200,
       .hover\:bg-red-50, .hover\:bg-rose-100, .hover\:bg-teal-100,
       .hover\:bg-white, .hover\:bg-white\/60, .hover\:bg-white\/90,
+      .hover\:bg-gray-300, .hover\:bg-pink-300, .hover\:bg-purple-300, .hover\:bg-red-300,
       .hover\:bg-yellow-100, .hover\:bg-yellow-200
     ):hover:not([class*="dark:hover:bg-"]) {
       background-color: color-mix(in srgb, var(--app-text) 12%, var(--app-surface-strong));
@@ -1616,6 +1617,7 @@
         .hover\:bg-purple-50\/40, .hover\:bg-red-100, .hover\:bg-red-200,
         .hover\:bg-red-50, .hover\:bg-rose-100, .hover\:bg-teal-100,
         .hover\:bg-white, .hover\:bg-white\/60, .hover\:bg-white\/90,
+        .hover\:bg-gray-300, .hover\:bg-pink-300, .hover\:bg-purple-300, .hover\:bg-red-300,
         .hover\:bg-yellow-100, .hover\:bg-yellow-200
       ):hover:not([class*="dark:hover:bg-"]) {
         background-color: color-mix(in srgb, var(--app-text) 12%, var(--app-surface-strong));
