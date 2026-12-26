@@ -446,7 +446,9 @@ export const computeEloUpdate = (
   return { kA, kB, expectedA, expectedB, scoreA, scoreB, deltaA, deltaB };
 };
 
-const normalizeWinnerToken = (value: string): string => {
+const stripWinnerPunctuation = (text: string): string => text.replace(/[。！!？?；;：:、，,.\s]+$/u, '').trim();
+
+const normalizeWinnerText = (value: string): string => {
   let normalized = value.trim();
 
   // 统一 Unicode 形态，尽量降低全角/兼容字符差异对匹配的影响
@@ -486,16 +488,14 @@ const normalizeWinnerToken = (value: string): string => {
     .replace(/[\s"'“”‘’【】\[\]<>《》]+$/g, '')
     .trim();
 
-  normalized = normalized.replace(/\s+/g, ' ').trim();
-
-  // 去掉结尾括号尾注（如：雪绒（P1） / 看守（魔女残骸））
-  normalized = normalized.replace(/[（(][^）)]*[）)]\s*$/u, '').trim();
-
-  // 去掉尾部标点/空白
-  normalized = normalized.replace(/[。！!？?；;：:、，,.\s]+$/u, '').trim();
-
-  return normalized;
+  return stripWinnerPunctuation(normalized.replace(/\s+/g, ' '));
 };
+
+// 兼容“雪绒（P1）”等尾注。保留完整文本供精确匹配使用。
+const stripWinnerSuffix = (text: string): string =>
+  stripWinnerPunctuation(text.replace(/\([^()]*\)$/u, ''));
+
+const normalizeWinnerToken = (value: string): string => stripWinnerSuffix(normalizeWinnerText(value));
 
 const normalizeForSimilarity = (value: string): string => {
   let normalized = value.trim();
@@ -641,7 +641,8 @@ export const parseWinnerSlot = (winnerRaw: string | null, combatantNames: [strin
   if (!winner) return { ok: false, skipReason: 'winner-empty' };
   const maybeMultiWinner = isMultiWinner(winner) || hasExplicitMultiWinnerKeyword(winner);
 
-  const normalizedWinner = normalizeWinnerToken(winner);
+  const fullWinner = normalizeWinnerText(winner);
+  const normalizedWinner = stripWinnerSuffix(fullWinner);
   if (!normalizedWinner) return { ok: false, skipReason: 'winner-empty' };
 
   const loweredWinner = normalizedWinner.toLowerCase();
@@ -656,7 +657,22 @@ export const parseWinnerSlot = (winnerRaw: string | null, combatantNames: [strin
     return { ok: true, winnerSlot: 0 };
   }
 
-  const normalizedNames = combatantNames.map((name) => normalizeWinnerToken(name));
+  const fullNames = combatantNames.map(normalizeWinnerText);
+  const normalizedNames = fullNames.map(stripWinnerSuffix);
+
+  // 仅对单胜者的“真名（代号）”做精确匹配，括号内不做模糊推断。
+  const suffix = /^[^()]+\(([^()]+)\)$/u.exec(fullWinner);
+  if (suffix && !maybeMultiWinner) {
+    const inside = suffix[1].trim();
+    // 完整登记名可区分“雪绒（甲）”和“雪绒（乙）”。
+    const hasFullMatch = fullNames.includes(fullWinner);
+    const matches = fullNames.map((name, index) =>
+      (inside !== '' && name === inside) ||
+      (hasFullMatch ? name === fullWinner : normalizedNames[index] === normalizedWinner)
+    );
+    if (matches[0] && matches[1]) return { ok: false, skipReason: 'winner-ambiguous' };
+    if (matches[0] || matches[1]) return { ok: true, winnerSlot: matches[0] ? 1 : 2 };
+  }
 
   const matchSingleWinnerToIndex = (winnerToken: string): number | null => {
     const token = normalizeWinnerToken(winnerToken);
