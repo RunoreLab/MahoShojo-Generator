@@ -88,7 +88,7 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
         const controlId = `${editorId}-event-${event.id}`;
         
         const outcomes = event.outcomes ?? [];
-        const { total, valid, remaining, message } = probabilitySummary(outcomes);
+        const { total, canDistribute, remaining } = probabilitySummary(outcomes);
         const updateProbability = (position: number, probability: number) =>
             handleEventChange(index, { ...event, outcomes: outcomes.map((item, i) =>
                 i === position ? { ...item, probability } : item) });
@@ -130,7 +130,7 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
         );
 
         return (
-            <div key={event.id} id={`adjudication-${event.id}`} tabIndex={-1}
+            <div key={event.id}
                 role="group" aria-label={event.description || '判定事件'}
                 aria-describedby={event.type === 'custom' ? `${controlId}-summary` : undefined} className="min-w-0 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
                 {/* 事件描述和删除按钮 */}
@@ -189,8 +189,10 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
                 ) : (
                     // 自定义结果编辑器
                     <div className="min-w-0 space-y-2">
-                        <p className="text-xs">每项填写 0～100 的整数，合计须为 100%。清空按 0% 计算。</p>
-                        <p role="status" id={`${controlId}-summary`} className="text-sm font-semibold">{message}</p>
+                        <p className="text-xs">各项概率可独立编辑，清空按 0% 计算。{total > 0
+                            ? '总和不为 100% 时，按各项所占比例抽取。'
+                            : '总和为 0% 时不会命中任何结果。'}</p>
+                        <p role="status" id={`${controlId}-summary`} className="text-sm font-semibold">概率总和 {Number(total.toPrecision(15))}%</p>
                         {outcomes.map((outcome, oIndex) => (
                             <div key={outcome.id} className="min-w-0 rounded border bg-white p-3">
                                 <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -205,7 +207,7 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
                                     <div className="relative w-28 flex-shrink-0">
                                         <label id={`${controlId}-outcome-${oIndex}-probability-label`} htmlFor={`${controlId}-outcome-${oIndex}-probability`} className="sr-only">{outcome.name || `结果${oIndex + 1}`}概率（0 至 100 的整数）</label>
                                         <ProbabilityInput id={`${controlId}-outcome-${oIndex}-probability`}
-                                            summaryId={`${controlId}-summary`} value={outcome.probability}
+                                            summaryId={`${controlId}-summary`} value={outcome.probability ?? 0}
                                             onChange={value => updateProbability(oIndex, value)} />
                                         <span className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 text-sm pointer-events-none">%</span>
                                     </div>
@@ -214,7 +216,7 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
                                         handleEventChange(index, { ...event, outcomes: newOutcomes });
                                     }} className="text-gray-400 hover:text-red-500">&times;</button>
                                 </div>
-                                {valid && remaining > 0 && (
+                                {canDistribute && remaining > 0 && (
                                     <button type="button" className={actionClass}
                                         aria-label={`为${outcome.name}填入剩余 ${remaining}%`}
                                         onClick={() => updateProbability(oIndex, outcome.probability + remaining)}>
@@ -239,7 +241,7 @@ const AdjudicatorEditor: React.FC<AdjudicatorEditorProps> = ({
                             }}>+ 添加新结果</button>
                             <button type="button" className={actionClass} disabled={!outcomes.length}
                                 onClick={() => distribute(true)}>平均分配</button>
-                            <button type="button" className={actionClass} disabled={!valid || !total || !remaining}
+                            <button type="button" className={actionClass} disabled={!canDistribute || !total || !remaining}
                                 onClick={() => distribute(false)}>按比例调整至 100%</button>
                         </div>
                     </div>

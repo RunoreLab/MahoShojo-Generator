@@ -149,13 +149,10 @@ export const normalizeAdjudicationEvents = (
 };
 
 export const probabilitySummary = (outcomes: NonNullable<AdjudicatorEvent['outcomes']>) => {
-  const total = outcomes.reduce((sum, item) => sum + item.probability, 0);
-  const valid = outcomes.every(({ probability: p }) => Number.isInteger(p) && p >= 0 && p <= 100);
-  const remaining = 100 - total;
-  const status = !valid ? '每项概率须为 0～100 的整数'
-    : remaining > 0 ? `还需分配 ${remaining}%`
-    : remaining < 0 ? `已超出 ${-remaining}%` : '已分配完成';
-  return { total, remaining, valid, message: `概率总和 ${total}% · ${status}` };
+  const total = outcomes.reduce((sum, item) => sum + (item.probability ?? 0), 0);
+  // 仅限制整数分配工具，不影响历史小数权重的读取和执行。
+  const canDistribute = outcomes.every(({ probability: p }) => Number.isInteger(p) && p >= 0 && p <= 100);
+  return { total, remaining: 100 - total, canDistribute };
 };
 
 // 最大余数法，余数相同时按原顺序补足，避免把舍入误差集中到一项。

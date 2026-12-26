@@ -111,12 +111,31 @@ it('手动编辑和增删保留其他结果，仅按要求补差、归一或均�
   await click('为结果3填入剩余 25%');
   expect(values()).toEqual(['25', '50', '25']);
   await edit('75');
-  expect(container.textContent).toContain('已超出 50%');
+  expect(container.textContent).toContain('概率总和 150%');
   await click('按比例调整至 100%');
   expect(values()).toEqual(['50', '33', '17']);
   await click('平均分配');
   expect(values()).toEqual(['34', '33', '33']);
   await click('删除结果 结果2');
   expect(values()).toEqual(['34', '33']);
-  expect(container.textContent).toContain('还需分配 33%');
+  expect(container.textContent).toContain('概率总和 67%');
+});
+
+it.each([
+  { weights: [], total: 0 },
+  { weights: [0, 0], total: 0 },
+  { weights: [34, 33], total: 67 },
+  { weights: [0.1, 0.2], total: 0.3 },
+])('旧配置只提示合计 $total%，不回写概率', async ({ weights, total }) => {
+  const events: AdjudicatorEvent[] = [{
+    id: 'root', type: 'custom', description: '天气',
+    outcomes: weights.map((probability, i) => ({ id: String(i), name: String(i), probability })),
+  }];
+  const onChange = vi.fn();
+  await act(async () => root.render(<AdjudicatorEditor events={events} onEventsChange={onChange} />));
+  expect(container.querySelector('[role=status]')?.textContent).toBe(`概率总和 ${total}%`);
+  expect(container.textContent).toContain(total ? '按各项所占比例抽取' : '不会命中任何结果');
+  expect([...container.querySelectorAll<HTMLInputElement>('input[inputmode=numeric]')].map(field => field.value))
+    .toEqual(weights.map(String));
+  expect(onChange).not.toHaveBeenCalled();
 });
