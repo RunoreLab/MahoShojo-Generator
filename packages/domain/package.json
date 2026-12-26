@@ -300,7 +300,7 @@
     "@mahoshojo/contracts": "workspace:*",
     "zod": "4.6.7",
     "fflate": "^0.8.4",
-    "@noble/hashes": "2.5.0",
+    "@noble/hashes": "2.5.1",
     "pinyin-pro": "^3.29.5"
   },
   "devDependencies": {

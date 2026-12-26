@@ -42,7 +42,7 @@
     "build": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@cfworker/json-schema": "^4.1.8",
+    "@cfworker/json-schema": "^4.2.0",
     "@mahoshojo/contracts": "workspace:*",
     "acorn": "8.19.2",
     "css-tree": "3.2.1",
