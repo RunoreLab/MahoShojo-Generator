@@ -30,6 +30,8 @@ const fixture = vi.hoisted(() => ({
   activityHeaders: vi.fn(),
   state: {
     combatants: [{ type: 'magical-girl', data: { codename: '测试角色' }, isValid: true }],
+    setError: vi.fn(),
+    setCombatants: vi.fn(),
     battleMode: 'daily', scenario: { content: null, fileName: '' }, userProviderConfig: null,
     auxScenarios: [], materials: [], selectedQuestionnaires: [], adjudicationEvents: [] as import('@mahoshojo/domain/arena-types').AdjudicatorEvent[],
     selectedLanguage: 'zh-CN', storyLength: 'standard',
@@ -41,9 +43,6 @@ vi.mock('@/components/arena/stores/useBattleStore', () => ({
   useBattleStore: Object.assign((selector: (state: typeof fixture.state) => unknown) => selector(fixture.state), {
     getState: () => fixture.state,
   }),
-}));
-vi.mock('@/components/arena/hooks/useBattleActions', () => ({
-  useBattleActions: () => ({ handleResolveRandomPlaceholders: async () => {} }),
 }));
 vi.mock('@/lib/use-generation-api-intent-latch', () => ({
   useGenerationApiIntentLatch: (dependencies: GenerationApiIntentDependencies) => { fixture.latchDependencies = dependencies; return { tryAcquire: fixture.acquire }; },
@@ -119,6 +118,8 @@ beforeEach(async () => {
   fixture.authHeader.mockReset().mockResolvedValue(null); fixture.activityHeaders.mockReset().mockResolvedValue({});
   fixture.state.settings.writeArenaHistory = false; fixture.state.settings.writeCurrentState = false; fixture.state.settings.userGuidance = '';
   fixture.state.combatants = [{ type: 'magical-girl', data: { codename: '测试角色' }, isValid: true }];
+  fixture.state.setError.mockReset();
+  fixture.state.setCombatants.mockReset().mockImplementation((combatants) => { fixture.state.combatants = combatants; });
   localStorage.clear(); scroll.mockClear();
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 2000 } as DOMRect);
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
@@ -175,7 +176,10 @@ it('normal first anonymous header initialization still dispatches one generation
   expect(headers.get('Accept')).toBe('text/event-stream');
 });
 
-it('创建连续战报前校验判定器，不写入无效种子或请求生成', async () => {
+it('创建连续战报前校验判定器，拒绝时保留随机占位，修正后正常开始', async () => {
+  const placeholder = { type: 'random-magical-girl', id: 'random-1', filename: '随机魔法少女', teamId: 1 };
+  const roster = [placeholder, ...fixture.state.combatants] as unknown as typeof fixture.state.combatants;
+  fixture.state.combatants = roster;
   await mount();
   fixture.state.adjudicationEvents.push({
     id: 'weather', description: '天气', type: 'custom',
@@ -188,6 +192,16 @@ it('创建连续战报前校验判定器，不写入无效种子或请求生成'
     expect(fixture.startCooldown).not.toHaveBeenCalled();
     expect(session.isGenerating).toBe(false);
     expect(session.sessions).toHaveLength(0);
+    expect(fixture.state.setCombatants).not.toHaveBeenCalled();
+    expect(fixture.state.combatants).toBe(roster);
+    fixture.state.adjudicationEvents[0]!.outcomes[0]!.probability = 100;
+    const { pending } = await start();
+    await finish(pending);
+    expect(fixture.state.setCombatants).toHaveBeenCalledOnce();
+    expect(fixture.state.combatants).toHaveLength(2);
+    expect(fixture.state.combatants[1]).toMatchObject({ type: 'magical-girl', teamId: 1 });
+    expect(fixture.dispatch).toHaveBeenCalledOnce();
+    expect(session.sessions).toHaveLength(1);
   } finally {
     fixture.state.adjudicationEvents.pop();
   }
