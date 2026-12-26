@@ -28,6 +28,20 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); client.clear(); container.remove(); vi.unstubAllGlobals(); });
 
 describe('real Web Strict controls consume shared configuration checks', () => {
+  it('排位开关支持整行切换，生成中禁止操作', async () => {
+    await render();
+    for (const name of ['启用自由排位计分', '启用严格排位随机匹配']) {
+      const toggle = container.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${name}"]`)!;
+      const previous = toggle.getAttribute('aria-checked');
+      await act(async () => toggle.closest('label')!.click());
+      expect(toggle.getAttribute('aria-checked')).toBe(String(previous !== 'true'));
+      await act(async () => toggle.click());
+      expect(toggle.getAttribute('aria-checked')).toBe(previous);
+    }
+    await act(async () => useBattleStore.setState({ isGenerating: true }));
+    expect(container.querySelectorAll('[role="switch"]:disabled')).toHaveLength(2);
+  });
+
   it('uses the same season implementation and preserves its existing basic missing checklist', async () => {
     expect(deriveSeasonStrictRules).toBe(sharedRules);
     const prior = useBattleStore.getState();

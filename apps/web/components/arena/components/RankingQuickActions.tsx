@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { SettingsToggle } from '@mahoshojo/ui-web/settings';
 import { useQuery } from '@tanstack/react-query';
 
 import { AI_PROVIDER_CATALOG } from '@/lib/ai/constants';
@@ -666,7 +667,6 @@ export function RankingQuickActions() {
     };
   }, [localStrictReasons, strictPreflight]);
 
-  const freeRankingToggleId = 'arena-free-ranking-enabled';
   const strictCountReady = strictIndicator.willCount;
 
   return (
@@ -700,7 +700,7 @@ export function RankingQuickActions() {
               type="button"
               onClick={handleApplyStrictSetup}
               disabled={isGenerating}
-              className="inline-flex items-center justify-center gap-2 rounded-full bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 rounded-full bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-amber-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--app-text) disabled:cursor-not-allowed disabled:opacity-60"
               title="将严格排位相关设置一键安排到位"
             >
               一键严格设置
@@ -709,38 +709,35 @@ export function RankingQuickActions() {
         </div>
 
         <label
-          htmlFor={freeRankingToggleId}
-          className={`flex items-start justify-between gap-3 rounded-xl border border-gray-200 bg-white/60 p-3 ${
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white/60 p-3 ${
             isGenerating ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
           }`}
         >
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-gray-900">自由排位计分</div>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-medium text-gray-600">{arenaFreeRankingEnabled ? '已开启' : '已关闭'}</span>
-            <span className="relative inline-flex h-6 w-11 flex-none items-center">
-              <input
-                id={freeRankingToggleId}
-                type="checkbox"
-                role="switch"
-                checked={arenaFreeRankingEnabled}
-                onChange={(e) => setArenaFreeRankingEnabled(e.target.checked)}
-                disabled={isGenerating}
-                className="peer sr-only"
-                aria-label="启用自由排位计分"
-              />
-              <span className="h-6 w-11 rounded-full bg-gray-300 transition-colors peer-checked:bg-pink-500 peer-disabled:opacity-60" />
-              <span className="absolute left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 peer-disabled:opacity-60" />
-            </span>
-          </div>
+          <span className="text-sm font-medium text-gray-900">自由排位计分</span>
+          <span className="flex items-center gap-2">
+            <span className="text-xs font-medium text-gray-600">{arenaFreeRankingEnabled ? '已开启' : '已关闭'}</span>
+            <SettingsToggle
+              ariaLabel="启用自由排位计分"
+              checked={arenaFreeRankingEnabled}
+              onChange={setArenaFreeRankingEnabled}
+              disabled={isGenerating}
+            />
+          </span>
         </label>
 
-        <label className={`flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3 ${isGenerating ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}>
-          <div className="min-w-0"><div className="text-sm font-medium text-gray-900">严格排位随机匹配</div>
-            <p className="mt-1 text-xs text-gray-600">只选一张自己的公开角色卡。点击生成后随机匹配并决定顺序，锁定即扣 1 次，生成失败不自动返还。</p></div>
-          <input type="checkbox" role="switch" checked={strictRandomMatchEnabled} disabled={isGenerating}
-            onChange={(event) => setStrictRandomMatchEnabled(event.target.checked)} aria-label="启用严格排位随机匹配" />
+        <label
+          className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-amber-200 bg-amber-50/80 p-3 ${
+            isGenerating ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
+          }`}
+        >
+          <span className="text-sm font-medium text-gray-900">严格排位随机匹配</span>
+          <SettingsToggle
+            ariaLabel="启用严格排位随机匹配"
+            checked={strictRandomMatchEnabled}
+            onChange={setStrictRandomMatchEnabled}
+            disabled={isGenerating}
+          />
+          <span className="basis-full text-xs text-gray-600">只选一张自己的公开角色卡。点击生成后随机匹配并决定顺序，锁定即扣 1 次，生成失败不自动返还。</span>
         </label>
 
         <div className="grid gap-3 sm:grid-cols-2">
