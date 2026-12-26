@@ -204,6 +204,24 @@ describe('培养、经济与存档', () => {
     expect(prepare(rich, { kind: 'item', item: 'potion' })).toMatchObject({ coins: 970, bag: { potion: 2 } });
     expect(() => prepare({ ...rich, bag: { ...rich.bag, tonic: 9 } }, { kind: 'item', item: 'tonic' })).toThrow(/最多/);
   });
+  it('按结算前等级检查重战，拒绝无法进入的试炼和极限挑战进度', () => {
+    const fight = startBattle(create('M06', 3), { mode: 'duel', card: getPreset('C01'), offset: -2 });
+    const won = load(playTurn(patch({ ...fight, xp: 299 }, { enemyHp: 1 }), 'basic'));
+    expect(won.level).toBe(4);
+    expect(won.result?.previousLevel).toBe(3);
+    expect(() => load({ ...won, result: { ...won.result!, level: 6 } })).toThrow();
+    expect(() => load({ ...won, result: { ...won.result!, logs: [] } })).toThrow();
+    const trial = startBattle(create('M06', 30), { mode: 'trial', level: 30 });
+    expect(() => load({ ...trial, level: 29 })).toThrow();
+    const boss = startBattle(create('M06', 30), { mode: 'boss', id: 'M13' });
+    expect(() => load(patch(boss, { mode: 'master' }))).toThrow();
+    expect(load(playTurn(trial, 'retreat')).result?.rounds).toBe(0);
+    const cleared = load(playTurn(patch(trial, {
+      round: 5, logs: ['1', '2', '3', '4'], triggerCount: 1, enemyHp: 1,
+    }), 'signature'));
+    expect(load(startBattle(cleared, { mode: 'master', id: 'M13' })).combat?.mode).toBe('master');
+  });
+
   it('拒绝未知版本、异常槽位、非法记录与部分对局，合并保留本地角色', () => {
     const hero = create();
     const local = worldOf(hero);

@@ -1,6 +1,6 @@
 import { RPG_STORAGE_MAX_BYTES } from '@mahoshojo/contracts/rpg';
 import { BOSSES, PRESETS } from './catalog';
-import { heroStats, techniques, TRIALS } from './characters';
+import { hasTrial, heroStats, techniques, TRIALS } from './characters';
 import { enemyStats } from './encounters';
 import {
   activeHero, MAX_CARDS, MAX_HEROES, unique, world, xpNeeded, type Blueprint, type Category, type Hero, type World,
@@ -19,6 +19,14 @@ function validEncounter(mode: Category, id: string, level: number) {
   return BOSSES.some((b) => b.id === id && level === (mode === 'master' ? 30 : b.level));
 }
 
+// Replay uses the player's level before settlement, which may differ after a victory.
+function accessible(slot: Hero, mode: Category, level: number, playerLevel: number) {
+  if (mode === 'duel') return Math.abs(level - playerLevel) <= 2;
+  if (mode === 'trial') return level <= playerLevel;
+  if (mode === 'master') return playerLevel === 30 && hasTrial(slot, 30);
+  return true;
+}
+
 function validHero(slot: Hero) {
   const unlocked = techniques(slot.card).filter((s) => s.level <= slot.level);
   if (!validBlueprint(slot.card) || !unique(slot.techniques) || slot.techniques.some((n) => !unlocked.some((s) => s.slot === n))
@@ -26,6 +34,9 @@ function validHero(slot: Hero) {
     || (slot.level === 30 ? slot.xp !== 0 : slot.xp >= xpNeeded(slot.level))
     || !unique(slot.records.map((r) => r.mode + ':' + r.foeId))
     || slot.records.some((r) => {
+      if (r.firstLevel > slot.level || (r.mode === 'trial' && Number(r.foeId.slice(6)) > r.firstLevel)
+        || (r.mode === 'master' && !accessible(slot, r.mode, 30, r.firstLevel))
+        || (r.mode === 'duel' && r.highest && r.highest > slot.level + 2)) return true;
       if (r.wins) return !r.highest || !r.fastest || !validEncounter(r.mode, r.foeId, r.highest);
       const stage = r.mode === 'boss' ? BOSSES.find((b) => b.id === r.foeId)?.level
         : r.mode === 'master' ? 30 : r.mode === 'trial' ? Number(r.foeId.slice(6)) : 1;
@@ -33,11 +44,14 @@ function validHero(slot: Hero) {
     })) return false;
   const c = slot.combat;
   const result = slot.result;
-  if (result && (c || !validEncounter(result.mode, result.foeId, result.level))) return false;
+  if (result && (c || result.previousLevel > slot.level || result.rounds !== result.logs.length
+    || (result.outcome !== 'retreat' && !result.rounds)
+    || !validEncounter(result.mode, result.foeId, result.level)
+    || !accessible(slot, result.mode, result.level, result.previousLevel))) return false;
   if (!c) return true;
   return validEncounter(c.mode, c.foe.id, c.level) && (c.mode === 'trial' || validBlueprint(c.foe))
     && c.hp <= heroStats(slot).hp && c.enemyHp <= enemyStats(c).hp && c.triggerCount < c.round
-    && c.logs.length === c.round - 1 && (c.mode !== 'duel' || Math.abs(slot.level - c.level) <= 2);
+    && c.logs.length === c.round - 1 && accessible(slot, c.mode, c.level, slot.level);
 }
 
 // Reject oversized/deep structures before Zod constructs a validation issue per element.
