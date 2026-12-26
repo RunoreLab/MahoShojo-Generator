@@ -50,12 +50,12 @@ export function TemplateSelector({ value, onChange, disabled = false }: Template
                 <span className="text-sm font-semibold text-slate-900">{option.label}</span>
                 <span
                   className={joinCreatorClassNames(
-                    'rounded-full border px-2 py-0.5 text-[11px] font-medium',
+                    'shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium',
                     !isGeneratable
                       ? 'border-amber-200 bg-amber-100 text-amber-700'
                       : isStreamable
                         ? 'border-emerald-200 bg-emerald-100 text-emerald-700'
-                        : 'border-[var(--creator-subpanel-border)] bg-[var(--creator-subpanel-muted-bg)] text-[color:var(--app-text-subtle)]'
+                        : 'border-[var(--creator-subpanel-border)] bg-[var(--creator-subpanel-muted-bg)] text-[color:var(--app-text-muted)]'
                   )}
                 >
                   {isGeneratable ? (isStreamable ? '支持流式' : '仅非流式') : '暂未接通'}

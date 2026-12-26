@@ -243,6 +243,8 @@ const PAIRS: ReadonlyArray<ContrastPair> = [
   { foreground: '--app-button-neutral-text', backdropChain: ['--app-button-neutral-hover-bg'], min: 4.5, light: 'required', dark: 'required' },
   { foreground: '--app-text-subtle', backdropChain: [PAGE, SURFACE], min: 3, light: 'required', dark: 'required',
     note: '中性色按钮边界' },
+  { foreground: '--app-text-muted', backdropChain: [PAGE, '--creator-subpanel-bg', '--creator-subpanel-muted-bg'],
+    min: 4.5, light: 'required', dark: 'required', note: '创作模板的非流式提示' },
   { foreground: '--app-text-muted', backdropChain: [PAGE, SURFACE], min: 4.5, light: 'required', dark: 'required' },
   { foreground: '--app-text-muted', backdropChain: [PAGE], min: 4.5, light: 'required', dark: 'known-violation',
     note: '同上：暗色渐变粉端上的页脚弱化文本不达标' },
