@@ -84,8 +84,8 @@ export const createGenerateRpgBlueprintService = <Provider>(
     if (rejection) return rejection;
     request.signal.throwIfAborted();
     const safety = await dependencies.enforceSafety(request, input.value);
-    if (safety) return safety;
     request.signal.throwIfAborted();
+    if (safety) return safety;
     const draft = await dependencies.generate(request, input.value, provider.value);
     return draft.completed ? jsonResponse({ draft: draft.value }, 200) : draft.response;
   };

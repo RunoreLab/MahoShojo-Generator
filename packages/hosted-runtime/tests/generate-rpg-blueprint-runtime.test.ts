@@ -187,8 +187,35 @@ describe('角色历练 Hosted 默认组合与真实 SDK 出站', () => {
     expect(await blocked.json()).toMatchObject({ shouldRedirect: true });
     expect((await service(request({ customProvider: custom }))).status).toBe(409);
     expect(fetcher).toHaveBeenCalledOnce();
+    const body = JSON.parse(String(fetcher.mock.calls[0]![1]?.body));
+    expect(body.max_tokens ?? body.max_completion_tokens).toBe(1_024);
     expect(String(fetcher.mock.calls[0]![1]?.body)).toContain(source.text);
     expect(String(fetcher.mock.calls[0]![1]?.body)).not.toContain(custom.apiKey);
+  });
+
+  it('审核使用独立预算和站方通道，自备请求只在通过后派发', async () => {
+    const { service, fetcher } = setup(() => completion(), { NEXT_PUBLIC_ENABLE_AI_SAFETY_CHECK: 'true' });
+    fetcher.mockResolvedValueOnce(completion({ isUnsafe: false }));
+    expect((await service(request({ customProvider: custom }))).status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const calls = fetcher.mock.calls.map(([, init]) => {
+      const body = JSON.parse(String(init?.body));
+      return [new Headers(init?.headers).get('authorization'), body.max_tokens ?? body.max_completion_tokens];
+    });
+    expect(calls).toEqual([['Bearer fixture-system-key', 1_024], ['Bearer fixture-custom-key', 3_072]]);
+  });
+
+  it('审核中止会传递到上游，取消后不发起提炼', async () => {
+    const { service, fetcher } = setup(() => completion(), { NEXT_PUBLIC_ENABLE_AI_SAFETY_CHECK: 'true' });
+    const controller = new AbortController();
+    fetcher.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new DOMException('Aborted', 'AbortError');
+    });
+    const aborted = await service(new Request(request({ customProvider: custom }), { signal: controller.signal }));
+    expect(aborted.status).toBe(499);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0]![1]?.signal?.aborted).toBe(true);
   });
 
   it('输出检查和屏蔽替换不允许泄露敏感内容或篡改技能出处', async () => {

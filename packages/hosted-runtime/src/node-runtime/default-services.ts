@@ -75,6 +75,7 @@ import { createActivityTokenService } from './activity-token';
 import { createAuthenticationResolver } from './authenticated-user';
 import {
   createContentSafetyService,
+  type ContentSafetyDependencies,
   type AiSafetyPromptTemplate,
 } from './content-safety';
 import { createNodeD1ClientFromEnvironment } from './d1-client';
@@ -216,7 +217,7 @@ export const createNodeHostedServices = (
   };
   const structuredAi = createNodeStructuredAiRuntime(aiDependencies);
   const streamAi = createNodeRawStreamAiRuntime(aiDependencies);
-  const contentSafety = createContentSafetyService({
+  const makeSafetyService = (generateWithAI: ContentSafetyDependencies['generateWithAI']) => createContentSafetyService({
     defaults: {
       enableSensitiveWordFilter: flagEnabled(
         env,
@@ -226,8 +227,9 @@ export const createNodeHostedServices = (
       enableAiSafetyCheck: flagEnabled(env, 'NEXT_PUBLIC_ENABLE_AI_SAFETY_CHECK', false),
     },
     quickCheck: quickCheckForServer,
-    generateWithAI: (input, config) => structuredAi.generateWithAI(input, config),
+    generateWithAI,
   });
+  const contentSafety = makeSafetyService((input, config) => structuredAi.generateWithAI(input, config));
 
   const providerPorts = {
     findProvider: (providerId: string) => AI_PROVIDER_CATALOG.find(
@@ -510,9 +512,17 @@ export const createNodeHostedServices = (
     logError: logError('卡牌卡面生成失败'),
   }).service;
 
+  // Opt-in safety review also runs on a site model for Hosted BYOK. Bound it separately
+  // from the blueprint, without forwarding a user's model selection or key to the reviewer.
+  const reviewTokens = 1_024;
   const generateRpgBlueprintService = createGenerateRpgBlueprintRuntime({
     ...providerPorts,
-    enforceSafety,
+    enforceSafety: ({ request, ...input }) => makeSafetyService((text, config) =>
+      structuredAi.generateWithAI(text, { ...config, maxOutputTokens: reviewTokens }, {
+        abortSignal: request.signal,
+        generationSettingsContext: { providerId: 'system', userOverrides: { maxOutputTokens: reviewTokens } },
+      }),
+    ).enforceTextSafety({ ...input, log: logger }),
     checkRateLimit,
     generateWithAI: asStructuredPort<GenerateRpgBlueprintRuntimeDependencies['generateWithAI']>(
       structuredAi.generateWithAI,
