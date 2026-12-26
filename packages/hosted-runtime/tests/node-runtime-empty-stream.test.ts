@@ -318,7 +318,12 @@ describe('raw stream empty-output terminal', () => {
     }
   });
 
-  it('首包挂起超过 streamFirstChunkTimeoutMs 时主动中止上游信号并报 timeout', async () => {
+  it.each([
+    { label: '默认渠道', options: {}, overrides: {}, timeout: 120_000 },
+    { label: '自定义渠道', options: { providerOverride: { ...provider, retryCount: 1 } }, overrides: {}, timeout: 120_000 },
+    { label: '显式首包配置', options: {}, overrides: { streamFirstChunkTimeoutMs: 120 }, timeout: 120 },
+    { label: '空闲上限', options: {}, overrides: { streamReadIdleTimeoutMs: 5000 }, timeout: 5000 },
+  ])('$label 首包挂起至 $timeout ms 才中止上游并报 timeout', async ({ options, overrides, timeout }) => {
     vi.useFakeTimers();
     const terminals: unknown[] = [];
     let attemptSignal: AbortSignal | undefined;
@@ -346,17 +351,18 @@ describe('raw stream empty-output terminal', () => {
       });
       const { createNodeRawStreamAiRuntime } = await import('../src/node-runtime');
       const runtime = createNodeRawStreamAiRuntime({
-        providers: [{ ...provider, retryCount: 1 }],
-        streamFirstChunkTimeoutMs: 120,
-        streamReadIdleTimeoutMs: 5_000,
+        providers: options.providerOverride ? [] : [{ ...provider, retryCount: 1 }],
+        ...overrides,
       });
 
-      const pending = runtime.generateWithStreamAI({ prompt: 'hung first chunk' });
+      const pending = runtime.generateWithStreamAI({ prompt: 'hung first chunk' }, options);
       const rejection = expect(pending).rejects.toMatchObject({
         name: 'StreamReadTimeoutError',
         message: 'AI_UPSTREAM_TIMEOUT',
       });
-      await vi.advanceTimersByTimeAsync(120);
+      await vi.advanceTimersByTimeAsync(timeout - 1);
+      expect(attemptSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
       await rejection;
       expect(attemptSignal?.aborted).toBe(true);
       expect(terminals).toEqual([expect.objectContaining({ outcome: 'timeout' })]);

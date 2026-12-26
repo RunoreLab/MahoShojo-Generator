@@ -409,9 +409,7 @@ async function generateWithStreamAIUsing(
                     options?.streamReadTimeoutMode === 'soft' ? 'soft' : 'hard';
                 const configuredIdleTimeoutMs = dependencies.streamReadIdleTimeoutMs ?? STREAM_READ_IDLE_TIMEOUT_MS;
                 const configuredTotalTimeoutMs = dependencies.streamReadTotalTimeoutMs ?? STREAM_READ_TOTAL_TIMEOUT_MS;
-                const isCustomChannel = strategy === LoadBalanceStrategy.CUSTOM || Boolean(options?.providerOverride);
-                const configuredFirstChunkTimeoutMs = dependencies.streamFirstChunkTimeoutMs
-                    ?? (isCustomChannel ? 120_000 : 60_000);
+                const configuredFirstChunkTimeoutMs = dependencies.streamFirstChunkTimeoutMs ?? 120_000;
                 const effectiveFirstChunkTimeoutMs = Math.min(configuredFirstChunkTimeoutMs, configuredIdleTimeoutMs);
                 const cancelReaderQuietly = (reason: unknown): void => {
                     try {
