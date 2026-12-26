@@ -486,6 +486,61 @@ describe('Hono API 客户端', () => {
     ))).toBe(false);
   });
 
+  test.each([
+    ['AI_UPSTREAM_TIMEOUT', undefined, '等待 AI 响应超时'],
+    ['AI_UPSTREAM_REQUEST_FAILED', 429, 'AI 渠道当前限流'],
+    ['AI_UPSTREAM_REQUEST_FAILED', 503, 'AI 渠道请求失败'],
+    ['AI_PROVIDER_REDIRECT_BLOCKED', undefined, '重定向被安全策略拦截'],
+    ['UNKNOWN', 429, '暂时无法确认生成结果'],
+  ] as const)('生成 500 按公开分类提示 %s/%s，仍禁止重放', async (code, upstreamStatus, hint) => {
+    const fetcher = vi.fn(async () => Response.json({
+      code, upstreamStatus, message: 'private-detail', error: 'private-detail',
+    }, { status: 500 }));
+    const intent = createGenerationApiIntent({ fetcher });
+    const dispatch = () => intent.dispatch('/api/generate-magical-girl-details-stream', { method: 'POST' });
+    const failure = await dispatch().catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      code: 'AMBIGUOUS_OPERATION_OUTCOME',
+      message: expect.stringContaining(hint),
+    });
+    expect(String(failure)).not.toContain('private-detail');
+    await expect(dispatch()).rejects.toMatchObject({ code: 'GENERATION_INTENT_ALREADY_DISPATCHED' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['application/json', '{"code":"AI_UPSTREAM_TIMEOUT"'],
+    ['application/json', JSON.stringify({ code: 'AI_UPSTREAM_TIMEOUT', message: 'x'.repeat(16384) })],
+    ['text/html', '{"code":"AI_UPSTREAM_TIMEOUT"}'],
+  ])('不完整、过大或非 JSON 的 %s 响应使用通用提示', async (type, body) => {
+    const fetcher = async () => new Response(body, { status: 500, headers: { 'Content-Type': type } });
+    await expect(createGenerationApiIntent({ fetcher }).dispatch(
+      '/api/generate-free-stream', { method: 'POST' },
+    )).rejects.toMatchObject({
+      code: 'AMBIGUOUS_OPERATION_OUTCOME', message: expect.stringContaining('暂时无法确认生成结果'),
+    });
+  });
+
+  test('生成错误正文挂起时停止等待并保留未知结果提示', async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn();
+      const fetcher = async () => new Response(new ReadableStream({ cancel }), {
+        status: 500, headers: { 'Content-Type': 'application/json' },
+      });
+      const rejection = expect(createGenerationApiIntent({ fetcher }).dispatch(
+        '/api/generate-canshou-stream', { method: 'POST' },
+      )).rejects.toMatchObject({
+        code: 'AMBIGUOUS_OPERATION_OUTCOME', message: expect.stringContaining('暂时无法确认生成结果'),
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      await rejection;
+      expect(cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('业务 POST 未知 5xx 记录为 ambiguous terminal 且零跨 runtime 重放', async () => {
     honoApiConfig.enabled = true;
     honoApiConfig.origin = hostedDrManifest.controlPlane.primaryOrigin;

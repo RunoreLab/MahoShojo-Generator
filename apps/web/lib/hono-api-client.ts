@@ -117,11 +117,58 @@ const unavailableError = (
   );
 };
 
+// 只使用 HostedGenerationErrorPayload 的公开分类。诊断不能证明请求未派发，
+// 也不能直接把服务端 message、上游响应或请求 ID 展示给用户。
+const readGenerationFailureHint = async (response: Response): Promise<string | undefined> => {
+  if (!response.body || response.body.locked) return;
+  const reader = response.body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  let expired = false;
+  const deadline = setTimeout(() => {
+    expired = true;
+    cancel();
+  }, 1000);
+  try {
+    if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return;
+    const bytes = new Uint8Array(16 * 1024);
+    let size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.length > bytes.length) return;
+      bytes.set(value, size);
+      size += value.length;
+    }
+    if (expired) return;
+    const payload: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
+    if (!payload || typeof payload !== 'object' || !('code' in payload)) return;
+    switch (payload.code) {
+      case 'AI_UPSTREAM_TIMEOUT':
+        return '等待 AI 响应超时。上游可能仍在处理，请勿立即重复提交。';
+      case 'AI_UPSTREAM_REQUEST_FAILED':
+        if ('upstreamStatus' in payload && payload.upstreamStatus === 429) {
+          return 'AI 渠道当前限流，请稍后再试。';
+        }
+        return 'AI 渠道请求失败，暂时无法确认生成结果，请勿立即重复提交。';
+      case 'AI_PROVIDER_REDIRECT_BLOCKED':
+        return 'AI 渠道的重定向被安全策略拦截，请检查渠道配置，勿立即重复提交。';
+    }
+  } catch {
+    // 非 JSON、读取中断等情况保留通用提示。
+    return;
+  } finally {
+    clearTimeout(deadline);
+    cancel();
+    reader.releaseLock();
+  }
+};
+
 const ambiguousOutcomeError = (
   decision: HostedPlacementDecision | null,
+  message: string = INFRASTRUCTURE_ERROR_MESSAGES.AMBIGUOUS_OPERATION_OUTCOME,
 ): GenerationApiClientError => new GenerationApiClientError(
   'AMBIGUOUS_OPERATION_OUTCOME',
-  INFRASTRUCTURE_ERROR_MESSAGES.AMBIGUOUS_OPERATION_OUTCOME,
+  message,
   decision,
 );
 
@@ -467,13 +514,9 @@ export const createGenerationApiIntent = ({
             createHostedDrTerminalTelemetry(decision, 'ambiguous'),
           );
         }
-        try {
-          await response.body?.cancel();
-        } catch {
-          // 业务请求已经 dispatch；清理响应体失败不得覆盖 ambiguous 结果。
-        }
+        const hint = await readGenerationFailureHint(response);
         settle();
-        throw ambiguousOutcomeError(decision);
+        throw ambiguousOutcomeError(decision, hint);
       }
 
       return wrapAmbiguousBodyErrors(
