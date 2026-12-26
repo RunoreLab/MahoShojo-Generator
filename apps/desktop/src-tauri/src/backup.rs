@@ -16,9 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::blob::{blob_path, parse_digest, BlobPaths};
 use crate::library::LocalLibrary;
 use crate::maintenance::MaintenancePermit;
-use crate::store::lock_connection;
-#[cfg(test)]
-use crate::store::SCHEMA_VERSION;
+use crate::store::{lock_connection, SCHEMA_VERSION};
 
 const BACKUPS_DIRECTORY: &str = "backups";
 const DATABASE_FILE: &str = "library.sqlite";
@@ -713,6 +711,7 @@ pub(crate) fn verify_sqlite_schema(connection: &Connection) -> Result<i64, Backu
     }
     crate::magic_tea_party::verify_schema(connection, version).map_err(|_| BackupError::Corrupt)?;
     crate::image_asset::verify_schema(connection, version).map_err(|_| BackupError::Corrupt)?;
+    crate::rpg_storage::verify_schema(connection, version).map_err(|_| BackupError::Corrupt)?;
     // Check the actual tables/columns for this historical schema, not just its labels.
     for (introduced, table, columns) in [
         (1, "schema_migration", "version, applied_at"),
@@ -795,10 +794,10 @@ pub(crate) fn verify_sqlite(connection: &Connection) -> Result<i64, BackupError>
     if rows.next().map_err(|_| BackupError::Corrupt)?.is_some() {
         return Err(BackupError::Corrupt);
     }
-    if version == 13 {
+    if version == 14 {
         crate::arena_story::branch::history::audit_relations(connection)
             .map_err(|_| BackupError::Corrupt)?;
-    } else if (9..=12).contains(&version) {
+    } else if (9..=SCHEMA_VERSION).contains(&version) {
         crate::arena_story::branch::audit::audit_relations(connection)
             .map_err(|_| BackupError::Corrupt)?;
     } else if version >= 5 {

@@ -33,7 +33,7 @@ fn load<T: serde::de::DeserializeOwned>(root: &Path, name: &str) -> T {
 }
 
 // Stream typed original columns one row at a time. The first 15 chapter columns
-// are precisely schema 10; candidate schema 13 only adds three derived history columns.
+// are precisely schema 10; candidate schema 14 only adds three derived history columns.
 fn fingerprint(c: &Connection, original10: bool, skip: Option<&str>) -> String {
     let mut hash = Sha256::new();
     for table in [
@@ -125,7 +125,7 @@ fn health(store: &StoryStore, version: u64, physical: u64, active: u64) -> Value
         )
         .unwrap();
     assert_eq!(count, active);
-    if version == 13 {
+    if version == 14 {
         assert_eq!(
             c.query_row(
                 "SELECT count(*) FROM arena_story_chapter WHERE status='active'",
@@ -146,7 +146,7 @@ fn health(store: &StoryStore, version: u64, physical: u64, active: u64) -> Value
         .unwrap()
         .exists([])
         .unwrap());
-    if version == 13 {
+    if version == 14 {
         crate::arena_story::branch::history::audit_relations(&c).unwrap();
     } else {
         crate::arena_story::branch::audit::audit_relations(&c).unwrap();
@@ -312,16 +312,16 @@ fn candidate_open(root: &Path, migration: bool) -> LocalLibrary {
     let mut expected = vec!["upgrade.pre-backup.before", "upgrade.pre-backup.after"];
     if migration {
         expected.extend([
-            "migration13.begin.before",
-            "migration13.begin.after",
-            "migration13.pre-audit.before",
-            "migration13.pre-audit.after",
-            "migration13.sql.before",
-            "migration13.sql.after",
-            "migration13.post-audit.before",
-            "migration13.post-audit.after",
-            "migration13.commit.before",
-            "migration13.commit.after",
+            "migration14.begin.before",
+            "migration14.begin.after",
+            "migration14.pre-audit.before",
+            "migration14.pre-audit.after",
+            "migration14.sql.before",
+            "migration14.sql.after",
+            "migration14.post-audit.before",
+            "migration14.post-audit.after",
+            "migration14.commit.before",
+            "migration14.commit.after",
         ]);
     }
     assert_eq!(
@@ -433,7 +433,7 @@ fn real_store_candidate_history_resource_probe() {
         let expected: String = load(&root, "original-fingerprint.json");
         assert_eq!(stored_fingerprint(store, true, None), expected);
         verify_receipt(store, &load(&root, "linear-receipt.json"));
-        mark("verified", health(store, 13, n, n));
+        mark("verified", health(store, 14, n, n));
         let backup = backup_original(&root, &expected);
         mark(
             "backup-verified",
@@ -461,14 +461,14 @@ fn real_store_candidate_history_resource_probe() {
         let store = lib.stories();
         mark(
             "restore-open-return",
-            json!({"recoverPendingNs":recovered,"default12OpenNs":start.elapsed().as_nanos()}),
+            json!({"recoverPendingNs":recovered,"default13OpenNs":start.elapsed().as_nanos()}),
         );
         assert_eq!(
             stored_fingerprint(store, true, None),
             load::<String>(&root, "original-fingerprint.json")
         );
         verify_receipt(store, &load(&root, "linear-receipt.json"));
-        mark("verified", health(store, 12, n, n));
+        mark("verified", health(store, 13, n, n));
         let backup: crate::backup::BackupSummary = load(&root, "original-backup.json");
         assert_eq!(
             crate::backup::verify_backup(&root, &backup.backup_id).unwrap(),
@@ -508,13 +508,13 @@ fn real_store_candidate_history_resource_probe() {
                 "history-fingerprint.json",
                 &stored_fingerprint(store, false, None),
             );
-            mark("verified", health(store, 13, n, 3));
+            mark("verified", health(store, 14, n, 3));
         } else if phase == "adopt" {
             // A runner-owned copy of an interrupted synthetic fixture, never a
             // user library. Validate the actually persisted count before using it.
             assert_eq!(state(store, "source").0, n);
             assert_eq!(state(store, "source").2, format!("history-{n}"));
-            mark("verified", health(store, 13, n, 3));
+            mark("verified", health(store, 14, n, 3));
             let operation = format!("history-{n}");
             let request_digest: String = lock_connection(&store.connection)
                 .unwrap()
@@ -556,7 +556,7 @@ fn real_store_candidate_history_resource_probe() {
                 "observed-fingerprint.json",
                 &stored_fingerprint(store, false, None),
             );
-            mark("verified", health(store, 13, n + 1, 3));
+            mark("verified", health(store, 14, n + 1, 3));
         } else if phase == "reopen" {
             assert_eq!(
                 stored_fingerprint(store, false, None),
@@ -568,7 +568,7 @@ fn real_store_candidate_history_resource_probe() {
             verify_tail_receipt(store, &load(&root, "history-receipt.json"));
             verify_tail_receipt(store, &load(&root, "observed-receipt.json"));
             read_tail(store, n + 1);
-            mark("verified", health(store, 13, n + 1, 3));
+            mark("verified", health(store, 14, n + 1, 3));
         } else {
             panic!("unknown history phase");
         }

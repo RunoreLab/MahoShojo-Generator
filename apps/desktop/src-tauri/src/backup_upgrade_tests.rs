@@ -1,4 +1,4 @@
-//! Synthetic file-open tests for the image12 and candidate-history13 backup barriers.
+//! Synthetic file-open tests for the RPG13 and candidate-history14 backup barriers.
 use super::*;
 
 fn install_historical(root: &Path, version: i64) -> String {
@@ -476,11 +476,11 @@ fn synthetic_history11_cannot_open_migrate_or_backup_as_tea11() {
                     .unwrap();
             }
             c.execute_batch("BEGIN IMMEDIATE").unwrap();
-            c.execute_batch(branch::schema::MIGRATION_13).unwrap();
+            c.execute_batch(branch::schema::MIGRATION_14).unwrap();
             c.execute_batch("INSERT OR IGNORE INTO schema_migration VALUES (11,'old-history'); PRAGMA user_version=11; COMMIT").unwrap();
             // Reproduce the unpublished history11 shape, and also prove that
             // merely adding valid Tea tables cannot disguise the history columns.
-            branch::history::verify_schema(&c, 13).unwrap();
+            branch::history::verify_schema(&c, 14).unwrap();
             let main = fs::read(root.join(DATABASE_FILE)).unwrap();
             let wal_bytes = fs::read(root.join("library.sqlite-wal")).ok();
             let data = originals(&c, 11, true);
@@ -555,7 +555,7 @@ fn tea_rows(c: &Connection) -> Vec<Vec<Vec<Value>>> {
 }
 
 #[test]
-fn candidate13_failure_rolls_back_to_nonempty_tea11_with_verified_prebackup() {
+fn candidate14_failure_rolls_back_to_nonempty_tea11_with_verified_prebackup() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let _instance = InstanceGuard::acquire(root).unwrap();
@@ -572,7 +572,7 @@ fn candidate13_failure_rolls_back_to_nonempty_tea11_with_verified_prebackup() {
         Ok(10)
     );
     let c = Connection::open(root.join(DATABASE_FILE)).unwrap();
-    c.execute_batch("CREATE TRIGGER migration_journal_fault BEFORE INSERT ON schema_migration WHEN NEW.version=13 BEGIN SELECT RAISE(ABORT,'candidate failure'); END;").unwrap();
+    c.execute_batch("CREATE TRIGGER migration_journal_fault BEFORE INSERT ON schema_migration WHEN NEW.version=14 BEGIN SELECT RAISE(ABORT,'candidate failure'); END;").unwrap();
     let data = originals(&c, 11, true);
     let expected_tea = tea_rows(&c);
     let schema = rows(
@@ -609,7 +609,7 @@ fn candidate13_failure_rolls_back_to_nonempty_tea11_with_verified_prebackup() {
     with_history_schema_for_test(|| {
         let live = LocalLibrary::open(root).unwrap();
         let c = live.connection().lock().unwrap();
-        assert_eq!(verify_sqlite(&c), Ok(13));
+        assert_eq!(verify_sqlite(&c), Ok(14));
         assert_eq!(tea_rows(&c), expected_tea);
     });
     let retry_backup = added_backup(root, &before);

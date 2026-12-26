@@ -86,6 +86,8 @@
     "allow-query-arena-story-tail-rewrite-receipt",
     "allow-resolve-arena-story-branch-anchor",
     "allow-resolve-arena-story-tail-rewrite-source",
+    "allow-read-rpg-storage",
+    "allow-write-rpg-storage",
     "allow-read-magic-tea-party",
     "allow-mutate-magic-tea-party",
     "allow-list-arena-story-sessions",

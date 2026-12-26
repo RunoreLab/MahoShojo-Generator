@@ -352,8 +352,11 @@ fn every_old_schema_migrates_to_images_without_enabling_candidate_and_shape_cann
         crate::store::migrate_to_version_for_test(&c, version);
         crate::backup::verify_sqlite(&c).unwrap();
         crate::store::migrate(&c).unwrap();
-        assert_eq!(crate::backup::verify_sqlite(&c).unwrap(), 12);
-        verify_schema(&c, 12).unwrap();
+        assert_eq!(
+            crate::backup::verify_sqlite(&c).unwrap(),
+            crate::store::SCHEMA_VERSION
+        );
+        verify_schema(&c, crate::store::SCHEMA_VERSION).unwrap();
         assert!(!crate::arena_story::branch::history::enabled(&c).unwrap());
     }
     let c = Connection::open_in_memory().unwrap();

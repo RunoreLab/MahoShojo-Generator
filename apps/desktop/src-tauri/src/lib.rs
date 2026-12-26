@@ -63,6 +63,7 @@ mod provider_profile_ipc_contract_tests;
 mod provider_target;
 mod public_cache;
 mod restore;
+mod rpg_storage;
 mod secret;
 mod sha256;
 mod siwc;
@@ -1329,6 +1330,23 @@ fn abort_arena_story_pending_export(
     library.stories().abort_pending_export(&token)
 }
 
+// The only game persistence operations exposed to the main webview.
+#[tauri::command(async)]
+fn read_rpg_storage(
+    library: State<'_, LocalLibrary>,
+    request: serde_json::Value,
+) -> Result<rpg_storage::Snapshot, rpg_storage::Error> {
+    rpg_storage::read(&library, request)
+}
+
+#[tauri::command(async)]
+fn write_rpg_storage(
+    library: State<'_, LocalLibrary>,
+    request: serde_json::Value,
+) -> Result<rpg_storage::WriteAck, rpg_storage::Error> {
+    rpg_storage::write(&library, request)
+}
+
 // Tea commands admit only closed operations on the same local SQLite library.
 #[tauri::command(async)]
 fn read_magic_tea_party(
@@ -2474,6 +2492,8 @@ pub fn run() {
             query_arena_story_tail_rewrite_receipt,
             resolve_arena_story_branch_anchor,
             resolve_arena_story_tail_rewrite_source,
+            read_rpg_storage,
+            write_rpg_storage,
             read_magic_tea_party,
             mutate_magic_tea_party,
             list_arena_story_sessions,

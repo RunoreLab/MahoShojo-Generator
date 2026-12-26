@@ -31,11 +31,11 @@ describe('tail rewrite command registration without schema or product activation
     for (const command of Object.values(STORY_TAIL_REWRITE_IPC)) expect(harness.match(/tauri::generate_handler!\[([\s\S]*?)\]/u)![1]).toContain(command);
     expect(harness).toContain('.build(tauri::generate_context!())'); expect(harness).toContain('get_ipc_response(');
   });
-  it('keeps production image schema 12 and the unconfigured product owner closed', () => {
-    expect(read('../src-tauri/src/store.rs')).toContain('pub const SCHEMA_VERSION: i64 = 12;');
+  it('keeps production RPG schema 13 and the unconfigured product owner closed', () => {
+    expect(read('../src-tauri/src/store.rs')).toContain('pub const SCHEMA_VERSION: i64 = 13;');
     const history = read('../src-tauri/src/arena_story_history.rs');
-    expect(history).toContain('Ok(5..=12) => Ok(false)');
-    expect(history).toMatch(/#\[cfg\(test\)\]\s*Ok\(13\) => Ok\(true\)/u);
+    expect(history).toContain('Ok(5..=13) => Ok(false)');
+    expect(history).toMatch(/#\[cfg\(test\)\]\s*Ok\(14\) => Ok\(true\)/u);
     expect(read('../src/app/battle-page.tsx')).not.toMatch(/tailRewrite|tail_rewrite|tail-rewrite/u);
     const owner = read('../src/features/arena/story-session.ts');
     const flow = owner.slice(owner.indexOf('async generateTailRewrite('), owner.indexOf('private assertNoBranchCandidate('));
