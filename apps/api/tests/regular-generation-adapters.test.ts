@@ -8,6 +8,7 @@ import {
   defaultGenerateFreeService,
   defaultGenerateFreeStreamService,
   defaultGenerateGameCardService,
+  defaultGenerateRpgBlueprintService,
   defaultGenerateMagicalGirlService,
   defaultGenerateMagicalGirlDetailsService,
   defaultGenerateMagicalGirlDetailsStreamService,
@@ -23,6 +24,7 @@ import { POST as honoCanshouStream } from '#/adapters/generate-canshou-stream';
 import { POST as honoFree } from '#/adapters/generate-free';
 import { POST as honoFreeStream } from '#/adapters/generate-free-stream';
 import { POST as honoGameCard } from '#/adapters/generate-game-card';
+import { POST as honoRpgBlueprint } from '#/adapters/generate-rpg-blueprint';
 import { POST as honoMagicalGirl } from '#/adapters/generate-magical-girl';
 import {
   POST as honoMagicalGirlDetails,
@@ -44,10 +46,11 @@ import {
 } from '#/adapters/generate-sublimation-stream';
 
 describe('常规 Hosted generation runtime adapters', () => {
-  it('十四条 Hono 适配器使用 package 默认 service composition', () => {
+  it('十五条 Hono 适配器使用 package 默认 service composition', () => {
     expect(honoFree).toBe(defaultGenerateFreeService);
     expect(honoFreeStream).toBe(defaultGenerateFreeStreamService);
     expect(honoGameCard).toBe(defaultGenerateGameCardService);
+    expect(honoRpgBlueprint).toBe(defaultGenerateRpgBlueprintService);
     expect(honoMagicalGirl).toBe(defaultGenerateMagicalGirlService);
     expect(honoCreator).toBe(defaultGenerateCreatorService);
     expect(honoCreatorStream).toBe(defaultGenerateCreatorStreamService);

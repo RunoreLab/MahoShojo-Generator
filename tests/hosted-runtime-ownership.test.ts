@@ -18,6 +18,7 @@ const RUNTIME_SUBPATHS = [
   './generate-sublimation-runtime',
   './generate-sublimation-stream-runtime',
   './generate-game-card-runtime',
+  './generate-rpg-blueprint-runtime',
   './generation-lifecycle',
 ];
 
@@ -38,6 +39,7 @@ const ADAPTER_SOURCE_FILES = [
   'apps/api/src/adapters/generate-sublimation.ts',
   'apps/api/src/adapters/generate-sublimation-stream.ts',
   'apps/api/src/adapters/generate-game-card.ts',
+  'apps/api/src/adapters/generate-rpg-blueprint.ts',
   'apps/api/src/adapters/creator/generate.ts',
   'apps/api/src/adapters/creator/generate-stream.ts',
 ];

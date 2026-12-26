@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   generateWithAI: vi.fn(async (_input: unknown, config: unknown, options: any) => {
     mocks.events.push('generate');
     const taskName = (config as { taskName?: string })?.taskName;
+    if (taskName === 'generate-rpg-blueprint') {
+      return { style: 'echo', growth: 'balanced', trait: '善于观察', caution: '', skills: [] };
+    }
     if (taskName === '生成魔法少女') {
       return {
         flowerName: '铃兰',
@@ -268,6 +271,30 @@ describe('常规生成 Hono production composition', () => {
     expect(mocks.events).toEqual(['generate', 'activity', 'signature']);
     expect(mocks.generateSignature).toHaveBeenCalledOnce();
     expect(mocks.recordActivity).toHaveBeenCalledOnce();
+  });
+
+  it('历练转换经正式 POST 路由只返回成长草案，不写活动、签名或透传 AI 元数据', async () => {
+    mocks.events.length = 0;
+    const app = createHonoApp(config, redis);
+    const post = (input: object) => app.request('/api/generate-rpg-blueprint', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-mahoshojo-ai-meta': 'true' },
+      body: JSON.stringify(input),
+    });
+    const source = { name: '萤', text: '静静观察夜空。' };
+    expect((await post({ source })).status).toBe(400);
+    expect(mocks.events).toEqual([]);
+    const response = await post({ source, requestId: crypto.randomUUID() });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('x-backend-runtime')).toBe('hono-node');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toEqual({
+      draft: { style: 'echo', growth: 'balanced', trait: '善于观察', caution: '', skills: [] },
+    });
+    expect(mocks.events).toEqual(['generate']);
+    expect(mocks.generateWithAI).toHaveBeenLastCalledWith(
+      source, expect.objectContaining({ taskName: 'generate-rpg-blueprint' }), expect.any(Object),
+    );
   });
 
   it('经 dispatcher 复用 Game Card 的 AI、输出策略、活动与 AI meta composition', async () => {

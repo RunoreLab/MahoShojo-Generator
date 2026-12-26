@@ -143,6 +143,13 @@ export const routeDefinitions: RouteDefinition[] = [
     load: () => import("../adapters/generate-magical-girl-details-stream") as unknown as Promise<RouteModule>,
   },
   {
+    id: "generate-rpg-blueprint",
+    pattern: "/api/generate-rpg-blueprint",
+    adapter: "shared-service",
+    methods: ["POST"],
+    load: () => import("../adapters/generate-rpg-blueprint") as unknown as Promise<RouteModule>,
+  },
+  {
     id: "generate-scenario",
     pattern: "/api/generate-scenario",
     adapter: "shared-service",

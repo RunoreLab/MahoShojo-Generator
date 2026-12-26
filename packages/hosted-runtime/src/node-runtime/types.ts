@@ -1,4 +1,5 @@
 import type { z } from 'zod/v3';
+import type { StructuredJsonLimits } from '@mahoshojo/ai-core/structured-json';
 
 import type {
   GenerationSettingsContext,
@@ -66,6 +67,9 @@ export interface GenerationConfig<T, I = string> {
   systemPrompt: string;
   /** Opt-in role separation; omitted preserves legacy consumers' single user turn. */
   promptMessageMode?: 'legacy-user' | 'system-user';
+  /** 主动选择文本 JSON 时，任务 prompt 应已包含完整输出说明，只派发一次。 */
+  structuredOutput?: 'text-json';
+  structuredJsonLimits?: Readonly<StructuredJsonLimits>;
   temperature?: number;
   promptBuilder(_input: I): string;
   schema: z.ZodSchema<T>;

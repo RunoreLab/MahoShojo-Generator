@@ -54,6 +54,11 @@
       "import": "./src/generate-free.ts",
       "default": "./src/generate-free.ts"
     },
+    "./generate-rpg-blueprint": {
+      "types": "./src/generate-rpg-blueprint.ts",
+      "import": "./src/generate-rpg-blueprint.ts",
+      "default": "./src/generate-rpg-blueprint.ts"
+    },
     "./generate-game-card": {
       "types": "./src/generate-game-card.ts",
       "import": "./src/generate-game-card.ts",

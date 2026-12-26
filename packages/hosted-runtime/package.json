@@ -244,6 +244,11 @@
       "import": "./src/generate-magical-girl-details-stream-runtime.ts",
       "default": "./src/generate-magical-girl-details-stream-runtime.ts"
     },
+    "./generate-rpg-blueprint-runtime": {
+      "types": "./src/generate-rpg-blueprint-runtime.ts",
+      "import": "./src/generate-rpg-blueprint-runtime.ts",
+      "default": "./src/generate-rpg-blueprint-runtime.ts"
+    },
     "./generate-game-card-runtime": {
       "types": "./src/generate-game-card-runtime.ts",
       "import": "./src/generate-game-card-runtime.ts",

@@ -8,6 +8,7 @@ import {
   defaultGenerateFreeService as packageFree,
   defaultGenerateFreeStreamService as packageFreeStream,
   defaultGenerateGameCardService as packageGameCard,
+  defaultGenerateRpgBlueprintService as packageRpgBlueprint,
   defaultGenerateMagicalGirlService as packageMagicalGirl,
   defaultGenerateMagicalGirlDetailsService as packageMagicalGirlDetails,
   defaultGenerateMagicalGirlDetailsStreamService as packageMagicalGirlDetailsStream,
@@ -23,6 +24,8 @@ import { defaultGenerateCreatorStreamService } from '@/lib/hosted-api/generate-c
 import { defaultGenerateFreeService } from '@/lib/hosted-api/generate-free';
 import { defaultGenerateFreeStreamService } from '@/lib/hosted-api/generate-free-stream';
 import { defaultGenerateGameCardService } from '@/lib/hosted-api/generate-game-card';
+import { handler as rpgHandler } from '@/app/api/generate-rpg-blueprint/handler';
+import { defaultGenerateRpgBlueprintService } from '@/lib/hosted-api/generate-rpg-blueprint';
 import { defaultGenerateMagicalGirlService } from '@/lib/hosted-api/generate-magical-girl';
 import {
   defaultGenerateMagicalGirlDetailsService,
@@ -43,7 +46,7 @@ import {
   hostedService as sublimationStreamCore,
 } from '@/lib/hosted-api/generate-sublimation-stream';
 
-describe('14 retained / staged Hosted services identity', () => {
+describe('15 retained / staged Hosted services identity', () => {
   test('Next DR 与 Hono 使用同一 package Node core composition', () => {
     expect([
       defaultGenerateFreeService,
@@ -54,6 +57,7 @@ describe('14 retained / staged Hosted services identity', () => {
       defaultGenerateCanshouStreamService,
       defaultGenerateMagicalGirlService,
       defaultGenerateGameCardService,
+      defaultGenerateRpgBlueprintService,
       defaultGenerateCreatorService,
       defaultGenerateCreatorStreamService,
       magicalGirlDetailsCore,
@@ -69,6 +73,7 @@ describe('14 retained / staged Hosted services identity', () => {
       packageCanshouStream,
       packageMagicalGirl,
       packageGameCard,
+      packageRpgBlueprint,
       packageCreator,
       packageCreatorStream,
       packageMagicalGirlDetails,
@@ -80,6 +85,17 @@ describe('14 retained / staged Hosted services identity', () => {
     expect(defaultGenerateMagicalGirlDetailsStreamService).not.toBe(magicalGirlDetailsStreamCore);
     expect(defaultGenerateSublimationService).not.toBe(sublimationCore);
     expect(defaultGenerateSublimationStreamService).not.toBe(sublimationStreamCore);
+  });
+
+  test('角色历练 Next handler 复用同一服务并要求合法请求 UUID', async () => {
+    expect(rpgHandler).toBe(packageRpgBlueprint);
+    const response = await rpgHandler(new Request('https://example.test/api/generate-rpg-blueprint', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: { name: '萤', text: '观察星空。' } }),
+    }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: '请求参数无效' });
   });
 
   test('Next DR lifecycle 输出固定 schema 且不记录请求 URL', async () => {

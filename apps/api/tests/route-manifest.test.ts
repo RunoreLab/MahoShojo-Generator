@@ -16,7 +16,7 @@ const EXITED_ROUTE_IDS = [
 ] as const;
 
 describe('Hono route manifest', () => {
-  it('只挂载已经脱离 legacy Next import 的二十四条 shared capability', () => {
+  it('只挂载已经脱离 legacy Next import 的二十五条 shared capability', () => {
     expect(routeDefinitions.map((route) => route.id).sort()).toEqual([
       'arena/generate',
       'arena/generate-stream',
@@ -37,13 +37,14 @@ describe('Hono route manifest', () => {
       'generate-magical-girl',
       'generate-magical-girl-details',
       'generate-magical-girl-details-stream',
+      'generate-rpg-blueprint',
       'generate-scenario',
       'generate-scenario-stream',
       'generate-sublimation',
       'generate-sublimation-stream',
       'hosted/dr-readiness',
     ]);
-    expect(routeDefinitions).toHaveLength(24);
+    expect(routeDefinitions).toHaveLength(25);
     expect(routeDefinitions.some((route) => route.pattern === '/api/auth/*')).toBe(false);
     expect(routeDefinitions.some((route) => route.pattern.startsWith('/api/pvp/'))).toBe(false);
     expect(routeDefinitions.find((route) => route.id === 'generate-free')?.methods).toEqual(['POST']);
@@ -72,6 +73,7 @@ describe('Hono route manifest', () => {
       'generate-magical-girl',
       'generate-magical-girl-details',
       'generate-magical-girl-details-stream',
+      'generate-rpg-blueprint',
       'generate-scenario',
       'generate-scenario-stream',
       'generate-sublimation',
@@ -89,7 +91,7 @@ describe('Hono route manifest', () => {
     };
     expect(routeInventory.exitedRouteIds).toEqual(EXITED_ROUTE_IDS);
     expect(routeInventory.legacyRouteIds).toEqual([]);
-    expect(routeInventory.sharedRouteIds?.length).toBe(24);
+    expect(routeInventory.sharedRouteIds?.length).toBe(25);
     for (const definition of sharedDefinitions) {
       expect(definition.methods).toEqual(routeInventory.methods?.[definition.id]);
       const routeModule = await definition.load();
@@ -105,7 +107,7 @@ describe('Hono route manifest', () => {
       expect(generatedSource).not.toContain(`app/api/${routeId}/route`);
     }
     /**
-     * 本条要 `await definition.load()` 把 24 条 shared 路由的模块图**真的加载一遍**，
+     * 本条要 `await definition.load()` 把 25 条 shared 路由的模块图**真的加载一遍**，
      * 这是它比其他用例贵一个量级的原因（其余两条都在 10ms 以内）。实测：
      *
      * | 场景 | 耗时 |
@@ -117,7 +119,7 @@ describe('Hono route manifest', () => {
      * 套件级的 15s——那只有 1.16 倍余量，在比本机慢的 CI 上就是定时炸弹。
      *
      * 30s ≈ 已实测最差 12.96s 的 2.3 倍，给慢机器留够余量，同时仍然远小于无限等待：
-     * 真的挂起时 30s 判红。**放宽的是预算不是断言**——「24 条路由都真的加载成功并导出
+     * 真的挂起时 30s 判红。**放宽的是预算不是断言**——「25 条路由都真的加载成功并导出
      * handler」这条性质一条没动。
      */
   }, 30_000);

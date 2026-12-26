@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./rpg": "./src/rpg.ts",
     "./token-usage": "./src/token-usage.ts",
     "./image-generation": "./src/image-generation.ts",
     ".": {

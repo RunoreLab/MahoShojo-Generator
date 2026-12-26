@@ -26,6 +26,7 @@
     { "route": "/api/generate-magical-girl", "method": "POST", "safety": "new-non-idempotent" },
     { "route": "/api/generate-magical-girl-details", "method": "POST", "safety": "new-non-idempotent" },
     { "route": "/api/generate-magical-girl-details-stream", "method": "POST", "safety": "new-non-idempotent" },
+    { "route": "/api/generate-rpg-blueprint", "method": "POST", "safety": "new-non-idempotent" },
     { "route": "/api/generate-scenario", "method": "POST", "safety": "new-non-idempotent" },
     { "route": "/api/generate-scenario-stream", "method": "POST", "safety": "new-non-idempotent" },
     { "route": "/api/generate-sublimation", "method": "POST", "safety": "new-non-idempotent" },

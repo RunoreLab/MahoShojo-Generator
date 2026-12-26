@@ -6,6 +6,7 @@ import { getProviderFetch } from './provider-fetch';
 import { resolveGenerationSettings } from './generation-settings/resolve';
 import { enhanceErrorWithUpstreamMessage } from './error-extraction';
 import {
+  StructuredJsonParseError,
   buildStructuredJsonInstructionFromZodSchema,
   parseStructuredJsonWithSchema,
   validateStructuredJsonValueWithSchema,
@@ -414,9 +415,10 @@ async function generateWithAIUsing<T, I = string>(
           throwIfAborted(options?.abortSignal);
           const fallbackRuntime = createAiUpstreamAttemptRuntime();
           try {
-            const guidedPrompt =
-              `${requestPrompt}\n\n` +
-              buildStructuredJsonInstructionFromZodSchema(generationConfig.schema);
+            const directTextJson = generationConfig.structuredOutput === 'text-json';
+            const guidedPrompt = directTextJson
+              ? requestPrompt
+              : requestPrompt + '\n\n' + buildStructuredJsonInstructionFromZodSchema(generationConfig.schema);
 
             const textResult = await generateText({
               model,
@@ -428,8 +430,13 @@ async function generateWithAIUsing<T, I = string>(
               ...(resolvedSettings.providerOptions ? { providerOptions: resolvedSettings.providerOptions } : {}),
             });
 
+            if (directTextJson && (textResult.finishReason === 'length'
+              || textResult.finishReason === 'content-filter' || textResult.finishReason === 'error')) {
+              throw new StructuredJsonParseError('invalid-output', '结构化输出被中止');
+            }
             const parsed = parseStructuredJsonWithSchema(textResult.text, generationConfig.schema, {
               taskName: generationConfig.taskName,
+              limits: generationConfig.structuredJsonLimits,
             });
 
             log.info(`兼容回退解析成功（${label}）`, {
@@ -466,6 +473,9 @@ async function generateWithAIUsing<T, I = string>(
         };
 
         // 0) 预判：某些模型（如 Gemma / GLM）不支持 JSON mode，直接走“文本 JSON + 本地解析”避免硬错误与二次请求
+        if (generationConfig.structuredOutput === 'text-json') {
+          return await runTextJsonFallback('任务指定文本 JSON');
+        }
         const preset = provider.providerId ? findAiProviderPreset(provider.providerId) : null;
         const usePresetTextJson = preset?.structuredOutput === 'text-json'
           && preset.type === provider.type
@@ -609,7 +619,9 @@ async function generateWithAIUsing<T, I = string>(
         return object as T;
       } catch (error) {
         const abortRequested = isAbortRequested(options?.abortSignal, error);
-        const projectedError = abortRequested
+        const isLocalParseError = generationConfig.structuredOutput === 'text-json'
+          && error instanceof StructuredJsonParseError;
+        const projectedError = abortRequested || isLocalParseError
           ? error
           : enhanceErrorWithUpstreamMessage(error, {
             secrets: [provider.apiKey, provider.baseUrl],

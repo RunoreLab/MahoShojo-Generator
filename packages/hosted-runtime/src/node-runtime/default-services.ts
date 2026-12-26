@@ -38,6 +38,10 @@ import {
   type GenerateGameCardRuntimeDependencies,
 } from '../generate-game-card-runtime';
 import {
+  createGenerateRpgBlueprintRuntime,
+  type GenerateRpgBlueprintRuntimeDependencies,
+} from '../generate-rpg-blueprint-runtime';
+import {
   createGenerateMagicalGirlRuntime,
   type AIGeneratedMagicalGirl,
   type GenerateMagicalGirlRuntimeDependencies,
@@ -93,6 +97,7 @@ import {
   type PublicAiRateLimitAction,
 } from './public-rate-limit';
 import { quickCheckForServer } from './sensitive-word-filter';
+import { applyShieldWords } from './shield-word-filter';
 import { createNodeStructuredAiRuntime } from './structured-ai';
 import {
   CANSHOU_LORE,
@@ -129,6 +134,7 @@ export type NodeHostedServices = Readonly<{
   generateMagicalGirlWithAI: ReturnType<
     typeof createGenerateMagicalGirlRuntime
   >['generateMagicalGirlWithAI'];
+  generateRpgBlueprintService: ReturnType<typeof createGenerateRpgBlueprintRuntime>['service'];
   generateGameCardService: ReturnType<typeof createGenerateGameCardRuntime>['service'];
   generateCreatorService: GenerateCreatorService;
   generateCreatorStreamService: GenerateCreatorService;
@@ -237,12 +243,16 @@ export const createNodeHostedServices = (
       request: Request;
       actionType: PublicAiRateLimitAction;
       providerMode: PublicAiProviderMode;
+      requestId?: string;
     },
   ): Promise<Response | null> => {
     const result = await rateLimiter.acquirePublicAiRateLimit({
       req: input.request,
       actionType: input.actionType,
       providerMode: input.providerMode,
+      ...(input.actionType === 'rpg_blueprint_generate'
+        ? { requestId: input.requestId, nowMs: now().getTime() }
+        : {}),
     });
     return result.allowed ? null : buildPublicAiRateLimitResponse(result);
   };
@@ -474,6 +484,11 @@ export const createNodeHostedServices = (
     cooldownMs: OFFICIAL_KEY_QUESTIONNAIRE_CHARACTER_COOLDOWN_MS,
   });
 
+  const checkOutputSafety = async (serialized: string) => {
+    const result = await quickCheckForServer(serialized);
+    return { hasSensitiveWords: result.hasSensitiveWords, detectedWords: result.detectedWords };
+  };
+
   const generateGameCardService = createGenerateGameCardRuntime({
     ...providerPorts,
     enforceSafety,
@@ -486,19 +501,27 @@ export const createNodeHostedServices = (
       'NEXT_PUBLIC_ENABLE_SENSITIVE_WORD_FILTER',
       true,
     ),
-    checkOutputSafety: async (serializedFaceData) => {
-      const result = await quickCheckForServer(serializedFaceData);
-      return {
-        hasSensitiveWords: result.hasSensitiveWords,
-        detectedWords: result.detectedWords,
-      };
-    },
+    checkOutputSafety,
     applyShieldWords: (faceData) => applyShieldWordsToGameCardFaceData(faceData).faceData,
     recordActivity,
     buildResponse,
     logInfo,
     logWarn,
     logError: logError('卡牌卡面生成失败'),
+  }).service;
+
+  const generateRpgBlueprintService = createGenerateRpgBlueprintRuntime({
+    ...providerPorts,
+    enforceSafety,
+    checkRateLimit,
+    generateWithAI: asStructuredPort<GenerateRpgBlueprintRuntimeDependencies['generateWithAI']>(
+      structuredAi.generateWithAI,
+    ),
+    checkOutputSafety: (text) => flagEnabled(env, 'NEXT_PUBLIC_ENABLE_SENSITIVE_WORD_FILTER', true)
+      ? checkOutputSafety(text)
+      : Promise.resolve({ hasSensitiveWords: false }),
+    applyShieldWords,
+    logError: logError('角色成长方案生成失败'),
   }).service;
 
   const creatorDomainPorts = {
@@ -558,6 +581,7 @@ export const createNodeHostedServices = (
     generateMagicalGirlService: magicalGirlRuntime.service,
     generateMagicalGirlWithAI: magicalGirlRuntime.generateMagicalGirlWithAI,
     generateGameCardService,
+    generateRpgBlueprintService,
     generateCreatorService,
     generateCreatorStreamService,
   });
@@ -621,6 +645,7 @@ export const defaultGenerateSublimationStreamService =
 export const defaultGenerateMagicalGirlService = defaultServices.generateMagicalGirlService;
 export const generateMagicalGirlWithAI = defaultServices.generateMagicalGirlWithAI;
 export const defaultGenerateGameCardService = defaultServices.generateGameCardService;
+export const defaultGenerateRpgBlueprintService = defaultServices.generateRpgBlueprintService;
 export const defaultGenerateCreatorService = defaultServices.generateCreatorService;
 export const defaultGenerateCreatorStreamService = defaultServices.generateCreatorStreamService;
 

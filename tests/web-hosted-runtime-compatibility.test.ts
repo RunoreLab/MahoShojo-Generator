@@ -34,6 +34,7 @@ const hostedServiceWrappers = [
   'apps/web/lib/hosted-api/generate-canshou-stream.ts',
   'apps/web/lib/hosted-api/generate-magical-girl.ts',
   'apps/web/lib/hosted-api/generate-game-card.ts',
+  'apps/web/lib/hosted-api/generate-rpg-blueprint.ts',
   'apps/web/lib/hosted-api/generate-creator.ts',
   'apps/web/lib/hosted-api/generate-creator-stream.ts',
   'apps/web/lib/hosted-api/generate-magical-girl-details.ts',
