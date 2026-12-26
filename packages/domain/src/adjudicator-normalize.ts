@@ -147,3 +147,44 @@ export const normalizeAdjudicationEvents = (
 
   return changed ? next : events;
 };
+
+export const probabilitySummary = (outcomes: NonNullable<AdjudicatorEvent['outcomes']>) => {
+  const total = outcomes.reduce((sum, item) => sum + item.probability, 0);
+  const valid = outcomes.every(({ probability: p }) => Number.isInteger(p) && p >= 0 && p <= 100);
+  const remaining = 100 - total;
+  const status = !valid ? '每项概率须为 0～100 的整数'
+    : remaining > 0 ? `还需分配 ${remaining}%`
+    : remaining < 0 ? `已超出 ${-remaining}%` : '已分配完成';
+  return { total, remaining, valid, message: `概率总和 ${total}% · ${status}` };
+};
+
+// 最大余数法，余数相同时按原顺序补足，避免把舍入误差集中到一项。
+export const distributeProbability = (weights: number[]): number[] => {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (!sum || weights.some(w => !Number.isInteger(w) || w < 0 || w > 100)) return [];
+  const values = weights.map(w => Math.floor(w * 100 / sum));
+  const missing = 100 - values.reduce((a, b) => a + b, 0);
+  const ranked = weights.map((w, index) => ({ index, remainder: w * 100 % sum }))
+    .sort((a, b) => b.remainder - a.remainder);
+  for (const { index } of ranked.slice(0, missing)) values[index] += 1;
+  return values;
+};
+
+export function findInvalidAdjudication(events: readonly AdjudicatorEvent[]): { eventId: string; message: string } | null {
+  for (const event of events) {
+    const outcomes = event.outcomes ?? [];
+    if (event.type === 'custom') {
+      const { valid, remaining, message } = probabilitySummary(outcomes);
+      if (!valid || remaining !== 0) {
+        return { eventId: event.id, message: `随机判定「${event.description || '未命名事件'}」${message}，请调整至 100%。` };
+      }
+    }
+    const branches = event.type === 'custom' ? outcomes.map(o => o.chainedEvent) : [event.onSuccess, event.onFailure];
+    for (const branch of branches) {
+      if (!branch?.event) continue;
+      const issue = findInvalidAdjudication([branch.event]);
+      if (issue) return issue;
+    }
+  }
+  return null;
+}

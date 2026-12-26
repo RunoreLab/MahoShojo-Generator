@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { ArenaRoomHostRuntimeGenerationSchema } from '@mahoshojo/contracts/arena-room';
 
 import type { AdjudicatorEvent } from '../src/arena-types';
-import { normalizeAdjudicationEvents } from '../src/adjudicator-normalize';
+import { distributeProbability, findInvalidAdjudication, normalizeAdjudicationEvents } from '../src/adjudicator-normalize';
 
 const createDeterministicIdFactory = () => {
   let counter = 0;
@@ -126,4 +126,22 @@ describe('normalizeAdjudicationEvents', () => {
     expect(typeof chainedId).toBe('string');
     expect(chainedId).toMatch(/^event-/);
   });
+});
+
+test('整数分配保留零权重并稳定补齐余数', () => {
+  expect(distributeProbability([1, 1, 1])).toEqual([34, 33, 33]);
+  expect(distributeProbability([0, 30, 20])).toEqual([0, 60, 40]);
+  expect(distributeProbability([0, 0])).toEqual([]);
+});
+
+test('仅校验当前类型的活动分支，拒绝空列表、越界和小数', () => {
+  for (const values of [[], [30, 20], [100, 1], [-1, 101], [0.5, 99.5], [0, 100]]) {
+    const event: AdjudicatorEvent = {
+      id: 'nested', type: 'custom', description: '',
+      outcomes: values.map((probability, i) => ({ id: String(i), name: '', probability })),
+    };
+    const root: AdjudicatorEvent = { id: 'root', description: '', type: 'binary', onFailure: { event } };
+    expect(findInvalidAdjudication([root])?.eventId).toBe(values[0] === 0 ? undefined : 'nested');
+    expect(findInvalidAdjudication([{ ...root, type: 'custom', outcomes: [{ id: 'a', name: '', probability: 100 }] }])).toBeNull();
+  }
 });
