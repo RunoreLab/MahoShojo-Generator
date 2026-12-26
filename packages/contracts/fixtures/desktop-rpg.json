@@ -1,0 +1,16 @@
+{
+  "read": { "version": 1 },
+  "empty": { "version": 1, "revision": 0, "document": null },
+  "write": {
+    "version": 1,
+    "expectedRevision": 0,
+    "document": "{\"version\":1,\"saves\":[{\"name\":\"鸢\"}],\"blueprints\":[]}"
+  },
+  "ack": { "version": 1, "revision": 1 },
+  "snapshot": {
+    "version": 1,
+    "revision": 1,
+    "document": "{\"version\":1,\"saves\":[{\"name\":\"鸢\"}],\"blueprints\":[]}"
+  },
+  "conflict": "rpg-conflict"
+}

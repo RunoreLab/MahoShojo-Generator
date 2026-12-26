@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./desktop-rpg": "./src/desktop-rpg.ts",
+    "./fixtures/desktop-rpg.json": "./fixtures/desktop-rpg.json",
     "./rpg": "./src/rpg.ts",
     "./fixtures/anthropic-messages-stream.json": "./fixtures/anthropic-messages-stream.json",
     "./fixtures/gemini-generate-content-stream.json": "./fixtures/gemini-generate-content-stream.json",

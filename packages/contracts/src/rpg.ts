@@ -38,3 +38,22 @@ export type RpgDraft = z.infer<typeof RpgDraftSchema>;
 export type RpgStyle = z.infer<typeof RpgStyleSchema>;
 export type RpgGrowth = z.infer<typeof RpgGrowthSchema>;
 export type RpgTechnique = z.infer<typeof RpgTechniqueSchema>;
+
+/** The storage envelope is shared by IndexedDB and the versioned Desktop bridge. */
+export const RPG_STORAGE_MAX_BYTES = 4 * 1024 * 1024;
+export const RpgStorageRevisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const RpgStorageDocumentSchema = z.string().refine((document) => {
+  if (document.length > RPG_STORAGE_MAX_BYTES
+    || new TextEncoder().encode(document).byteLength > RPG_STORAGE_MAX_BYTES) return false;
+  try {
+    const root: unknown = JSON.parse(document);
+    return root !== null && typeof root === 'object' && !Array.isArray(root);
+  } catch {
+    return false;
+  }
+}, '存档须为不超过 4 MiB 的 JSON 对象');
+export const RpgStorageSnapshotSchema = z.object({
+  version: z.literal(1),
+  revision: RpgStorageRevisionSchema,
+  document: RpgStorageDocumentSchema.nullable(),
+}).strict().refine(({ revision, document }) => (revision === 0) === (document === null));
