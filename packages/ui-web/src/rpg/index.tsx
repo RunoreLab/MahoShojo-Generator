@@ -12,6 +12,7 @@ import { BattleSummary, BattleView } from './BattleView';
 import { Home, type Tab } from './Home';
 import { Workshop } from './Workshop';
 import { Action, Feedback, accent, muted, panel, prose } from './bits';
+import { createHeroId } from './heroId';
 import { NewHero } from './picker';
 import type { RpgSourcePanelProps } from './ports';
 import { useSession, type Protection } from './useSession';
@@ -76,8 +77,7 @@ export function RpgPage({ storage, protection, SourcePanel, download }: RpgPageP
   function create(card: Blueprint) {
     apply((world) => {
       const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-      // getRandomValues also works for a local browser served over a private-network HTTP URL.
-      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+      const id = createHeroId(new Set(world.heroes.map((h) => h.id)));
       const next = enlist(world, card, id, seed);
       return updateHero(next, startBattle(activeHero(next)!, { mode: 'tutorial' }));
     }, () => go('play'));

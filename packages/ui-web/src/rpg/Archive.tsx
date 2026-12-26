@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Check, CirclePlus, Download, FolderOpen, Trash2, Upload, X } from 'lucide-react';
 import { RPG_STORAGE_MAX_BYTES } from '@mahoshojo/contracts/rpg';
-import { importWorld, MAX_CARDS, MAX_HEROES, parseWorld, STYLES, type World } from '@mahoshojo/domain/rpg';
+import { importWorld, MAX_CARDS, MAX_HEROES, parseWorld, STYLES, type Hero, type World } from '@mahoshojo/domain/rpg';
 import { Action, CardName, Feedback, Title, field, inset, muted, panel, prose } from './bits';
+import { createHeroId } from './heroId';
 import { errorMessage, type Apply } from './useSession';
 
 export type DownloadSave = (fileName: string, text: string) => void;
@@ -17,15 +18,52 @@ function Remove({ label, explanation, onRemove }: { label: string; explanation: 
   </div>;
 }
 
+function progress(hero: Hero) {
+  const status = hero.combat ? '第 ' + hero.combat.round + ' 回合 · 生命 ' + hero.combat.hp
+    + ' · 对手 ' + hero.combat.foe.name + '（生命 ' + hero.combat.enemyHp + '）'
+    : hero.result ? '战后结算' : '休整中';
+  return [hero.card.name, hero.level + ' 级', status, hero.xp + ' 经验', hero.coins + ' 金币'].join(' · ');
+}
+
 function Transfer({ world, apply, download }: { world: World; apply: Apply; download: DownloadSave }) {
   const [candidate, setCandidate] = useState<World | null>(null);
+  const [copyIds, setCopyIds] = useState<string[]>([]);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const request = useRef(0);
+  const previewId = useId();
   useEffect(() => () => { request.current++; }, []);
   const newHeroes = candidate?.heroes.filter((h) => !world.heroes.some((s) => s.id === h.id)) ?? [];
   const newCards = candidate?.library.filter((card) => !world.library.some((c) => c.id === card.id)) ?? [];
-  const overflow = newHeroes.length + world.heroes.length > MAX_HEROES || newCards.length + world.library.length > MAX_CARDS;
+  // Both sides passed parseWorld, so object keys are in schema order.
+  const conflicts = candidate?.heroes.flatMap((incoming) => {
+    const local = world.heroes.find((h) => h.id === incoming.id);
+    return local && JSON.stringify(local) !== JSON.stringify(incoming) ? [{ local, incoming }] : [];
+  }) ?? [];
+  const copies = conflicts.filter(({ incoming }) => copyIds.includes(incoming.id));
+  const additions = newHeroes.length + copies.length;
+  const overflow = additions + world.heroes.length > MAX_HEROES || newCards.length + world.library.length > MAX_CARDS;
+
+  function confirmImport() {
+    if (!candidate || overflow || (!additions && !newCards.length)) return;
+    setError('');
+    apply((current) => {
+      const taken = new Set([...current.heroes, ...candidate.heroes].map((h) => h.id));
+      const extra = copies.map(({ incoming }) => {
+        const id = createHeroId(taken);
+        taken.add(id);
+        return { ...incoming, id };
+      });
+      const merged = importWorld(current, { ...candidate, heroes: [...candidate.heroes, ...extra] });
+      if (new TextEncoder().encode(JSON.stringify(merged)).length > RPG_STORAGE_MAX_BYTES) {
+        throw new Error('合并后的存档超过 4 MiB，请先整理存档。原进度已保留。');
+      }
+      return merged;
+    }, () => {
+      setCandidate(null);
+      setNotice(copies.length ? '已另存 ' + copies.length + ' 份角色副本，位于角色列表末尾。本机原有进度已保留。' : '存档已合并，原有角色与进度已保留。');
+    });
+  }
 
   function backup() {
     setError('');
@@ -38,12 +76,17 @@ function Transfer({ world, apply, download }: { world: World; apply: Apply; down
     const key = ++request.current;
     setNotice('');
     setCandidate(null);
+    setCopyIds([]);
     setError('');
     if (!file) return;
     if (file.size > RPG_STORAGE_MAX_BYTES) { setError('历练存档不能超过 4 MiB。'); return; }
     try {
-      const raw = await file.text();
-      if (key === request.current) setCandidate(parseWorld(raw));
+      const bytes = await file.arrayBuffer();
+      if (key !== request.current) return;
+      let raw: string;
+      try { raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+      catch { throw new Error('文件不是有效的 UTF-8 存档，原进度已保留。'); }
+      setCandidate(parseWorld(raw));
     } catch (e) {
       if (key === request.current) setError(errorMessage(e, '该文件无法读取，原进度已保留。'));
     }
@@ -58,15 +101,33 @@ function Transfer({ world, apply, download }: { world: World; apply: Apply; down
         onChange={(e) => { void preview(e.target.files?.[0]); e.target.value = ''; }} />
     </label>
     {candidate && <div className={inset + ' space-y-3'}>
-      <h3 className="font-semibold">即将新增 {newHeroes.length} 名角色和 {newCards.length} 份方案</h3>
-      <p className={prose}>相同编号保留本机进度，跳过 {candidate.heroes.length - newHeroes.length} 名角色和 {candidate.library.length - newCards.length} 份方案。</p>
-      {newHeroes.length > 0 && <ul className={prose}>{newHeroes.map((h) => <li key={h.id}>
-        {h.card.name} · {h.level} 级{h.combat && ' · 对战中'}
-      </li>)}</ul>}
-      {overflow && <Feedback error>合并后超过本机容量。请先备份并整理存档。</Feedback>}
+      <h3 className="font-semibold" aria-live="polite">即将新增 {additions} 名角色和 {newCards.length} 份方案</h3>
+      <p className={prose}>保留全部本机进度，跳过 {candidate.heroes.length - additions} 名角色和 {candidate.library.length - newCards.length} 份同编号方案。</p>
+      {newHeroes.length > 0 && <ul className={prose + ' [overflow-wrap:anywhere]'}>{newHeroes.map((h) =>
+        <li key={h.id}>{progress(h)}</li>)}</ul>}
+      {conflicts.length > 0 && <fieldset className="min-w-0 space-y-3">
+        <legend className="text-sm font-semibold">同一编号有不同进度</legend>
+        <p className={prose}>默认跳过。勾选后将文件中的进度另存为独立角色，可随时切换。</p>
+        {conflicts.map(({ local, incoming }) => (
+          <label key={incoming.id} className="block min-h-11 cursor-pointer space-y-1 text-sm font-semibold [overflow-wrap:anywhere]">
+            <input type="checkbox" className="mr-2 size-4 align-middle accent-(--app-accent-strong) focus-visible:outline-2 focus-visible:outline-offset-2"
+              aria-label={'另存「' + incoming.card.name + '」为副本'} aria-describedby={previewId + incoming.id}
+              checked={copyIds.includes(incoming.id)}
+              onChange={(e) => {
+                const checked = e.currentTarget.checked;
+                setCopyIds((ids) => checked ? [...ids, incoming.id] : ids.filter((id) => id !== incoming.id));
+              }} />
+            另存「{incoming.card.name}」为副本
+            <span id={previewId + incoming.id} className="block space-y-1 font-normal">
+              <span className={'block ' + prose}>本机 · {progress(local)}</span>
+              <span className={'block ' + prose}>文件 · {progress(incoming)}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>}
+      {overflow && <Feedback error>合并后超过本机容量（{MAX_HEROES} 名角色、{MAX_CARDS} 份方案）。请取消部分副本或先备份并整理存档。</Feedback>}
       <div className="flex flex-wrap gap-2">
-        <Action icon={Upload} main disabled={overflow || !newHeroes.length && !newCards.length} onClick={() =>
-          apply((current) => importWorld(current, candidate), () => { setCandidate(null); setNotice('存档已合并，原有角色与进度已保留。'); })}>
+        <Action icon={Upload} main disabled={overflow || (!additions && !newCards.length)} onClick={confirmImport}>
           确认合并
         </Action>
         <Action icon={X} onClick={() => setCandidate(null)}>取消导入</Action>
