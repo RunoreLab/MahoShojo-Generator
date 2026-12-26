@@ -18,7 +18,8 @@ import { hasSh, hasSymlink } from './support/posix';
 const deployScriptPath = path.resolve('apps/api/deploy/deploy-bundle.sh');
 const currentImage = readFileSync('apps/api/deploy/compose.yml', 'utf8')
   .match(/^    image: (node:[^\s]+)$/mu)![1];
-const previousImage = 'node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498';
+const previousImage = 'node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e';
+const legacyImage = 'node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498';
 const previousPreviewImage = 'node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32';
 const temporaryDirectories: string[] = [];
 const sha256 = (content: string): string => createHash('sha256').update(content).digest('hex');
@@ -349,15 +350,15 @@ describe.skipIf(!hasSh || !hasSymlink)('Hono release deployment', () => {
     expect(result.stdout).toContain(`ROLLBACK_RELEASE_ID=${fixture.previousId}`);
   });
 
-  test('预览历史版本按其独立的固定摘要预检', () => {
+  test.each([legacyImage, previousPreviewImage])('历史发布按其原有的固定镜像预检 %s', (image) => {
     const fixture = createFixture({
-      previousExtraFiles: { 'compose.yml': `services:\n  hono:\n    image: ${previousPreviewImage}\n` },
+      previousExtraFiles: { 'compose.yml': `services:\n  hono:\n    image: ${image}\n` },
     });
     expect(runDeploy(fixture).status).toBe(0);
-    expect(readFileSync(fixture.dockerLog, 'utf8')).toContain(`${fixture.previousId}/index.mjs:/app/index.mjs:ro ${previousPreviewImage} node`);
+    expect(readFileSync(fixture.dockerLog, 'utf8')).toContain(`${fixture.previousId}/index.mjs:/app/index.mjs:ro ${image} node`);
   });
 
-  test.each(['node:26-alpine', previousImage, previousPreviewImage])('新发布拒绝非本期固定镜像 %s', (image) => {
+  test.each(['node:26-alpine', previousImage, legacyImage, previousPreviewImage])('新发布拒绝非本期固定镜像 %s', (image) => {
     const fixture = createFixture({
       candidateExtraFiles: { 'compose.yml': `services:\n  hono:\n    image: ${image}\n` },
     });

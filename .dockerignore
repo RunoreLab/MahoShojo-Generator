@@ -1,5 +1,7 @@
 .git
 .github
+.tmp
+.worktrees
 .cache
 .home
 .xdg-data
@@ -11,6 +13,7 @@ apps/*/.open-next
 apps/*/.wrangler
 dist
 node_modules
+**/node_modules
 coverage
 .env
 .env.*

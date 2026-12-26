@@ -30,9 +30,10 @@ redis_key_prefix="${HONO_REDIS_KEY_PREFIX:-}"
 redis_network_name="${HONO_REDIS_NETWORK_NAME:-mahoshojo-redis}"
 hosted_api_environment="${HONO_HOSTED_API_ENVIRONMENT:-}"
 container_name="${HONO_CONTAINER_NAME:-mahoshojo-hono}"
-runtime_image='node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e'
-# 已验证的历史发布仍用自己的镜像预检，以便跨 Node 大版本恢复。
-previous_runtime_image='node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498'
+runtime_image='node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33'
+# 只允许已验证的历史发布沿用原镜像。预览环境仍有独立的 Node 22 镜像。
+previous_runtime_image='node:26.15.0-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e'
+legacy_runtime_image='node:22.24.0-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498'
 previous_preview_image='node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32'
 web_origin='https://mahoshojo.colanns.me'
 preview_web_origin='https://maho-preview.colanns.me'
@@ -206,6 +207,7 @@ validate_release_config() {
   if [ "$release_image" != "$runtime_image" ]; then
     case "$allow_previous_image:$hosted_api_environment:$release_image" in
       true:production:"$previous_runtime_image"|true:preview:"$previous_runtime_image"|true:test:"$previous_runtime_image") ;;
+      true:production:"$legacy_runtime_image"|true:preview:"$legacy_runtime_image"|true:test:"$legacy_runtime_image") ;;
       true:preview:"$previous_preview_image"|true:test:"$previous_preview_image") ;;
       *)
         echo 'release 的 Hono 镜像不在允许的固定版本内' >&2
