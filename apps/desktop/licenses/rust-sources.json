@@ -7,13 +7,13 @@
     "files": ["defmt-parser-MIT.txt", "defmt-parser-Apache.txt"],
     "source": "https://github.com/knurling-rs/defmt/tree/4a8cdb44891ed57b8ff5a023b6bec7137c48708f"
   },
-  "selectors@0.38.0": {
+  "selectors@0.41.0": {
     "files": ["MPL-2.0-LICENSE.txt"],
     "source": "https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt"
   },
-  "tauri-plugin@2.7.2": {
+  "tauri-plugin@2.8.1": {
     "files": ["tauri-plugin-LICENSE-MIT.txt"],
-    "source": "https://raw.githubusercontent.com/tauri-apps/tauri/59b63ab500da9859f12d8888c3298bc29bba0b92/LICENSE-MIT"
+    "source": "https://raw.githubusercontent.com/tauri-apps/tauri/e8a798648533627cda58889c09ec970a47e56dc8/LICENSE-MIT"
   },
   "webview2-com@0.39.1": {
     "files": ["webview2-com-LICENSE.txt"],
