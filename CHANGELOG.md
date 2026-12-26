@@ -12,6 +12,57 @@
 
 - 退休 `/pvp` 卡牌对决及其房间、聊天、表情包、个人战绩和管理端专属操作，移除对应导航与百科。`/battle`、`/arena`、Arena 多人和历史战报访问继续保留；不随代码升级删除历史数据。
 
+## [Desktop 0.2.0] - 2026-12-07
+
+- 桌面端新增 ChatGPT 订阅连接与文本生成，茶会自动摘要的额外用量需单独确认。选择该连接后使用的 AI 偏好 v6 不能由 0.1.4 读取；回退前请保留原始应用和 WebView 数据，不要重置受保护的偏好。
+- 问卷支持答案 JSON 备份与回导，改善批量填写和覆盖确认；桌面账号页分别诊断项目连接与本机凭据。
+- 网页支持通行密钥登录及多凭据管理，桌面登录可通过浏览器使用；收录「魔法少女日麻回放」与「黑烬黎明：零号协议」Web 包，并更新部分模型目录和操作按钮样式。
+- 沿用 Windows x64 签名更新、公钥和应用标识；桌面作品库没有新增数据库 schema 迁移。Windows 发行者代码签名和部分实机升级验收仍待完成。
+
+[Desktop 0.2.0 发布说明](./docs/references/2026-12-07_084251_Desktop020发布说明.md) · [GitHub Release](https://github.com/RunoreLab/MahoShojo-Generator/releases/tag/desktop-v0.2.0)
+
+## [Desktop 0.1.4] - 2026-11-19
+
+- 优化桌面与网页竞技场的日常模式，增强生活化互动、前情连续性和角色身份一致性。
+- 修复线上可恢复战报的首段内容过早超时，覆盖系统渠道和自带 Key。网页版停止生成后立即恢复操作，服务器仍未确认停止时会在重新生成前提示。
+- 延续 Windows x64 安装和签名更新流程。本次无新增数据库迁移。
+
+[Desktop 0.1.4 发布说明](./docs/references/2026-11-19_131231_Desktop014发布说明.md) · [GitHub Release](https://github.com/RunoreLab/MahoShojo-Generator/releases/tag/desktop-v0.1.4)
+
+## [Desktop 0.1.3] - 2026-11-17
+
+- 修复桌面“我的角色”详情的标签格式崩溃，以及档案馆用户中心窄屏错位。
+- 保持 Web/Desktop 的 Unicode 字符串校验兼容，更新共享依赖、Web 框架、认证与构建链；没有新增数据库 schema 迁移。
+- 线上 Arena 严格排位要求至少一名自有参战角色，适用于 Web 与 Desktop 服务器执行，历史战报保留原有策略兼容。
+
+[Desktop 0.1.3 发布说明](./docs/references/2026-11-17_085000_Desktop013发布说明.md) · [GitHub Release](https://github.com/RunoreLab/MahoShojo-Generator/releases/tag/desktop-v0.1.3)
+
+## [Desktop 0.1.2] - 2026-11-13
+
+- 新增主窗口缩放与双端阅读排版设置，调整数据卡详情和公开库筛选体验。
+- 共源 Arena 与魔法茶会叙事规则，并新增社区预设「恋爱测评」与「存续院收容档案」。真实模型验收边界见[发布说明](./docs/references/2026-11-13_191000_Desktop012发布说明.md)。
+- 系统模型目录加入四款 Step 模型；沿用 Windows x64 桌面发行范围。
+
+[Desktop 0.1.2 发布说明](./docs/references/2026-11-13_191000_Desktop012发布说明.md) · [GitHub Release](https://github.com/RunoreLab/MahoShojo-Generator/releases/tag/desktop-v0.1.2)
+
+## [Desktop 0.1.1] - 2026-10-31
+
+- 修复角色库分页、竞技场历史导入、旧情景卡兼容、模型选择抖动与 Direct 中断提示，并恢复在线房主编辑角色和情景。
+- 详情见[0.1.1 发布说明](./docs/references/2026-10-31_230000_Desktop011发布说明.md)及[GitHub Release](https://github.com/RunoreLab/MahoShojo-Generator/releases/tag/desktop-v0.1.1)。
+
+## [Desktop 0.1.0] - 2026-10-27
+
+首个 Windows x64 桌面正式版，使用独立的 Desktop 版本序列；Web 版本保持 `0.10.0`。
+
+- 提供创作、竞技场、本地数据卡/图片/Web 包与已支持的在线账号功能，具体范围见[桌面客户端指南](https://mahoshojo.colanns.me/encyclopedia/desktop-client)。
+- 设置中可手动检查官方更新，下载、取消与安装前保护由原生侧执行，并验证更新包签名和版本。
+- 随包提供离线第三方许可，改善小屏窗口启动适配。
+- 官网开放统一下载与安装说明，GitHub Release 同时提供安装包、更新签名、校验和、更新清单和构建证明。
+- Beta 用户先备份后手动覆盖安装；旧库首次启动可执行图片库 schema 12 迁移，不能直接用旧 Beta 回退读取。网页本地库与桌面本地库不会自动同步。
+- 首发支持 Windows 11 x64；Windows 发行者代码签名暂缓，Windows 10 22H2 和缺失 WebView2 的实机环境仍需独立验证。
+
+[Desktop 0.1.0 Release](https://github.com/RunoreLab/MahoShojo-Generator/releases/tag/desktop-v0.1.0)
+
 ## [0.10.0] - 2026-09-30
 
 > Web 战报 × Web 包 × 本地库：战报从「一篇文章」变成「一段体验」

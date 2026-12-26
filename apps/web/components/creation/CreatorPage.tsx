@@ -1,5 +1,19 @@
 'use client';
 
+import { CHARACTER_CARD_EXPORTER_LABEL } from '@mahoshojo/ui-web/character-card';
+import { captureCharacterCardExportGuard } from '@/lib/character-card-export';
+import { GeneratedByUserBadge } from '@/components/shared/GeneratedByUserBadge';
+
+import { ResultJsonCopyButton } from '@mahoshojo/ui-web/details-controls';
+import { ScenarioMarkdownPreview } from '@mahoshojo/ui-web/scenario';
+
+import { buildCreatorInputEstimateText } from '@mahoshojo/domain/creator/input-estimate';
+
+import { generationActionClassNames, generationSubmitClassName } from '@mahoshojo/ui-web/generation-actions';
+import { BackHomeLink } from '@mahoshojo/ui-web/shell';
+import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
+import { useUnsavedPageGuard } from '@mahoshojo/ui-web/client';
+import { assertSupportedQuestionnaireAnswerDraft, questionnaireAnswerDraftFingerprint } from '@/lib/questionnaire-draft-shape';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import GeneralCharacterCard from '@/components/GeneralCharacterCard';
 import { useProviderModeCooldown } from '@/lib/cooldown';
@@ -7,32 +21,29 @@ import { quickCheck } from '@/lib/sensitive-word-filter';
 import Link from 'next/link';
 import SaveToCloudButton from '@/components/SaveToCloudButton';
 import QuestionNavigator from '@/components/QuestionNavigator';
+import { BulkAnswerTools, isMobileFormFactor, recommendedSaveModes, SaveJsonButton as SharedSaveJsonButton } from '@mahoshojo/ui-web/details-controls';
+import { ImagePreviewModal } from '@mahoshojo/ui-web/modal';
 import { useAppRouterAdapter } from '@/lib/app-router-adapter';
+import { DETAILS_PREFERENCES_STORAGE_KEY } from '@/lib/settings/page-preferences';
 import BattleDataModal from '@/components/BattleDataModal';
 import DataCardDetailsModal from '@/components/DataCardDetailsModal';
 import {
-  buildQuestionKey,
   buildQuestionnaireAnswerLookup,
   buildQuestionnaireFlow,
   collectStoredQuestionnaireAnswerItems,
   compactQuestionnaireAnswerItems,
-  formatQuestionnaireAnswers,
   normalizeQuestionnaireDefinition,
-  parseQuestionnaireDataCardPayload,
   normalizeUserAnswers,
   resolveQuestionnaireAnswerTarget,
   resolveQuestionnaireReferences,
   type QuestionnaireAnswerItem,
   type QuestionnaireAnswerMatchTarget,
-  type QuestionnaireDefinition,
   type QuestionnairePresetEntry,
-  type QuestionnaireQuestion,
   type StoredQuestionnaireAnswerItem,
 } from '@/lib/questionnaires';
 import { persistArrestedBackup, type ArrestedBackupDraftItem, type ArrestedBackupTriggerSource } from '@/lib/arrested-backup';
 import { type UserAIProviderConfig } from '@/components/AiProviderSelector';
 import AiReasoningPanel from '@/components/ai/AiReasoningPanel';
-import { parseBulkQuestionnaireAnswers } from '@/lib/questionnaire-bulk-parser';
 import { ErrorMessage } from '@/components/ErrorMessage';
 import { EncyclopediaLinks } from '@/components/encyclopedia/EncyclopediaLinks';
 import { type GenerationMode } from '@/components/shared/GenerationModeSwitcher';
@@ -45,7 +56,6 @@ import { AI_META_REQUEST_HEADER, AI_META_REQUEST_VALUE, readJsonWithAiMeta } fro
 import { formatHttpErrorMessage } from '@/lib/client/httpError';
 import { downloadBlob } from '@/lib/client/blobUrl';
 import { getAnswerLimitInfo, isAnswerOverLimit, QUESTIONNAIRE_NATIVE_MAX_ANSWER_CHARS } from '@/lib/questionnaire-limits';
-import { authStorage } from '@/lib/auth';
 import { useGenerationApiIntentLatch } from '@/lib/use-generation-api-intent-latch';
 import { buildCustomProviderRequestPayload } from '@/lib/ai/custom-provider';
 import { mapDataCardSourceMeta } from '@/lib/data-card-read-mappers';
@@ -54,18 +64,27 @@ import {
   QuestionnaireQuestionPanel,
 } from '@/components/questionnaire/QuestionnaireQuestionPanel';
 import { QuestionnaireAnswerExportPanel } from '@/components/questionnaire/QuestionnaireAnswerExportPanel';
+import {
+  buildQuestionnaireAnswerExportText,
+  collectQuestionnaireAnswerExportItems,
+} from '@mahoshojo/domain/questionnaire-answer-export';
 import { CharacterPortraitAssetPanel } from '@/components/shared/CharacterPortraitAssetPanel';
 import { CollapsibleSection } from '@/components/shared/CollapsibleSection';
-import { TemplateSelector } from '@/components/creator/TemplateSelector';
-import { FreeformBriefPanel } from '@/components/creator/FreeformBriefPanel';
-import { BuildRulePicker } from '@/components/creator/BuildRulePicker';
-import { BuildRulePanel } from '@/components/creator/BuildRulePanel';
-import { BuildSummaryPanel } from '@/components/creator/BuildSummaryPanel';
+import Footer from '@/components/Footer';
+import {
+  BuildRulePanel,
+  BuildRulePicker,
+  BuildSummaryPanel,
+  CreatorQuestionnaireSidebarPanel,
+  CreatorResultStageContent,
+  CreatorResultPreferences,
+  CreatorResultFollowUp,
+  CreatorStructuredResultCard,
+  CreatorWorkbenchPage,
+  FreeformBriefPanel,
+  TemplateSelector,
+} from '@mahoshojo/ui-web/creator';
 import { CreatorAdvancedSidebarPanel } from '@/components/creator/CreatorAdvancedSidebarPanel';
-import { CreatorQuestionnaireSidebarPanel } from '@/components/creator/CreatorQuestionnaireSidebarPanel';
-import { CreatorResultStageContent } from '@/components/creator/CreatorResultStageContent';
-import { CreatorStructuredResultCard } from '@/components/creator/CreatorStructuredResultCard';
-import { CreatorWorkbenchPage } from '@/components/creator/CreatorWorkbenchPage';
 import { MarkdownBlock } from '@/components/MarkdownBlock';
 import { CREATOR_PAGE_COPY } from '@/lib/creator/page-copy';
 import {
@@ -103,29 +122,30 @@ import {
   type StructuredCreatorTemplateId,
 } from '@/lib/creator/result-follow-up';
 import { buildCreatorStreamCardFromMarkdown, finalizeCreatorStreamCard } from '@/lib/creator/stream-result';
+import { buildWebCreatorGenerationRequestBody } from '@/lib/creator/request-body';
+import {
+  applyQuestionnaireSelection,
+  buildQuestionnaireContextItems,
+  buildQuestionnaireSelectionLoreText,
+  createStoredQuestionnaireSelectionNormalizer,
+  ensureQuestionnaireSelectionId,
+  isQuestionnaireSelectionNativeAllowed,
+  reconcileQuestionnaireSelectionsForSingleMode,
+  remapAnswersToQuestionnaireChange,
+  removeQuestionnaireSelection,
+  resolveQuestionnaireCardSelection,
+  setQuestionnaireSelectionLore,
+  type QuestionnaireContextItem,
+  type QuestionnaireSelection,
+} from '@mahoshojo/domain/questionnaire-selection';
+
 import type { AIReasoningEnvelope } from '@/types/ai-reasoning';
 import type { CharacterCardPortraitAsset } from '@/types/visual-asset';
 
-type QuestionnaireSelectionSource = 'preset' | 'upload' | 'database';
-
-type QuestionnaireSelection = {
-  source: QuestionnaireSelectionSource;
-  questionnaire: QuestionnaireDefinition;
-  dataCardId?: string;
-  dataCardName?: string;
-  dataCardAuthor?: string;
-  selectionId?: string;
-  useLore?: boolean;
-};
-
-type QuestionnaireContextItem = {
-  key: string;
-  questionnaireId: string;
-  questionnaireScopeId: string;
-  questionnaireTitle: string;
-  indexInQuestionnaire: number;
-  question: QuestionnaireQuestion;
-};
+const normalizeStoredSelection = createStoredQuestionnaireSelectionNormalizer({
+  fallbackKind: 'magical-girl',
+  normalize: (value, fallback) => normalizeQuestionnaireDefinition(value, fallback),
+});
 
 type JsonSaveMode = 'download' | 'text';
 type ImageSaveMode = 'download' | 'modal';
@@ -209,90 +229,31 @@ interface SaveJsonButtonProps {
 }
 
 const SaveJsonButton: React.FC<SaveJsonButtonProps> = ({ template, data, mode, recommendedMode }) => {
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'success' | 'error'>('idle');
-  const jsonPayload = useMemo(() => JSON.stringify(data, null, 2), [data]);
   const followUp = useMemo(
     () => getStructuredCreatorResultFollowUp(template, data),
     [template, data]
   );
 
-  const downloadJson = () => {
-    const blob = new Blob([jsonPayload], { type: 'application/json' });
-    downloadBlob(blob, followUp.downloadFileName);
-    setCopyStatus('idle');
-  };
-
-  const handleCopy = async () => {
-    try {
-      if (!navigator.clipboard) {
-        throw new Error('clipboard-not-available');
-      }
-      await navigator.clipboard.writeText(jsonPayload);
-      setCopyStatus('success');
-      setTimeout(() => setCopyStatus('idle'), 2000);
-    } catch (err) {
-      console.error('复制 JSON 失败：', err);
-      setCopyStatus('error');
-      setTimeout(() => setCopyStatus('idle'), 2500);
-    }
-  };
-
-  const statusMessage = copyStatus === 'success'
-    ? '✅ JSON 已复制到剪贴板'
-    : copyStatus === 'error'
-      ? '⚠️ 复制失败，请手动长按选择'
-      : recommendedMode === 'text'
-        ? '建议复制后在本地粘贴到新文件中'
-        : '若无法下载，可改用复制模式';
-
-  if (mode === 'download') {
-    return (
-      <div className="flex-1 min-w-[260px] text-left">
-        <p className="text-xs text-gray-500 mb-2 text-center">
-          {recommendedMode === 'download'
-            ? '推荐：直接下载 JSON 文件，适合桌面端或支持下载的浏览器'
-            : '实验功能：部分移动端浏览器也支持直接下载，如失败请切换到复制模式'}
-        </p>
-        <button onClick={downloadJson} className="generate-button w-full">
-          {recommendedMode === 'download' ? followUp.downloadButtonText : '🧪 尝试直接下载 JSON'}
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex-1 min-w-[260px] text-left">
-      <div className="mb-3 rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-800">
-        <p className="font-semibold mb-1">复制模式</p>
-        <p>复制下方全部内容，并将其粘贴到文本文件中保存为 <code className="bg-yellow-100 px-1 rounded">.json</code>。</p>
-        <p className="mt-1">也可粘贴到竞技场的文本输入框继续使用。</p>
-      </div>
-      <div className="flex items-center justify-between mb-2 gap-2">
-        <span className="text-xs text-gray-500">{statusMessage}</span>
-        <button
-          onClick={handleCopy}
-          className="rounded-md border border-indigo-200 bg-white px-3 py-1 text-xs font-medium text-indigo-600 hover:border-indigo-400 hover:text-indigo-700"
-          type="button"
-        >
-          复制 JSON
-        </button>
-      </div>
-      <textarea
-        value={jsonPayload}
-        readOnly
-        className="w-full h-64 p-3 border rounded-lg text-xs font-mono bg-gray-50 text-gray-900"
-        onClick={(e) => (e.target as HTMLTextAreaElement).select()}
-      />
-      <p className="text-xs text-gray-400 mt-2 text-center">点击文本框可全选内容</p>
-    </div>
+    <SharedSaveJsonButton
+      data={data}
+      mode={mode}
+      recommendedMode={recommendedMode}
+      resolveFileName={() => followUp.downloadFileName}
+      downloadLabel={followUp.downloadButtonText}
+    />
   );
 };
 
 const LOCAL_STORAGE_KEY = 'magicalGirlAnswersDraft'; // 定义本地存储的键
-const DETAILS_PREFERENCE_KEY = 'mahoshojo.details.preferences.v1';
+// 与 DetailsPage 同一个偏好键（创作工作台共享设定页偏好面）；
+// 唯一来源在 `lib/settings/page-preferences`。
+const DETAILS_PREFERENCE_KEY = DETAILS_PREFERENCES_STORAGE_KEY;
 
 export const CreatorPage: React.FC = () => {
   const generationApiIntentLatch = useGenerationApiIntentLatch();
+  const resultSectionRef = useRef<HTMLDivElement | null>(null);
+  const beginResultNavigation = useGeneratedResultAutoScroll(resultSectionRef);
   const router = useAppRouterAdapter();
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [selectedQuestionnaires, setSelectedQuestionnaires] = useState<QuestionnaireSelection[]>([]);
@@ -307,6 +268,11 @@ export const CreatorPage: React.FC = () => {
   const [pasteQuestionnaireError, setPasteQuestionnaireError] = useState<string | null>(null);
   const [draftRestoreReady, setDraftRestoreReady] = useState(false);
   const draftRestoredRef = useRef(false);
+  const draftStorageBlocked = useRef(false);
+  const unsavedAnswers = useRef(false);
+  const savedAnswersBaseline = useRef(questionnaireAnswerDraftFingerprint({}));
+  const unpersistedResult = useRef(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const previousQuestionTargetsRef = useRef<QuestionnaireAnswerMatchTarget[] | null>(null);
   const previousQuestionTargetSignatureRef = useRef<string | null>(null);
   const currentQuestionKeyRef = useRef<string | null>(null);
@@ -344,7 +310,6 @@ export const CreatorPage: React.FC = () => {
     systemDurationMs: 60000,
     customDurationMs: 3000,
   });
-  const [bulkAnswers, setBulkAnswers] = useState(''); // 用于"一键填充"的textarea
   const [showLanguageSection, setShowLanguageSection] = useState(false); // 控制生成语言区域的折叠状态
   const [showBulkFillSection, setShowBulkFillSection] = useState(false); // 控制一键填充区域的折叠状态
   const [autoSaveTimestamp, setAutoSaveTimestamp] = useState<number | null>(null);
@@ -377,15 +342,21 @@ export const CreatorPage: React.FC = () => {
     () => (primaryBuildRuleId ? tryLoadBuildRulePresetById(primaryBuildRuleId) : null),
     [primaryBuildRuleId]
   );
+  // 失效规则容错（G3-r1）：本机偏好可能引用已移除的规则预设，渲染期先按预设
+  // 存在性过滤再求值，失效项由 reconcileCreatorBuildRuleSelection 效应统一剔除。
+  const evaluableBuildRuleIds = useMemo(
+    () => selectedBuildRuleIds.filter((ruleId) => tryLoadBuildRulePresetById(ruleId) !== null),
+    [selectedBuildRuleIds]
+  );
   const buildRuleRuntimeResults = useMemo(
     () =>
-      selectedBuildRuleIds.map((ruleId) =>
+      evaluableBuildRuleIds.map((ruleId) =>
         evaluateBuildRuleState({
           ruleId,
           inputs: buildRuleInputsById[ruleId] ?? createDefaultBuildRuleInputs(ruleId),
         })
       ),
-    [selectedBuildRuleIds, buildRuleInputsById]
+    [evaluableBuildRuleIds, buildRuleInputsById]
   );
   const primaryBuildRuleRuntimeResult = useMemo(
     () => buildRuleRuntimeResults.find((rule) => rule.ruleId === primaryBuildRuleId) ?? null,
@@ -439,9 +410,8 @@ export const CreatorPage: React.FC = () => {
   // 多语言支持
   const [languages, setLanguages] = useState<{ code: string; name: string }[]>([]);
   const [selectedLanguage, setSelectedLanguage] = useState('zh-CN');
-  const recommendedImageMode: ImageSaveMode = deviceType === 'mobile' ? 'modal' : 'download';
-  const recommendedJsonMode: JsonSaveMode = deviceType === 'mobile' ? 'text' : 'download';
-  const preferenceButtonClass = (active: boolean) => `flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition ${active ? 'border-indigo-500 bg-indigo-50 text-indigo-700 shadow-sm' : 'border-slate-200 text-slate-600 hover:border-indigo-300 hover:text-indigo-600'}`;
+  const recommendedImageMode: ImageSaveMode = recommendedSaveModes(deviceType === 'mobile').imageSaveMode;
+  const recommendedJsonMode: JsonSaveMode = recommendedSaveModes(deviceType === 'mobile').jsonSaveMode;
   const clearTransitionTimers = useCallback(() => {
     if (transitionTimerRef.current) {
       clearTimeout(transitionTimerRef.current);
@@ -459,35 +429,15 @@ export const CreatorPage: React.FC = () => {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   }, []);
   const ensureSelectionId = useCallback(
-    (selection: QuestionnaireSelection, used: Set<string>) => {
-      const base = selection.questionnaire.id || 'questionnaire';
-      let nextId = typeof selection.selectionId === 'string' ? selection.selectionId.trim() : '';
-      if (!nextId) {
-        nextId = used.has(base) ? `${base}::${createSelectionSuffix()}` : base;
-      } else if (used.has(nextId)) {
-        nextId = `${base}::${createSelectionSuffix()}`;
-      }
-      used.add(nextId);
-      return { ...selection, selectionId: nextId };
-    },
+    (selection: QuestionnaireSelection, used: Set<string>) =>
+      ensureQuestionnaireSelectionId(selection, used, createSelectionSuffix),
     [createSelectionSuffix]
   );
 
-  const questionnaireItems = useMemo<QuestionnaireContextItem[]>(() => {
-    return selectedQuestionnaires.flatMap((selection) =>
-      selection.questionnaire.questions.map((question, index) => {
-        const questionnaireScopeId = selection.selectionId ?? selection.questionnaire.id;
-        return {
-          key: buildQuestionKey(questionnaireScopeId, question.id, index),
-          questionnaireId: selection.questionnaire.id,
-          questionnaireScopeId,
-          questionnaireTitle: selection.questionnaire.title,
-          indexInQuestionnaire: index,
-          question,
-        };
-      })
-    );
-  }, [selectedQuestionnaires]);
+  const questionnaireItems = useMemo<QuestionnaireContextItem[]>(
+    () => buildQuestionnaireContextItems(selectedQuestionnaires),
+    [selectedQuestionnaires]
+  );
 
   const resolvedQuestionItems = useMemo(
     () => resolveQuestionnaireReferences(questionnaireItems),
@@ -525,6 +475,11 @@ export const CreatorPage: React.FC = () => {
     flow: mergedQuestions,
     indexByKey: mergedQuestionIndexByKey,
   } = useMemo(() => getQuestionnaireFlow(answersByKey), [answersByKey, getQuestionnaireFlow]);
+
+  const visibleQuestionTargets = useMemo(
+    () => mergedQuestions.map((item) => questionAnswerLookup.byKey.get(item.key)!),
+    [mergedQuestions, questionAnswerLookup],
+  );
 
   const answerItems = useMemo<QuestionnaireAnswerItem[]>(() => {
     const items: QuestionnaireAnswerItem[] = [];
@@ -565,34 +520,28 @@ export const CreatorPage: React.FC = () => {
   const overLimitItems = useMemo(() => buildOverLimitItems(answersByKey), [answersByKey, buildOverLimitItems]);
   const hasOverLimitAnswer = overLimitItems.length > 0;
 
-  const isQuestionnaireNativeAllowed = useMemo(() => {
-    if (selectedQuestionnaires.length === 0) return false;
-    return selectedQuestionnaires.every((selection) => {
-      const hasQuestions = selection.questionnaire.questions.length > 0;
-      const hasLore = Boolean(selection.questionnaire.loreMarkdown?.trim());
-      const usesLore = hasLore && selection.useLore !== false;
-      if (!hasQuestions && !usesLore) return true;
-      return selection.questionnaire.nativeAllowed === true;
-    });
-  }, [selectedQuestionnaires]);
+  const isQuestionnaireNativeAllowed = useMemo(
+    () => isQuestionnaireSelectionNativeAllowed(selectedQuestionnaires),
+    [selectedQuestionnaires]
+  );
 
-  const questionnaireLoreText = useMemo(() => {
-    const blocks = selectedQuestionnaires
-      .filter((selection) => selection.useLore !== false)
-      .map((selection) => ({
-        title: selection.questionnaire.title,
-        lore: selection.questionnaire.loreMarkdown?.trim() ?? '',
-      }))
-      .filter((item) => Boolean(item.lore))
-      .map((item) => `【设定来源：${item.title}】\n${item.lore}`);
-    return blocks.length > 0 ? blocks.join('\n\n') : '';
-  }, [selectedQuestionnaires]);
+  const questionnaireLoreText = useMemo(
+    () => buildQuestionnaireSelectionLoreText(selectedQuestionnaires),
+    [selectedQuestionnaires]
+  );
 
-  const tokenEstimateText = useMemo(() => {
-    const answerText = formatQuestionnaireAnswers(answerItems);
-    if (questionnaireLoreText && answerText) return `${questionnaireLoreText}\n\n${answerText}`;
-    return questionnaireLoreText || answerText;
-  }, [answerItems, questionnaireLoreText]);
+  const tokenEstimateText = useMemo(() => buildCreatorInputEstimateText({
+    template: creatorTemplate,
+    freeformBrief,
+    questionnaires: selectedQuestionnaires.map((selection) => ({
+      questionnaireId: selection.questionnaire.id,
+      title: selection.questionnaire.title,
+    })),
+    questionnaireAnswers: answerItems,
+    buildRules: buildRuleRuntimeResults,
+    primaryRuleId: primaryBuildRuleId,
+  }, questionnaireLoreText), [creatorTemplate, freeformBrief, selectedQuestionnaires,
+    answerItems, buildRuleRuntimeResults, primaryBuildRuleId, questionnaireLoreText]);
 
   const shouldDisableRemove = selectedQuestionnaires.length <= 1;
 
@@ -786,12 +735,11 @@ export const CreatorPage: React.FC = () => {
 
   useEffect(() => {
     if (typeof navigator === 'undefined') return;
-    const userAgent = navigator.userAgent.toLowerCase();
-    const isMobileDevice = /mobile|android|iphone|ipad|ipod|blackberry|iemobile|opera mini/.test(userAgent);
+    const isMobileDevice = isMobileFormFactor();
     const detectedType: DeviceType = isMobileDevice ? 'mobile' : 'desktop';
     setDeviceType(detectedType);
-    const defaultImageMode: ImageSaveMode = isMobileDevice ? 'modal' : 'download';
-    const defaultJsonMode: JsonSaveMode = isMobileDevice ? 'text' : 'download';
+    const defaultImageMode: ImageSaveMode = recommendedSaveModes(isMobileDevice).imageSaveMode;
+    const defaultJsonMode: JsonSaveMode = recommendedSaveModes(isMobileDevice).jsonSaveMode;
 
     try {
       const saved = window.localStorage.getItem(DETAILS_PREFERENCE_KEY);
@@ -841,37 +789,8 @@ export const CreatorPage: React.FC = () => {
       if (Array.isArray(parsed?.questionnaireSelections)) {
         const usedSelectionIds = new Set<string>();
         const restored = (parsed.questionnaireSelections as unknown[])
-          .map((raw): QuestionnaireSelection | null => {
-            if (!raw || typeof raw !== 'object') return null;
-            const rawRecord = raw as Record<string, unknown>;
-            const source: QuestionnaireSelectionSource =
-              rawRecord.source === 'upload' || rawRecord.source === 'database' || rawRecord.source === 'preset'
-                ? rawRecord.source
-                : 'preset';
-            const rawQuestionnaire = rawRecord.questionnaire as { id?: unknown; title?: unknown; nativeAllowed?: unknown } | null;
-            const fallbackNativeAllowed = source === 'preset'
-              ? (typeof rawQuestionnaire?.nativeAllowed === 'boolean' ? rawQuestionnaire.nativeAllowed : true)
-              : source === 'upload'
-                ? false
-                : (typeof rawQuestionnaire?.nativeAllowed === 'boolean' ? rawQuestionnaire.nativeAllowed : false);
-            const normalized = normalizeQuestionnaireDefinition(rawRecord.questionnaire, {
-              fallbackKind: 'magical-girl',
-              fallbackId: typeof rawQuestionnaire?.id === 'string' ? rawQuestionnaire.id : 'magical-girl-custom',
-              fallbackTitle: typeof rawQuestionnaire?.title === 'string' ? rawQuestionnaire.title : '未命名问卷',
-              nativeAllowed: fallbackNativeAllowed,
-            });
-            if (!normalized) return null;
-            if (source === 'database' && normalized.nativeAllowed == null) normalized.nativeAllowed = false;
-            return {
-              source,
-              questionnaire: normalized,
-              dataCardId: typeof rawRecord.dataCardId === 'string' ? rawRecord.dataCardId : undefined,
-              dataCardName: typeof rawRecord.dataCardName === 'string' ? rawRecord.dataCardName : undefined,
-              dataCardAuthor: typeof rawRecord.dataCardAuthor === 'string' ? rawRecord.dataCardAuthor : undefined,
-              selectionId: typeof rawRecord.selectionId === 'string' ? rawRecord.selectionId : undefined,
-              useLore: typeof rawRecord.useLore === 'boolean' ? rawRecord.useLore : undefined,
-            } satisfies QuestionnaireSelection;
-          })
+          .map((raw): QuestionnaireSelection | null =>
+            normalizeStoredSelection(raw))
           .filter((item): item is QuestionnaireSelection => Boolean(item))
           .map((item) => ensureSelectionId(item, usedSelectionIds));
         if (restored.length > 0) {
@@ -933,20 +852,8 @@ export const CreatorPage: React.FC = () => {
 
   useEffect(() => {
     if (allowMultipleQuestionnaires) return;
-    if (selectedQuestionnaires.length <= 1) return;
-
-    const firstAnswerableIndex = selectedQuestionnaires.findIndex((selection) => selection.questionnaire.questions.length > 0);
-    if (firstAnswerableIndex < 0) return;
-
-    const hasExtraAnswerable = selectedQuestionnaires.some(
-      (selection, index) => index !== firstAnswerableIndex && selection.questionnaire.questions.length > 0
-    );
-    if (!hasExtraAnswerable) return;
-
-    const nextSelections = selectedQuestionnaires.filter(
-      (selection, index) => selection.questionnaire.questions.length === 0 || index === firstAnswerableIndex
-    );
-
+    const nextSelections = reconcileQuestionnaireSelectionsForSingleMode(selectedQuestionnaires);
+    if (!nextSelections) return;
     setSelectedQuestionnaires(nextSelections);
     setCurrentQuestionIndex(0);
   }, [allowMultipleQuestionnaires, selectedQuestionnaires]);
@@ -1118,53 +1025,46 @@ export const CreatorPage: React.FC = () => {
       return;
     }
 
-    setAnswersByKey((prev) => {
-      const previousEntries = collectStoredQuestionnaireAnswerItems(previousTargets, prev);
-      if (previousEntries.length === 0) return {};
-
-      const nextAnswers: Record<string, string> = {};
-      previousEntries.forEach((entry, index) => {
-        const target = resolveQuestionnaireAnswerTarget(
-          questionAnswerLookup,
-          { ...entry, index },
-          { allowIndexFallback: false }
-        );
-        if (!target) return;
-        nextAnswers[target.key] = entry.answer;
-      });
-      return nextAnswers;
-    });
+    setAnswersByKey((prev) =>
+      remapAnswersToQuestionnaireChange({
+        previousTargets,
+        answersByKey: prev,
+        lookup: questionAnswerLookup,
+      }),
+    );
   }, [allQuestionTargets, questionAnswerLookup, questionTargetSignature]);
 
-  const applySelection = (selection: QuestionnaireSelection) => {
-    const hasQuestions = selection.questionnaire.questions.length > 0;
-    const hasLore = Boolean(selection.questionnaire.loreMarkdown?.trim());
-    const isLoreOnly = !hasQuestions && hasLore;
+  // 预设加载竞态防护（G3-r1-r1，与 Desktop 同口径）：按用户操作意图而非
+  // 单纯按网络请求次序处理——
+  // - 单选替换 latest-wins：新的预设请求作废上一个未决请求；
+  // - 多选追加保留意图：并发的预设请求各自生效、追加到最新选择集；
+  // - 清空存档/恢复默认问卷/模板切换、以及单选下改选其它来源问卷，都让
+  //   发起时语境失效（世代推进+中止），迟到的响应不得再写入选择集。
+  const creatorTemplateRef = useRef(creatorTemplate);
+  creatorTemplateRef.current = creatorTemplate;
+  const allowMultipleRef = useRef(allowMultipleQuestionnaires);
+  allowMultipleRef.current = allowMultipleQuestionnaires;
+  const presetLoadGenerationRef = useRef(0);
+  const presetLoadControllersRef = useRef<Set<AbortController>>(new Set());
+  const presetLoadEpochRef = useRef(0);
+  const invalidatePresetLoads = () => {
+    presetLoadEpochRef.current += 1;
+    presetLoadControllersRef.current.forEach((controller) => controller.abort());
+    presetLoadControllersRef.current.clear();
+  };
+  const changeCreatorTemplate = (next: CreatorTemplateId) => {
+    if (next !== creatorTemplateRef.current) invalidatePresetLoads();
+    setCreatorTemplate(next);
+  };
 
-    setSelectedQuestionnaires((prev) => {
-      const usedSelectionIds = new Set<string>();
-      prev.forEach((item) => {
-        const existingId = item.selectionId || item.questionnaire.id;
-        if (existingId) usedSelectionIds.add(existingId);
-      });
-
-      const normalizedSelection = ensureSelectionId(selection, usedSelectionIds);
-
-      if (allowMultipleQuestionnaires) {
-        return [...prev, normalizedSelection];
-      }
-
-      if (hasQuestions) {
-        const preservedLoreOnly = prev.filter((item) => item.questionnaire.questions.length === 0);
-        return [normalizedSelection, ...preservedLoreOnly];
-      }
-
-      if (isLoreOnly && prev.length > 0) {
-        return [...prev, normalizedSelection];
-      }
-
-      return [normalizedSelection];
-    });
+  const applySelection = (selection: QuestionnaireSelection, options?: { presetRequest?: boolean }) => {
+    if (!options?.presetRequest && !allowMultipleRef.current) invalidatePresetLoads();
+    setSelectedQuestionnaires((prev) =>
+      applyQuestionnaireSelection(prev, selection, {
+        allowMultiple: allowMultipleRef.current,
+        createSuffix: createSelectionSuffix,
+      }),
+    );
     setPasteQuestionnaireError(null);
     setPasteQuestionnaireText('');
     setShowPasteImport(false);
@@ -1175,15 +1075,11 @@ export const CreatorPage: React.FC = () => {
   const handleRemoveSelection = (selectionId: string) => {
     clearTransitionTimers();
     setIsTransitioning(false);
-    setSelectedQuestionnaires((prev) => prev.filter((item) => (item.selectionId ?? item.questionnaire.id) !== selectionId));
+    setSelectedQuestionnaires((prev) => removeQuestionnaireSelection(prev, selectionId));
   };
 
   const handleToggleSelectionLore = (selectionId: string, enabled: boolean) => {
-    setSelectedQuestionnaires((prev) => prev.map((item) => {
-      const id = item.selectionId ?? item.questionnaire.id;
-      if (id !== selectionId) return item;
-      return { ...item, useLore: enabled };
-    }));
+    setSelectedQuestionnaires((prev) => setQuestionnaireSelectionLore(prev, selectionId, enabled));
   };
 
   const handleOpenQuestionnaireDetails = useCallback((selection: QuestionnaireSelection) => {
@@ -1210,17 +1106,16 @@ export const CreatorPage: React.FC = () => {
 
   const handleSelectQuestionnaireCard = (card: any) => {
     try {
-      const rawData = parseQuestionnaireDataCardPayload(card);
+      const source = card?._storageLocation === 'local' || card?._storageLocation === 'cache' ? 'upload' : 'database';
       const cardSourceMeta = mapDataCardSourceMeta(card);
-      const normalized = normalizeQuestionnaireDefinition(rawData, {
+      const normalized = resolveQuestionnaireCardSelection(card, source, (rawData) => ({
         fallbackKind: questionnaireFallbackKind,
         fallbackId: typeof rawData?.id === 'string' ? rawData.id : `${questionnaireFallbackKind}-card-${card?.id ?? ''}`,
         fallbackTitle: typeof rawData?.title === 'string' ? rawData.title : card?.name || '未命名问卷',
-        nativeAllowed: typeof rawData?.nativeAllowed === 'boolean' ? rawData.nativeAllowed : false,
-      });
+      }));
       if (!normalized) throw new Error('问卷数据卡解析失败');
       applySelection({
-        source: 'database',
+        source,
         questionnaire: normalized,
         ...cardSourceMeta,
       });
@@ -1228,6 +1123,7 @@ export const CreatorPage: React.FC = () => {
       setShowQuestionnairePicker(false);
     } catch (error) {
       setQuestionnairePickerError(error instanceof Error ? error.message : '解析问卷失败');
+      return false;
     }
   };
 
@@ -1279,13 +1175,30 @@ export const CreatorPage: React.FC = () => {
     }
   };
 
+  // 预设手动加载按模式分流：单选下发新请求即作废旧请求（latest-wins）；
+  // 多选下各请求互不取消，完成时各自追加。失效判定=中止信号 ∪ 世代
+  // （清空/重置/切模板推进）∪ 单选下已有更新的预设请求 ∪ 模板已切换。
   const handleAddPreset = async (presetId: string) => {
     const preset = visiblePresetEntries.find((item) => item.id === presetId);
     if (!preset) return;
+    if (!allowMultipleRef.current) {
+      presetLoadControllersRef.current.forEach((controller) => controller.abort());
+      presetLoadControllersRef.current.clear();
+    }
+    const epochAtRequest = presetLoadEpochRef.current;
+    const generation = ++presetLoadGenerationRef.current;
+    const controller = new AbortController();
+    presetLoadControllersRef.current.add(controller);
+    const templateAtRequest = creatorTemplate;
+    const isStale = () => controller.signal.aborted
+      || presetLoadEpochRef.current !== epochAtRequest
+      || (!allowMultipleRef.current && generation !== presetLoadGenerationRef.current)
+      || creatorTemplateRef.current !== templateAtRequest;
     try {
-      const response = await fetch(preset.path);
+      const response = await fetch(preset.path, { signal: controller.signal });
       if (!response.ok) throw new Error('加载预设问卷失败');
       const data = await response.json();
+      if (isStale()) return;
       const nativeAllowed = typeof (data as any)?.nativeAllowed === 'boolean' ? Boolean((data as any).nativeAllowed) : true;
       const normalized = normalizeQuestionnaireDefinition(data, {
         fallbackId: preset.id,
@@ -1294,9 +1207,12 @@ export const CreatorPage: React.FC = () => {
         nativeAllowed,
       });
       if (!normalized) throw new Error('预设问卷解析失败');
-      applySelection({ source: 'preset', questionnaire: normalized });
+      applySelection({ source: 'preset', questionnaire: normalized }, { presetRequest: true });
     } catch (error) {
+      if (isStale()) return;
       setError(error instanceof Error ? error.message : '加载预设问卷失败');
+    } finally {
+      presetLoadControllersRef.current.delete(controller);
     }
   };
 
@@ -1308,8 +1224,9 @@ export const CreatorPage: React.FC = () => {
 
     try {
       const savedDraft = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (!savedDraft) return;
+      if (savedDraft === null) return;
       const parsed = JSON.parse(savedDraft);
+      assertSupportedQuestionnaireAnswerDraft(parsed, allQuestionTargets);
       const nextAnswers: Record<string, string> = {};
       const applyStoredEntry = (entry: StoredQuestionnaireAnswerItem, index: number, allowIndexFallback: boolean) => {
         const answer = typeof entry.answer === 'string' ? entry.answer : '';
@@ -1400,6 +1317,7 @@ export const CreatorPage: React.FC = () => {
         }
       }
 
+      savedAnswersBaseline.current = questionnaireAnswerDraftFingerprint(nextAnswers);
       if (Object.keys(nextAnswers).length > 0) {
         setAnswersByKey((prev) => ({ ...prev, ...nextAnswers }));
         const firstKey = mergedQuestions[0]?.key;
@@ -1408,6 +1326,8 @@ export const CreatorPage: React.FC = () => {
       }
     } catch (e) {
       console.error("Failed to load answers from localStorage", e);
+      draftStorageBlocked.current = true;
+      setDraftError('旧问卷存档无法读取，原数据已保留。可以继续填写和生成；本次内容暂不自动保存，请及时导出备份。');
     } finally {
       setDraftRestoreReady(true);
     }
@@ -1415,6 +1335,10 @@ export const CreatorPage: React.FC = () => {
 
   useEffect(() => {
     if (!draftRestoreReady || allQuestionTargets.length === 0) return;
+    if (draftStorageBlocked.current) {
+      unsavedAnswers.current = questionnaireAnswerDraftFingerprint(answersByKey) !== savedAnswersBaseline.current;
+      return;
+    }
     try {
       const answerEntries = collectStoredQuestionnaireAnswerItems(allQuestionTargets, answersByKey);
       if (answerEntries.length > 0) {
@@ -1424,8 +1348,14 @@ export const CreatorPage: React.FC = () => {
       } else {
         localStorage.removeItem(LOCAL_STORAGE_KEY);
       }
+      savedAnswersBaseline.current = questionnaireAnswerDraftFingerprint(answersByKey);
+      unsavedAnswers.current = false;
+      setDraftError(null);
     } catch (e) {
       console.error("Failed to save answers to localStorage", e);
+      unsavedAnswers.current = questionnaireAnswerDraftFingerprint(answersByKey) !== savedAnswersBaseline.current;
+      setAutoSaveTimestamp(null);
+      setDraftError('问卷存档写入失败，当前内容仅保留在本页，请及时导出备份。');
     }
   }, [allQuestionTargets, answersByKey, draftRestoreReady]);
 
@@ -1641,103 +1571,58 @@ export const CreatorPage: React.FC = () => {
     return false;
   };
 
+  const hasDraftResult = magicalGirlDetails !== null || streamedGeneralCard !== null || Boolean(streamingMarkdown);
+  useEffect(() => {
+    if (!hasDraftResult) unpersistedResult.current = false;
+    else if (draftStorageBlocked.current || draftError !== null) unpersistedResult.current = true;
+  }, [hasDraftResult, draftError]);
+  useUnsavedPageGuard(() => unsavedAnswers.current || unpersistedResult.current || ((draftStorageBlocked.current || draftError !== null)
+    && (hasDraftResult || Boolean(freeformBrief.trim()))));
+
   const handleClearDraft = () => {
-    if (window.confirm('确定要清空所有已保存的问卷答案吗？此操作不可撤销。')) {
-      localStorage.removeItem(LOCAL_STORAGE_KEY);
-      setAnswersByKey({});
-      setCurrentAnswer('');
-      setAutoSaveTimestamp(null);
-      alert('存档已清空！');
+    if (!window.confirm(draftStorageBlocked.current ? '确定清空本页填写的问卷答案吗？原有存档会保留，生成结果不会清除。' : '确定要清空所有已保存的问卷答案吗？此操作不可撤销。')) return;
+    invalidatePresetLoads();
+    if (!draftStorageBlocked.current) {
+      try { localStorage.removeItem(LOCAL_STORAGE_KEY); }
+      catch {
+        setDraftError('清空存档失败，当前答案和原存档均已保留。');
+        return;
+      }
+      savedAnswersBaseline.current = questionnaireAnswerDraftFingerprint({});
+      unsavedAnswers.current = false;
+      setDraftError(null);
     }
+    setAnswersByKey({});
+    setCurrentAnswer('');
+    setAutoSaveTimestamp(null);
+    if (!draftStorageBlocked.current) alert('存档已清空！');
   };
 
-  const handleBulkFill = () => {
-    if (allQuestionTargets.length === 0) {
-      setError('⚠️ 当前没有可填充的题目，请先选择问卷。');
-      return;
-    }
-    const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, {
-      expectedCount: allQuestionTargets.length,
-      orderedQuestionIds: allQuestionTargets.map((item) => item.questionId ?? ''),
-      orderedQuestionKeys: allQuestionTargets.map((item) => item.key),
-    });
-
-    if (parsed.entries.length === 0) {
-      setError('⚠️ 未识别到可填充的答案。支持逐行答案、Q/A 格式、编号列表，以及 JSON（数组/含 userAnswers/问卷回答）。');
-      return;
-    }
-
-    const nextAnswers = { ...answersByKey };
-    let appliedCount = 0;
-    let ignoredCount = 0;
-    parsed.entries.forEach(entry => {
-      const hasMetadata = Boolean(
-        entry.key || entry.question || entry.questionId || entry.questionnaireId || entry.questionnaireTitle
-      );
-      const target = hasMetadata
-        ? resolveQuestionnaireAnswerTarget(questionAnswerLookup, entry, { allowIndexFallback: false })
-        : mergedQuestions[entry.index] ?? null;
-      if (!target) {
-        ignoredCount += 1;
-        return;
-      }
-      const trimmed = entry.value.trim();
-      if (!trimmed) {
-        ignoredCount += 1;
-        return;
-      }
-      nextAnswers[target.key] = entry.value;
-      appliedCount += 1;
-    });
+  const applyImportedAnswers = (nextAnswers: Record<string, string>) => {
     setAnswersByKey(nextAnswers);
     const currentKey = mergedQuestions[currentQuestionIndex]?.key;
     setCurrentAnswer(currentKey ? nextAnswers[currentKey] || '' : '');
     setError(null);
-    const formatLabel = parsed.format === 'qa'
-      ? 'Q/A'
-      : parsed.format === 'json'
-        ? 'JSON'
-        : parsed.format === 'paragraphs'
-          ? '段落'
-          : '逐行';
-    alert(`成功填充了 ${appliedCount} 个答案（识别格式：${formatLabel}${ignoredCount > 0 ? `，忽略了 ${ignoredCount} 条无效或超出范围的内容` : ''}）！`);
-    setBulkAnswers('');
   };
 
   const buildAnswerExportText = useCallback(() => {
-    const now = new Date();
-    const answered = mergedQuestions.flatMap((item, index) => {
-      const raw = answersByKey[item.key];
-      const trimmed = typeof raw === 'string' ? raw.trim() : '';
-      if (!trimmed) return [];
-      return [{
-        index,
-        questionnaireTitle: item.questionnaireTitle,
-        question: item.question.question,
-        answer: raw,
-      }];
-    });
-
     const selectedTitles = selectedQuestionnaires
       .map((selection) => selection.questionnaire.title?.trim())
       .filter((title): title is string => Boolean(title));
     const questionnaireLabel = selectedTitles.length > 0 ? selectedTitles.join(' + ') : '';
-
-    const lines: string[] = [];
-    lines.push('【创作问卷答案备份】');
-    lines.push(`导出时间：${now.toLocaleString()}`);
-    lines.push(`已填写：${answered.length} / ${mergedQuestions.length}`);
-    if (questionnaireLabel) lines.push(`问卷：${questionnaireLabel}`);
-    lines.push('');
-
-    answered.forEach((item) => {
-      const title = item.questionnaireTitle ? `（${item.questionnaireTitle}）` : '';
-      lines.push(`Q${item.index + 1}${title}: ${item.question}`);
-      lines.push(`A: ${item.answer}`);
-      lines.push('');
+    return buildQuestionnaireAnswerExportText({
+      title: '创作问卷答案备份',
+      items: collectQuestionnaireAnswerExportItems(
+        mergedQuestions.map((item) => ({
+          key: item.key,
+          question: item.question.question,
+          questionnaireTitle: item.questionnaireTitle,
+        })),
+        answersByKey,
+      ),
+      total: mergedQuestions.length,
+      questionnaireLabel,
     });
-
-    return lines.join('\n').trimEnd();
   }, [answersByKey, mergedQuestions, selectedQuestionnaires]);
 
   const handleSubmit = async (answersSnapshot?: Record<string, string>) => {
@@ -1839,10 +1724,8 @@ export const CreatorPage: React.FC = () => {
         ? '/api/creator/generate-stream?format=sse'
         : '/api/creator/generate';
 
-      const activityHeaders = await authStorage.getActivityHeaders();
       const requestHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
-        ...activityHeaders,
       };
       if (generationMode === 'stream') {
         requestHeaders.Accept = 'text/event-stream';
@@ -1856,39 +1739,21 @@ export const CreatorPage: React.FC = () => {
       }
       const generationIntent = generationApiIntentLatch.tryAcquire();
       if (!generationIntent) return;
+      const revealGeneratedResult = beginResultNavigation(generationIntent, streamController?.signal);
       const response = await generationIntent.dispatch(endpoint, {
         method: 'POST',
         headers: requestHeaders,
-        body: JSON.stringify({
+        body: JSON.stringify(buildWebCreatorGenerationRequestBody({
           template: creatorTemplate,
           freeformBrief,
           answers: finalAnswerItems,
-          questionnaireSelections: selectedQuestionnaires.map((selection) => ({
-            source: selection.source,
-            kind: selection.questionnaire.kind,
-            presetId: selection.source === 'preset' ? selection.questionnaire.id : undefined,
-            dataCardId: selection.source === 'database' ? selection.dataCardId : undefined,
-            useLore: selection.useLore === false ? false : undefined,
-          })),
-          questionnaires: selectedQuestionnaires.map((selection) => ({
-            id: selection.questionnaire.id,
-            title: selection.questionnaire.title,
-            kind: selection.questionnaire.kind,
-            useLore: selection.useLore === false ? false : undefined,
-            loreMarkdown: selection.questionnaire.loreMarkdown ?? undefined,
-            questions: selection.questionnaire.questions.map((question) => ({
-              id: question.id,
-              question: question.question,
-              required: question.required === true,
-              maxLength: question.maxLength ?? null,
-          })),
-        })),
+          selections: selectedQuestionnaires,
           allowNativeSignature: allowNativeSignatureForSubmit,
           language: selectedLanguage,
-          customProvider: customProviderPayload,
           buildRules: buildRuleRequestPayload,
           primaryRuleId: primaryBuildRuleId,
-        }),
+          customProvider: customProviderPayload,
+        })),
         ...(streamController ? { signal: streamController.signal } : {}),
       });
 
@@ -1932,9 +1797,13 @@ export const CreatorPage: React.FC = () => {
           throw new Error('流式控制器初始化失败');
         }
         const { text: markdown, outputSafetyStatus, wasAborted, abortReason } = await readSafeTextAndReasoningStreamFromResponse(response, {
+          onTimeoutNotice: setStreamNotice,
           abortController: controller,
           label: creatorTemplate === 'general-scenario' ? '通用情景卡（流式）' : '通用角色卡（流式）',
-          onText: (text) => setStreamingMarkdown(text),
+          onText: (text) => {
+            setStreamingMarkdown(text);
+            if (text.trim()) revealGeneratedResult();
+          },
           onReasoning: (reasoning) => setStreamingReasoning(reasoning),
           safetyReason: '使用危险符文',
         });
@@ -1993,6 +1862,7 @@ export const CreatorPage: React.FC = () => {
       })) return;
 
       setMagicalGirlDetails(result);
+      revealGeneratedResult();
       setNonStreamReasoning(aiMeta?.aiReasoning ?? null);
       setError(null); // 成功时清除错误
     } catch (error) {
@@ -2049,18 +1919,6 @@ export const CreatorPage: React.FC = () => {
     downloadBlob(blob, `${filenamePrefix}_${sanitizedName}.json`);
   };
 
-  const copyStreamedGeneralCard = async (data: any) => {
-    if (!data) return;
-    try {
-      if (!navigator.clipboard) throw new Error('clipboard-not-available');
-      await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
-      alert(`✅ ${data?.templateId === GENERAL_SCENARIO_TEMPLATE_ID ? '通用情景卡' : '通用角色卡'} JSON 已复制到剪贴板`);
-    } catch (err) {
-      console.error('复制 JSON 失败：', err);
-      alert('⚠️ 复制失败，请手动长按选择 JSON 内容后复制。');
-    }
-  };
-
   const handleStartQuestionnaire = () => {
     setShowIntroduction(false);
   };
@@ -2112,7 +1970,7 @@ export const CreatorPage: React.FC = () => {
     <div className="space-y-4">
       <TemplateSelector
         value={creatorTemplate}
-        onChange={setCreatorTemplate}
+        onChange={changeCreatorTemplate}
       />
       <FreeformBriefPanel
         value={freeformBrief}
@@ -2426,7 +2284,37 @@ export const CreatorPage: React.FC = () => {
         />
       )}
       settings={questionnaireSettingsPanel}
-      answerReview={answerReviewPanel}
+      answerTools={(
+        <BulkAnswerTools
+          variant="app"
+          targets={allQuestionTargets}
+          indexFallbackTargets={visibleQuestionTargets}
+          answersByKey={answersByKey}
+          onApplyAnswers={applyImportedAnswers}
+          onInfo={(message) => alert(message)}
+          onError={(message) => setError('⚠️ ' + message)}
+          onClearDraft={handleClearDraft}
+          open={showBulkFillSection}
+          onOpenChange={setShowBulkFillSection}
+          disabled={submitting || isTransitioning}
+          disabledReason={loading ? '问卷正在加载。' : !draftRestoreReady && allQuestionTargets.length > 0 ? '正在检查本地草稿。' : undefined}
+        />
+      )}
+      answerReview={(
+        <>
+          {answerReviewPanel}
+          <QuestionnaireAnswerExportPanel
+            variant="app"
+            title="生成前备份问卷答案"
+            filenameBase="创作问卷_答案备份"
+            hasContent={answerItems.length > 0}
+            buildContent={buildAnswerExportText}
+            backupTargets={allQuestionTargets}
+            answersByKey={answersByKey}
+            disabled={submitting || isTransitioning || isCooldown}
+          />
+        </>
+      )}
     />
   );
 
@@ -2449,8 +2337,8 @@ export const CreatorPage: React.FC = () => {
         submitting={submitting}
         onChangeGenerationMode={(mode) => {
           setGenerationMode(mode);
-          setCreatorTemplate((currentTemplate) =>
-            normalizeCreatorTemplateForGenerationMode(mode, currentTemplate)
+          changeCreatorTemplate(
+            normalizeCreatorTemplateForGenerationMode(mode, creatorTemplateRef.current)
           );
         }}
         generationHint={
@@ -2458,26 +2346,12 @@ export const CreatorPage: React.FC = () => {
             ? creatorTemplate === 'general-scenario'
               ? '提示：选择流式生成后，将实时输出 Markdown，并生成【通用情景卡】（templateId=通用情景）。标题会优先从 Markdown 标题或“标题：...”字段解析，失败则回退到你的补充说明。'
               : '提示：选择流式生成后，将实时输出 Markdown，并生成【通用角色卡】（templateId=通用角色）。代号/名字会尝试从输出中解析，失败则回退到你的答案或补充说明。'
-            : '提示：非流式生成会返回结构化的魔法少女数据卡（适合保存为模板/用于升华等），但需要等待生成结束一次性返回。'
+            : '提示：非流式生成会在结束后一次性返回结构化角色数据卡。'
         }
         onConfigChange={setUserProviderConfig}
         providerCooldownMode={providerCooldownMode}
         isCooldown={isCooldown}
         otherRemainingTime={otherRemainingTime}
-        showBulkFillSection={showBulkFillSection}
-        onToggleBulkFillSection={() => setShowBulkFillSection(!showBulkFillSection)}
-        bulkAnswers={bulkAnswers}
-        onChangeBulkAnswers={setBulkAnswers}
-        onBulkFill={handleBulkFill}
-        onClearDraft={handleClearDraft}
-      />
-      <QuestionnaireAnswerExportPanel
-        variant="light"
-        title="生成前备份问卷答案"
-        filenameBase="创作问卷_答案备份"
-        hasContent={answerItems.length > 0}
-        buildContent={buildAnswerExportText}
-        disabled={submitting || isTransitioning || isCooldown}
       />
       {streamNotice ? <div className="text-center text-sm text-amber-700">{streamNotice}</div> : null}
       {submitting && generationMode === 'stream' ? (
@@ -2508,6 +2382,7 @@ export const CreatorPage: React.FC = () => {
 
       {questionnaireDetailsCard && (
         <DataCardDetailsModal
+          source={{ kind: 'local', label: '当前问卷副本' }}
           isOpen={showQuestionnaireDetailsModal}
           onClose={() => {
             setShowQuestionnaireDetailsModal(false);
@@ -2525,34 +2400,11 @@ export const CreatorPage: React.FC = () => {
         />
       )}
 
-      {showImageModal && savedImageUrl && (
-        <div
-          className="fixed inset-0 flex items-center justify-center bg-black"
-          style={{ backgroundColor: 'rgba(0, 0, 0, 0.7)', paddingLeft: '2rem', paddingRight: '2rem', zIndex: 1000 }}
-        >
-          <div className="relative max-h-[80vh] w-full max-w-lg overflow-auto rounded-lg bg-white">
-            <div className="sticky top-0 z-10 flex justify-end bg-white/95 p-2 backdrop-blur">
-              <button
-                onClick={() => setShowImageModal(false)}
-                aria-label="关闭"
-                className="text-3xl leading-none text-gray-500 hover:text-gray-700"
-              >
-                ×
-              </button>
-            </div>
-            <div className="px-4 pb-4">
-              <p className="mt-2 text-center text-sm text-gray-600">💫 长按图片保存到相册</p>
-              <div className="flex flex-col items-center p-2">
-                <img
-                  src={savedImageUrl}
-                  alt="魔法少女详细档案"
-                  className="mx-auto h-auto w-1/2 rounded-lg"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ImagePreviewModal
+        isOpen={showImageModal}
+        imageUrl={savedImageUrl}
+        onClose={() => setShowImageModal(false)}
+      />
     </>
   );
 
@@ -2599,8 +2451,12 @@ export const CreatorPage: React.FC = () => {
         advanced={advanced}
         mainTopContent={mainTopContent}
         mainTitle={mainTitle}
-        mainContent={mainContent}
+        mainContent={<>
+          {draftError && <p role="alert" className="my-3 text-sm text-amber-700">{draftError}</p>}
+          {mainContent}
+        </>}
         showFooter={showFooter}
+        footer={<Footer textWhite={true} />}
         overlayContent={creatorOverlayContent}
       />
     </>
@@ -2637,8 +2493,9 @@ export const CreatorPage: React.FC = () => {
             <div className="flex flex-col items-center justify-center gap-2">
               <button
                 type="button"
-                className="generate-button"
+                className={generationSubmitClassName}
                 onClick={() => {
+                  invalidatePresetLoads();
                   setSelectedQuestionnaires([]);
                   setSelectionReady(false);
                   setLoading(true);
@@ -2742,12 +2599,7 @@ export const CreatorPage: React.FC = () => {
             </button>
           </div>
           <div className="text-center" style={{ marginTop: '2rem' }}>
-            <button
-              onClick={() => router.push('/')}
-              className="footer-link"
-            >
-              返回首页
-            </button>
+            <BackHomeLink onNavigate={() => router.push('/')} />
           </div>
         </div>
       ),
@@ -2803,8 +2655,6 @@ export const CreatorPage: React.FC = () => {
         onNext={handleNext}
         disablePrev={currentQuestionIndex === 0 || submitting || isTransitioning || isCooldown}
         disableNext={submitting || isTransitioning || isCooldown || (isCurrentRequired && currentAnswer.trim().length === 0)}
-        prevButtonClass="generate-button w-1/4"
-        nextButtonClass="generate-button"
       />
 
       {error && (
@@ -2819,12 +2669,7 @@ export const CreatorPage: React.FC = () => {
       )}
 
       <div className="text-center" style={{ marginTop: '1rem' }}>
-        <button
-          onClick={() => router.push('/')}
-          className="footer-link"
-        >
-          返回首页
-        </button>
+        <BackHomeLink onNavigate={() => router.push('/')} />
       </div>
     </>
   );
@@ -2866,7 +2711,7 @@ export const CreatorPage: React.FC = () => {
                       </h2>
                       <div className="rounded-lg bg-gray-50 p-4 border border-gray-200">
                         {streamingMarkdown ? (
-                          <MarkdownBlock content={streamingMarkdown} variant="light" mode="article" />
+                          <ScenarioMarkdownPreview key={JSON.stringify(streamedScenarioCardForDisplay)} content={streamingMarkdown} renderMarkdown={(content) => <MarkdownBlock content={content} variant="light" mode="article" />} />
                         ) : submitting ? (
                           <div className="text-sm text-gray-500 text-center">正在启动流式生成…</div>
                         ) : (
@@ -2907,36 +2752,29 @@ export const CreatorPage: React.FC = () => {
                     <div className="text-center">
                       <h3 className="text-lg font-medium text-gray-800" style={{ marginBottom: '1rem' }}>后续操作</h3>
                       <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                        <button onClick={() => downloadStreamedGeneralCard(streamedGeneralCard)} className="generate-button flex-1">
+                        <button onClick={() => downloadStreamedGeneralCard(streamedGeneralCard)} className={`${generationActionClassNames.secondary} flex-1`}>
                           {streamedGeneralCard.templateId === GENERAL_SCENARIO_TEMPLATE_ID ? '下载通用情景卡' : '下载通用角色卡'}
                         </button>
                         <SaveToCloudButton
                           data={streamedGeneralCard}
                           cardType={streamedGeneralCard.templateId === GENERAL_SCENARIO_TEMPLATE_ID ? 'scenario' : 'character'}
                           buttonText="保存到云端"
-                          className="generate-button flex-1"
-                          style={{ backgroundColor: '#22c55e', backgroundImage: 'linear-gradient(to right, #22c55e, #16a34a)' }}
+                          className={`${generationActionClassNames.primary} flex-1`}
                         />
-                        <button
-                          onClick={() => void copyStreamedGeneralCard(streamedGeneralCard)}
-                          className="generate-button flex-1"
-                          style={{ backgroundColor: '#3b82f6', backgroundImage: 'linear-gradient(to right, #3b82f6, #2563eb)' }}
-                        >
-                          复制到剪贴板
-                        </button>
+                        <ResultJsonCopyButton
+                          data={streamedGeneralCard}
+                          className={`${generationActionClassNames.secondary} flex-1`}
+                          onResult={(copied) => alert(copied ? `✅ ${streamedGeneralCard.templateId === GENERAL_SCENARIO_TEMPLATE_ID ? '通用情景卡' : '通用角色卡'} JSON 已复制到剪贴板` : '⚠️ 复制失败，请手动长按选择 JSON 内容后复制。')}
+                        />
                       </div>
                       <JsonSizeIndicator
                         data={streamedGeneralCard}
                         warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
                       />
-                      <div className="mt-2 pt-6 border-t border-gray-200">
-                        <p className="text-sm text-gray-600 mb-2">保存好你的档案了吗？</p>
-                        <Link href="/battle" className="footer-link text-lg text-purple-600">
-                          {streamedGeneralCard.templateId === GENERAL_SCENARIO_TEMPLATE_ID
-                            ? '前往竞技场，试试把这个情景投入故事吧！→'
-                            : '前往竞技场，让她大闹一场！→'}
-                        </Link>
-                      </div>
+                      <CreatorResultFollowUp
+                        resultKind={streamedGeneralCard.templateId === GENERAL_SCENARIO_TEMPLATE_ID ? 'general-scenario' : 'general'}
+                        renderBattleLink={(props) => <Link {...props} />}
+                      />
                     </div>
                   </div>
                   {streamedGeneralCard.templateId !== GENERAL_SCENARIO_TEMPLATE_ID && (
@@ -2944,6 +2782,7 @@ export const CreatorPage: React.FC = () => {
                       <div className="text-center">
                         <h3 className="text-lg font-medium text-blue-900" style={{ marginBottom: '1rem' }}>生成立绘</h3>
                         <CharacterPortraitAssetPanel
+                          ownerKey={creatorResultSnapshot ?? streamedGeneralCard}
                           prompt={streamPortraitPrompt}
                           onPortraitAssetChange={setCharacterPortraitAsset}
                         />
@@ -2959,6 +2798,8 @@ export const CreatorPage: React.FC = () => {
           {hasNonStreamCreatorResult && magicalGirlDetails && (
             <>
               <CreatorStructuredResultCard
+                captureExportGuard={captureCharacterCardExportGuard}
+                generatedByBadge={<GeneratedByUserBadge label={CHARACTER_CARD_EXPORTER_LABEL} variant="dark" className="mt-3" />}
                 template={creatorDisplayState.template}
                 result={magicalGirlDetails}
                 onSaveImage={handleSaveImage}
@@ -2974,106 +2815,17 @@ export const CreatorPage: React.FC = () => {
                   compact
                 />
               )}
-              <div className="card" style={{ marginTop: '1rem' }}>
-                <div className="space-y-5 text-left">
-                  <div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-medium text-blue-900">设定长图保存方式</span>
-                      <span className="text-xs text-gray-500">推荐：{recommendedImageMode === 'download' ? '一键下载' : '长按保存弹窗'}</span>
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2 mt-2">
-                      <button
-                        type="button"
-                        className={preferenceButtonClass(imageSaveMode === 'download')}
-                        onClick={() => setImageSaveMode('download')}
-                      >
-                        一键下载长图
-                        {recommendedImageMode === 'download' && (
-                          <span className="ml-2 inline-flex items-center rounded-full bg-indigo-100 px-2 text-[10px] font-semibold text-indigo-600">推荐</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className={preferenceButtonClass(imageSaveMode === 'modal')}
-                        onClick={() => setImageSaveMode('modal')}
-                      >
-                        长按保存弹窗
-                        {recommendedImageMode === 'modal' && (
-                          <span className="ml-2 inline-flex items-center rounded-full bg-indigo-100 px-2 text-[10px] font-semibold text-indigo-600">推荐</span>
-                        )}
-                      </button>
-                    </div>
-                    <p className="mt-2 text-xs text-gray-500">若当前浏览器不支持下载，可切换为长按模式，系统会弹出预览供保存。</p>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-medium text-blue-900">设定文件保存方式</span>
-                      <span className="text-xs text-gray-500">推荐：{recommendedJsonMode === 'download' ? '直接下载 JSON' : '复制原始数据'}</span>
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2 mt-2">
-                      <button
-                        type="button"
-                        className={preferenceButtonClass(jsonSaveMode === 'download')}
-                        onClick={() => setJsonSaveMode('download')}
-                      >
-                        直接下载 JSON
-                        {recommendedJsonMode === 'download' && (
-                          <span className="ml-2 inline-flex items-center rounded-full bg-indigo-100 px-2 text-[10px] font-semibold text-indigo-600">推荐</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className={preferenceButtonClass(jsonSaveMode === 'text')}
-                        onClick={() => setJsonSaveMode('text')}
-                      >
-                        复制原始数据
-                        {recommendedJsonMode === 'text' && (
-                          <span className="ml-2 inline-flex items-center rounded-full bg-indigo-100 px-2 text-[10px] font-semibold text-indigo-600">推荐</span>
-                        )}
-                      </button>
-                    </div>
-                    <p className="mt-2 text-xs text-gray-500">两种方式可随时切换，移动端也可尝试直接下载，桌面端亦能复制备用。</p>
-                  </div>
-
-                  <p className="text-xs text-gray-400 text-center">提示：偏好设置已保存到浏览器，刷新后仍会保留；切换不会丢失生成结果。</p>
-                </div>
-              </div>
-              {nonStreamStructuredTemplate === 'magical-girl' && (
-                <div className="card" style={{ marginTop: '1rem' }}>
-                  <div className="text-center">
-                    <button
-                      onClick={() => setShowDetails(!showDetails)}
-                      className="text-lg font-medium text-blue-900 hover:text-blue-700 transition-colors duration-200"
-                      style={{ background: 'none', border: 'none', cursor: 'pointer' }}
-                    >
-                      {showDetails ? '点击收起设定说明' : '点击展开设定说明'} {showDetails ? '▼' : '▶'}
-                    </button>
-                    {showDetails && (
-                      <div className="text-left" style={{ marginTop: '1rem' }}>
-                        <div className="mb-4">
-                          <h4 className="font-medium text-blue-800 mb-2">1. 魔力构装（简称魔装）</h4>
-                          <p className="text-sm text-gray-700 leading-relaxed">
-                            魔法少女的本相魔力所孕育的能力具现，是魔法少女能力体系的基础。一般呈现为魔法少女在现实生活中接触过，在冥冥之中与其命运关联或映射的物体，并且与魔法少女特色能力相关。例如，泡泡机形态的魔装可以使魔法少女制造魔法泡泡，而这些泡泡可以拥有产生幻象、缓冲防护、束缚困敌等能力。这部分的内容需包含魔装的名字（通常为2字词），魔装的形态，魔装的基本能力。
-                          </p>
-                        </div>
-                        <div className="mb-4">
-                          <h4 className="font-medium text-blue-800 mb-2">2. 奇境规则</h4>
-                          <p className="text-sm text-gray-700 leading-relaxed">
-                            魔法少女的本相灵魂所孕育的能力，是魔装能力的一体两面。奇境是魔装能力在规则层面上的升华，体现为与魔装相关的规则领域，而规则的倾向则会根据魔法少女的倾向而有不同的发展。例如，泡泡机形态的魔装升华而来的奇境规则可以是倾向于守护的&ldquo;戳破泡泡的东西将会立即无效化&rdquo;，也可以是倾向于进攻的&ldquo;沾到身上的泡泡被戳破会立即遭受伤害&rdquo;。
-                          </p>
-                        </div>
-                        <div className="mb-4">
-                          <h4 className="font-medium text-blue-800 mb-2">3. 繁开</h4>
-                          <p className="text-sm text-gray-700 leading-relaxed">
-                            是魔法少女魔装能力的二段进化与解放，无论是作为魔法少女的魔力衣装还是魔装的武器外形都会发生改变。需包含繁开状态魔装名（需要包含原魔装名的每个字），繁开后的进化能力，繁开后的魔装形态，繁开后的魔法少女衣装样式（在通常变身外观上的升级与改变）。
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
+              <CreatorResultPreferences
+                resultKind={nonStreamStructuredTemplate}
+                imageSaveMode={imageSaveMode}
+                onImageSaveModeChange={setImageSaveMode}
+                recommendedImageMode={recommendedImageMode}
+                jsonSaveMode={jsonSaveMode}
+                onJsonSaveModeChange={setJsonSaveMode}
+                recommendedJsonMode={recommendedJsonMode}
+                showDetails={showDetails}
+                onToggleDetails={() => setShowDetails(!showDetails)}
+              />
 
               {/* 保存原始数据按钮 */}
               <div className="card" style={{ marginTop: '1rem' }}>
@@ -3091,7 +2843,7 @@ export const CreatorPage: React.FC = () => {
                         <SaveToCloudButton
                           data={resolvedResultPayload}
                           buttonText="保存到云端"
-                          style={{ backgroundColor: '#22c55e', backgroundImage: 'linear-gradient(to right, #22c55e, #16a34a)' }}
+                          className={`${generationActionClassNames.primary} flex-1`}
                         />
                       </>
                     )}
@@ -3102,15 +2854,10 @@ export const CreatorPage: React.FC = () => {
                       warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
                     />
                   )}
-                  {/* 新增：前往竞技场的入口 */}
-                  <div className="mt-2 pt-6 border-t border-gray-200">
-                    <p className="text-sm text-gray-600 mb-2">
-                      保存好你的设定文件了吗？
-                    </p>
-                    <Link href="/battle" className="footer-link text-lg text-blue-600">
-                      {nonStreamResultFollowUp?.battleLinkText ?? '前往竞技场，开始战斗！→'}
-                    </Link>
-                  </div>
+                  {nonStreamStructuredTemplate && <CreatorResultFollowUp
+                    resultKind={nonStreamStructuredTemplate}
+                    renderBattleLink={(props) => <Link {...props} />}
+                  />}
                 </div>
               </div>
 
@@ -3119,6 +2866,7 @@ export const CreatorPage: React.FC = () => {
                 <div className="text-center">
                   <h3 className="text-lg font-medium text-blue-900" style={{ marginBottom: '1rem' }}>生成立绘</h3>
                   <CharacterPortraitAssetPanel
+                    ownerKey={magicalGirlDetails}
                     prompt={nonStreamResultFollowUp?.portraitPrompt ?? ''}
                     onPortraitAssetChange={setCharacterPortraitAsset}
                   />
@@ -3133,7 +2881,7 @@ export const CreatorPage: React.FC = () => {
   const creatorResultMainContent = (
     <CreatorResultStageContent
       questionnaireEditor={mergedQuestions.length > 0 ? questionnaireEditorMainContent : undefined}
-      resultContent={creatorResultPanels}
+      resultContent={<div ref={resultSectionRef}>{creatorResultPanels}</div>}
     />
   );
 

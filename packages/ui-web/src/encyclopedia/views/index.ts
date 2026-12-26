@@ -15,6 +15,7 @@
 export {
   useEncyclopediaFilter,
   useFilteredEncyclopediaEntries,
+  type EncyclopediaNavigate,
 } from './use-encyclopedia-filter';
 
 export {
@@ -38,3 +39,13 @@ export {
   type EncyclopediaLinkItem,
   type EncyclopediaLinksProps,
 } from './EncyclopediaLinks';
+
+export {
+  EncyclopediaHeaderLinks,
+  type EncyclopediaHeaderLinksProps,
+} from './EncyclopediaHeaderLinks';
+
+export {
+  EncyclopediaPageFrame,
+  type EncyclopediaPageFrameProps,
+} from './EncyclopediaPageFrame';

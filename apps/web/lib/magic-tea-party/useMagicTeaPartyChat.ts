@@ -1,3 +1,7 @@
+import { resolveMagicTeaPartyUserDisplayName } from '@/lib/magic-tea-party/preferences';
+import { resolveMagicTeaPartyPlayerIdentity } from '@mahoshojo/domain/magic-tea-party/player-identity';
+import { pickMagicTeaPartyRequestSettings } from '@mahoshojo/domain/magic-tea-party/import-plan';
+import { appendMagicTeaPartyAutoSummaryMessage, createMagicTeaPartyAutoSummaryScan, planMagicTeaPartyAutoSummary, projectMagicTeaPartyAutoSummaryInput, resolveMagicTeaPartyAutoSummaryBudget, matchesMagicTeaPartySummaryInput, projectMagicTeaPartySummaryInput } from '@mahoshojo/ai-core/magic-tea-party';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 
@@ -17,7 +21,7 @@ import {
   estimateMagicTeaPartyHistoryTokens,
   trimMagicTeaPartyHistory,
 } from '@/lib/magic-tea-party/history';
-import { buildMagicTeaPartyJsonlPreview, extractMagicTeaPartySideChannelsFromJsonl, parseMagicTeaPartyJsonl } from '@/lib/magic-tea-party/jsonl';
+import { buildMagicTeaPartyJsonlPreview, extractMagicTeaPartySideChannelsFromJsonl, parseMagicTeaPartyJsonl, projectMagicTeaPartyChoices, type MagicTeaPartyChoicesCompletion } from '@/lib/magic-tea-party/jsonl';
 import {
   applyMagicTeaPartyMessageLimits,
   clipMagicTeaPartyMessageContent,
@@ -25,13 +29,14 @@ import {
   isMagicTeaPartyTotalOverflow,
   resolveMagicTeaPartyMessageCharLimit,
 } from '@/lib/magic-tea-party/message-limits';
+import { buildStreamSoftTimeoutMessage, type StreamSoftTimeoutEvent } from '@/lib/stream/timeout';
 import { extractMagicTeaPartyNoticesFromMarkdown } from '@/lib/magic-tea-party/notice';
 import { buildMagicTeaPartyMainPrompt, buildWorldbookText } from '@/lib/magic-tea-party/prompts';
 import { getMagicTeaPartyPreset } from '@/lib/magic-tea-party/presets';
 import { createMagicTeaPartyStreamPreview } from '@/lib/magic-tea-party/stream-preview';
-import { createMagicTeaPartyStreamSafety } from '@/lib/magic-tea-party/stream-safety';
+import { createMagicTeaPartyStreamSafety, type MagicTeaPartyStreamSafetyResult } from '@/lib/magic-tea-party/stream-safety';
 import { appendMagicTeaPartySystemInstruction } from '@/lib/magic-tea-party/system-instruction';
-import { deleteMagicTeaPartyMessages, putMagicTeaPartyMessage } from '@/lib/magic-tea-party/storage';
+import { captureMagicTeaPartySummarySnapshot, compareAndPatchMagicTeaPartySummary, deleteMagicTeaPartyMessages, getMagicTeaPartySession, putMagicTeaPartyMessage, type MagicTeaPartySummaryPatch } from '@/lib/magic-tea-party/storage';
 import { deriveMagicTeaPartyTitle } from '@/lib/magic-tea-party/title';
 import type {
   MagicTeaPartyHistoryMessage,
@@ -114,7 +119,8 @@ export type UseMagicTeaPartyChatOptions = {
   activeSessionId: string | null;
   messages: MagicTeaPartyMessage[];
   setMessages: Dispatch<SetStateAction<MagicTeaPartyMessage[]>>;
-  persistSession: (session: MagicTeaPartySession) => Promise<void>;
+  persistSession: (session: MagicTeaPartySession, options?: { preserveSummary?: boolean }) => Promise<void>;
+  onSummaryCommitted?: (session: MagicTeaPartySession) => void;
   preferences: MagicTeaPartyPreferences;
   userProviderConfig: UserAIProviderConfig | null;
   onGlobalError?: (message: string | null) => void;
@@ -125,7 +131,9 @@ export type UseMagicTeaPartyChatOptions = {
     updatesMeta: Record<string, unknown> | null;
     outputFormat: MagicTeaPartyOutputFormat;
     sourceMessageId: string;
-  }) => void | Promise<void>;
+    signal?: AbortSignal;
+    isCurrent?: () => boolean;
+  }) => boolean | void | Promise<boolean | void>;
   router: Pick<AppRouterAdapter, 'push'>;
 };
 
@@ -141,9 +149,18 @@ export type UseMagicTeaPartyChatResult = {
   deleteMessage: (target: MagicTeaPartyMessage) => Promise<void>;
   compactMessageContent: (target: MagicTeaPartyMessage) => Promise<void>;
   getMessageCharLimit: () => number;
-  generateSummary: () => Promise<void>;
-  clearSummary: () => Promise<void>;
+  generateSummary: () => Promise<boolean>;
+  clearSummary: () => Promise<boolean>;
+  saveSummary: (patch: MagicTeaPartySummaryPatch) => Promise<boolean>;
+  cancelSummary: () => void;
 };
+
+const streamTimeoutNotice = (event: StreamSoftTimeoutEvent): MagicTeaPartyNotice => ({
+  type: 'notice',
+  level: 'info',
+  code: 'stream_duration',
+  message: buildStreamSoftTimeoutMessage(event),
+});
 
 export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseMagicTeaPartyChatResult {
   const generationApiIntentLatch = useGenerationApiIntentLatch();
@@ -153,6 +170,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
     messages,
     setMessages,
     persistSession,
+    onSummaryCommitted,
     preferences,
     userProviderConfig,
     onGlobalError,
@@ -165,6 +183,26 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
   const [isSummarizing, setIsSummarizing] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const generationEntryRef = useRef<AbortController | null>(null);
+  const activeSessionIdRef = useRef(activeSessionId);
+  const activeSessionEpochRef = useRef(0);
+  if (activeSessionIdRef.current !== activeSessionId) {
+    activeSessionIdRef.current = activeSessionId;
+    activeSessionEpochRef.current += 1;
+  }
+  const activeSessionEpoch = activeSessionEpochRef.current;
+  const providerIdentity = JSON.stringify(userProviderConfig);
+  const providerIdentityRef = useRef(providerIdentity);
+  const providerEpochRef = useRef(0);
+  if (providerIdentityRef.current !== providerIdentity) {
+    providerIdentityRef.current = providerIdentity;
+    providerEpochRef.current += 1;
+  }
+  const providerEpoch = providerEpochRef.current;
+  const activeSessionRef = useRef(activeSession);
+  activeSessionRef.current = activeSession;
+  const mountedRef = useRef(true);
+  const summaryIntentRef = useRef(0);
   const summarizeAbortControllerRef = useRef<AbortController | null>(null);
   const autoSummaryRunningRef = useRef(false);
   const messagesRef = useRef<MagicTeaPartyMessage[]>(messages);
@@ -175,14 +213,60 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
   }, [messages]);
 
   useEffect(() => {
-    summarizeAbortControllerRef.current?.abort('session-switch');
+    const summaryController = summarizeAbortControllerRef.current;
+    summaryController?.abort('session-switch');
+    if (summaryController && generationEntryRef.current === summaryController) {
+      generationEntryRef.current = null;
+      setIsGenerating(false);
+      if (abortControllerRef.current === summaryController) abortControllerRef.current = null;
+    }
     summarizeAbortControllerRef.current = null;
+    autoSummaryRunningRef.current = false;
+    dropTrackerRef.current = {};
     setIsSummarizing(false);
     setSummaryError(null);
   }, [activeSessionId]);
 
+  useEffect(() => {
+    const controller = summarizeAbortControllerRef.current;
+    controller?.abort('provider-change');
+    if (controller && generationEntryRef.current === controller) {
+      generationEntryRef.current = null;
+      if (abortControllerRef.current === controller) abortControllerRef.current = null;
+      setIsGenerating(false);
+    }
+    summarizeAbortControllerRef.current = null;
+    autoSummaryRunningRef.current = false;
+    setIsSummarizing(false);
+  }, [providerEpoch]);
+
+  useEffect(() => {
+    if (activeSession?.settings.autoSummaryEnabled !== true && autoSummaryRunningRef.current) {
+      summarizeAbortControllerRef.current?.abort('auto-summary-disabled');
+    }
+  }, [activeSession?.settings.autoSummaryEnabled]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; summarizeAbortControllerRef.current?.abort('unmount'); };
+  }, []);
+
+  useEffect(() => () => {
+    generationEntryRef.current?.abort('session-switch');
+    abortControllerRef.current?.abort('session-switch');
+  }, [activeSessionId]);
+
+  const isGenerationCurrent = useCallback((controller: AbortController, sessionId: string) =>
+    generationEntryRef.current === controller && activeSessionIdRef.current === sessionId && !controller.signal.aborted, []);
+
+  const assertGenerationActive = useCallback((controller: AbortController, sessionId: string) => {
+    if (activeSessionIdRef.current !== sessionId || generationEntryRef.current !== controller) controller.abort('session-switch');
+    controller.signal.throwIfAborted();
+  }, []);
+
   const stopGenerating = useCallback(() => {
     abortControllerRef.current?.abort('user');
+    summarizeAbortControllerRef.current?.abort('user');
   }, []);
 
   const ensureProviderReady = useCallback((): { ok: true } | { ok: false; message: string } => {
@@ -195,7 +279,9 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
 
   const buildRequestSettings = useCallback(
     (session: MagicTeaPartySession) => ({
-      ...session.settings,
+      ...pickMagicTeaPartyRequestSettings(session.settings),
+      providerId: session.settings.providerId,
+      modelId: session.settings.modelId,
       readArenaHistory:
         typeof session.settings.readArenaHistory === 'boolean' ? session.settings.readArenaHistory : preferences.readArenaHistory,
       readArenaHistoryLimit:
@@ -214,7 +300,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         typeof session.settings.writeCurrentState === 'boolean' ? session.settings.writeCurrentState : preferences.writeCurrentState,
       enableSummary:
         typeof session.settings.enableSummary === 'boolean' ? session.settings.enableSummary : preferences.enableSummary,
-      outputPlan: session.settings.outputPlan ?? preferences.outputPlan,
+      outputPlan: pickMagicTeaPartyRequestSettings(session.settings).outputPlan ?? preferences.outputPlan,
       updateApplyMode: session.settings.updateApplyMode ?? preferences.updateApplyMode,
     }),
     [preferences]
@@ -228,11 +314,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       const enableChoices =
         typeof session.settings.enableChoices === 'boolean' ? session.settings.enableChoices : preferences.enableChoices;
       const choiceCount = session.settings.choiceCount ?? preferences.choiceCount;
-      const sessionDisplayName =
-        typeof session.settings.userDisplayName === 'string'
-          ? session.settings.userDisplayName.trim().slice(0, 20)
-          : '';
-      const userDisplayName = sessionDisplayName || preferences.userDisplayName || '旅人';
+      const userDisplayName = resolveMagicTeaPartyUserDisplayName(session.settings.userDisplayName, preferences.userDisplayName);
 
       return {
         ...buildRequestSettings(session),
@@ -358,7 +440,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
     const prev = dropTrackerRef.current[sessionId];
     const overLimit = droppedRatio > 0.3;
     const consecutive = overLimit ? (prev?.consecutive ?? 0) + 1 : 0;
-    dropTrackerRef.current[sessionId] = { consecutive, lastRatio: droppedRatio };
+    dropTrackerRef.current = { [sessionId]: { consecutive, lastRatio: droppedRatio } };
   }, []);
 
   const buildChoiceNotices = useCallback(
@@ -541,6 +623,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         }
 
         const { text: streamedText } = await readTextAndReasoningStreamFromResponse(response, {
+          onSoftTimeout: (event) => { if (!controller.signal.aborted) emitNotices([streamTimeoutNotice(event)]); },
           label: '魔法茶会选项',
           onText: (accumulated) => {
             safety.ingest(accumulated);
@@ -657,7 +740,10 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       assistantContent: string;
       summary: MagicTeaPartyOutputSummary | null;
       updates: MagicTeaPartyUpdateDraft[] | null;
-    }) => {
+      signal: AbortSignal;
+      isCurrent: () => boolean;
+    }): Promise<boolean> => {
+      let summaryAttempted = false;
       const hasSideChannelHandler = Boolean(onSideChannels);
       const effectivePlan = resolveOutputPlanForRequest(params.session);
       const isJsonl = params.outputFormat === 'jsonl';
@@ -668,10 +754,10 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       const wantsChoices = !isJsonl && effectivePlan.choices === 'on';
       const needsSummary = wantsSummary && hasSideChannelHandler;
       const needsUpdates = wantsUpdates && hasSideChannelHandler;
-      if (!needsSummary && !needsUpdates && !wantsChoices) return;
+      if (!needsSummary && !needsUpdates && !wantsChoices) return false;
 
-      if (!userProviderConfig || userProviderConfig.providerId === 'system') return;
-      if (!userProviderConfig.apiKey?.trim() || !userProviderConfig.modelId?.trim()) return;
+      if (!userProviderConfig || userProviderConfig.providerId === 'system') return false;
+      if (!userProviderConfig.apiKey?.trim() || !userProviderConfig.modelId?.trim()) return false;
 
       const assistantText = params.assistantContent?.trim();
       const assistantHistory: MagicTeaPartyHistoryMessage | null = assistantText
@@ -685,18 +771,22 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         userProviderConfig.providerId
       );
       const normalizedHistory = normalizeFallbackHistory(baseHistory, fallbackTokenBudget.contextWindowTokens);
-      if (normalizedHistory.length === 0) return;
+      if (normalizedHistory.length === 0) return false;
 
       const mergedSettings = buildRequestSettings(params.session);
       const language = params.session.settings.language ?? preferences.language;
       const userDisplayName = params.session.settings.userDisplayName || preferences.userDisplayName || '旅人';
       const contextWindowTokens = fallbackTokenBudget.contextWindowTokens;
 
-      if (needsSummary && !isSummarizing) {
+      if (needsSummary && !summarizeAbortControllerRef.current) {
+        summaryAttempted = true;
         try {
+          const headers = await buildMagicTeaPartyRequestHeaders();
+          if (!params.isCurrent() || params.signal.aborted) return summaryAttempted;
           const response = await fetch('/api/magic-tea-party/summarize', {
             method: 'POST',
-            headers: await buildMagicTeaPartyRequestHeaders(),
+            headers,
+            signal: params.signal,
             body: JSON.stringify({
               sessionId: params.session.id,
               mode: 'summary',
@@ -709,6 +799,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
           });
 
           const payload = await response.json().catch(() => null);
+          if (!params.isCurrent() || params.signal.aborted) return summaryAttempted;
           if (!response.ok) {
             const errorMessage = resolveApiErrorMessage({ payload, fallback: `请求失败（${response.status}）` });
             emitNotices([
@@ -737,6 +828,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
                 updatesMeta: null,
                 outputFormat: params.outputFormat,
                 sourceMessageId: params.assistantMessageId,
+                signal: params.signal, isCurrent: params.isCurrent,
               });
               emitNotices([
                 {
@@ -751,6 +843,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
             }
           }
         } catch (error) {
+          if (!params.isCurrent() || params.signal.aborted) return summaryAttempted;
           const message = error instanceof Error ? error.message : '未知错误';
           emitNotices([
             {
@@ -771,11 +864,14 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
             fromMessageId && toMessageId
               ? { fromMessageId, toMessageId, count: normalizedHistory.length }
               : undefined;
+          const headers = await buildMagicTeaPartyRequestHeaders();
+          if (!params.isCurrent() || params.signal.aborted) return summaryAttempted;
           const generationIntent = generationApiIntentLatch.tryAcquire();
-          if (!generationIntent) return;
+          if (!generationIntent) return summaryAttempted;
           const response = await generationIntent.dispatch('/api/magic-tea-party/generate-updates', {
             method: 'POST',
-            headers: await buildMagicTeaPartyRequestHeaders(),
+            headers,
+            signal: params.signal,
             body: JSON.stringify({
               sessionId: params.session.id,
               sessionTitle: params.session.title,
@@ -798,6 +894,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
           });
 
           const payload = await response.json().catch(() => null);
+          if (!params.isCurrent() || params.signal.aborted) return summaryAttempted;
           if (!response.ok) {
             const errorMessage = resolveApiErrorMessage({ payload, fallback: `请求失败（${response.status}）` });
             emitNotices([
@@ -826,6 +923,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
                 updatesMeta: payload?.meta ?? null,
                 outputFormat: params.outputFormat,
                 sourceMessageId: params.assistantMessageId,
+                signal: params.signal, isCurrent: params.isCurrent,
               });
               emitNotices([
                 {
@@ -840,6 +938,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
             }
           }
         } catch (error) {
+          if (!params.isCurrent() || params.signal.aborted) return summaryAttempted;
           const message = error instanceof Error ? error.message : '未知错误';
           emitNotices([
             {
@@ -855,12 +954,12 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       if (wantsChoices) {
         await requestChoicesFallback({ session: params.session, normalizedHistory });
       }
+      return summaryAttempted;
     },
     [
       buildRequestSettings,
       emitNotices,
       generationApiIntentLatch,
-      isSummarizing,
       normalizeFallbackHistory,
       onSideChannels,
       preferences.language,
@@ -879,7 +978,8 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       assistantMessageId: string;
       assistantMessage: MagicTeaPartyMessage;
       arrestedBackupInput?: string;
-    }): Promise<MagicTeaPartySession | null> => {
+      controller: AbortController;
+    }): Promise<{ session: MagicTeaPartySession; assistant: MagicTeaPartyMessage; autoSummaryEligible: boolean } | null> => {
       const totalChars = params.historyForRequest.reduce(
         (sum, message) => sum + (typeof message.content === 'string' ? message.content.length : 0),
         0
@@ -897,14 +997,24 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       }
 
       let finalSession: MagicTeaPartySession | null = null;
-      const controller = new AbortController();
+      let completedAssistant: MagicTeaPartyMessage | null = null;
+      let autoSummaryEligible = false;
+      let completionEvidenceCount = 0;
+      let normalStopEvidence = false;
+      let terminalOutputReady = false;
+      const summaryIntentAtStart = summaryIntentRef.current;
+      const controller = params.controller;
       abortControllerRef.current = controller;
       setIsGenerating(true);
+      let previewOpen = true;
+      const ownsCurrentSession = () => generationEntryRef.current === controller && activeSessionIdRef.current === params.session.id;
+      const canPreview = () => previewOpen && isGenerationCurrent(controller, params.session.id);
 
       const preview = createMagicTeaPartyStreamPreview({
         outputFormat: params.outputFormat,
         onUpdate: (update) => {
-          setMessages((prev) =>
+          if (!canPreview()) return;
+          setMessages((prev) => !canPreview() ? prev :
             prev.map((m) => {
               if (m.id !== params.assistantMessageId) return m;
               const patch: Partial<MagicTeaPartyMessage> = {
@@ -924,9 +1034,11 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       const safety = createMagicTeaPartyStreamSafety({
         outputFormat: params.outputFormat,
         onSafePreview: (safeText) => {
+          if (!canPreview()) return;
           preview.applySafeText(safeText);
         },
         onBlocked: (safeText) => {
+          if (!canPreview()) return;
           preview.applySafeText(safeText, 'blocked');
           controller.abort('output-safety');
         },
@@ -936,7 +1048,8 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       let latestAiModel: string | null = null;
 
       const applyAssistantMetaPatch = () => {
-        setMessages((prev) =>
+        if (!canPreview()) return;
+        setMessages((prev) => !canPreview() ? prev :
           prev.map((message) =>
             message.id === params.assistantMessageId
               ? mergeAssistantAiMeta(message, {
@@ -949,12 +1062,28 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         );
       };
 
+      const persistTerminalMessage = async (message: MagicTeaPartyMessage): Promise<boolean> => {
+        try {
+          await putMagicTeaPartyMessage(message);
+          return true;
+        } catch (error) {
+          if (ownsCurrentSession()) {
+            const detail = error instanceof Error ? error.message : '本地存储不可用';
+            onGlobalError?.(`生成结果尚未完整保存：${detail}。内容仍保留在当前窗口。`);
+          }
+          return false;
+        }
+      };
+
       try {
+        assertGenerationActive(controller, params.session.id);
+        const headers = await buildMagicTeaPartyRequestHeaders({ acceptSse: true });
+        assertGenerationActive(controller, params.session.id);
         const generationIntent = generationApiIntentLatch.tryAcquire();
         if (!generationIntent) return null;
         const response = await generationIntent.dispatch('/api/magic-tea-party/generate-stream?format=sse', {
           method: 'POST',
-          headers: await buildMagicTeaPartyRequestHeaders({ acceptSse: true }),
+          headers,
           signal: controller.signal,
           body: JSON.stringify({
             sessionId: params.session.id,
@@ -969,15 +1098,17 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
               ...buildRequestSettings(params.session),
               providerId: userProviderConfig?.providerId,
               modelId: userProviderConfig?.modelId,
-              userDisplayName: params.session.settings.userDisplayName,
+              userDisplayName: resolvePromptSettings(params.session, params.outputFormat).userDisplayName,
             },
             customProvider: buildMagicTeaPartyCustomProviderPayload(userProviderConfig!),
           }),
         });
 
         if (!response.ok) {
+          previewOpen = false;
           const payload = await response.json().catch(() => null);
           const shouldRedirect = Boolean(payload?.shouldRedirect);
+          terminalOutputReady = true;
           if (shouldRedirect) {
             const reason = typeof payload?.reason === 'string' ? payload.reason : '使用危险符文';
 
@@ -1005,10 +1136,10 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
             };
 
             setMessages((prev) => prev.map((m) => (m.id === params.assistantMessageId ? blockedMessage : m)));
-            await putMagicTeaPartyMessage(blockedMessage);
+            if (!await persistTerminalMessage(blockedMessage)) return null;
 
-            await router.push('/arrested');
-            return finalSession;
+            if (isGenerationCurrent(controller, params.session.id)) await router.push('/arrested');
+            return null;
           }
 
           const errorMessage = resolveApiErrorMessage({ payload, fallback: `请求失败（${response.status}）` });
@@ -1020,14 +1151,20 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
           };
 
           setMessages((prev) => prev.map((m) => (m.id === params.assistantMessageId ? errorMessageRecord : m)));
-          await putMagicTeaPartyMessage(errorMessageRecord);
-          return finalSession;
+          await persistTerminalMessage(errorMessageRecord);
+          return null;
         }
 
         setMessages((prev) => prev.map((m) => (m.id === params.assistantMessageId ? { ...m, content: '', status: 'streaming' } : m)));
 
         const { text: streamedText } = await readTextAndReasoningStreamFromResponse(response, {
+          onSoftTimeout: (event) => { if (canPreview()) emitNotices([streamTimeoutNotice(event)]); },
           label: '魔法茶会',
+          onEvent: (event, payload) => {
+            if (event !== 'tea_completion') return;
+            completionEvidenceCount += 1;
+            normalStopEvidence = Boolean(payload && typeof payload === 'object' && 'finishReason' in payload && payload.finishReason === 'stop');
+          },
           onText: (accumulated) => {
             safety.ingest(accumulated);
           },
@@ -1043,8 +1180,12 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         });
 
         const { safeText, status, blockedAt, truncatedAt } = await safety.finalize(streamedText);
+        previewOpen = false;
+        safety.clearTimer();
 
         const isJsonl = params.outputFormat === 'jsonl';
+        const completion = status === 'blocked' ? 'blocked' : controller.signal.aborted ? 'stopped' : 'completed';
+        const projectedChoices = isJsonl ? projectMagicTeaPartyChoices({ rawText: safeText, completion }).lastChoices : null;
         const parsed = isJsonl
           ? parseMagicTeaPartyJsonl(safeText)
           : { segments: undefined, choices: null, notices: [], summary: null, updates: null, updatesMeta: null };
@@ -1062,7 +1203,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
             })
           : [];
         const allNotices = [...noticeBundle.notices, ...extraNotices];
-        emitNotices(allNotices);
+        if (ownsCurrentSession()) emitNotices(allNotices);
 
         const hasErrorNotice = allNotices.some((notice) => notice.level === 'error');
         const previewText = isJsonl ? buildMagicTeaPartyJsonlPreview(safeText) : (noticeBundle.cleanedText ?? safeText);
@@ -1071,7 +1212,8 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
           ...params.assistantMessage,
           content: finalContent,
           status,
-          ...(isJsonl && parsed.segments ? { segments: parsed.segments, choices: parsed.choices ?? undefined } : {}),
+          ...(isJsonl && parsed.segments ? { segments: parsed.segments, choices: projectedChoices ?? [] } : {}),
+          meta: { ...params.assistantMessage.meta, rawOutput: safeText, completion, choicesValid: projectedChoices !== null, notices: allNotices },
           ...(status === 'blocked'
             ? { safety: { status: 'blocked', blockedBy: 'output', blockedAt: blockedAt ?? Date.now(), action: 'soft-block' } }
             : { safety: { status: 'ok' } }),
@@ -1082,11 +1224,13 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
           aiModel: latestAiModel,
         });
 
+        terminalOutputReady = true;
         setMessages((prev) => prev.map((m) => (m.id === params.assistantMessageId ? finalAssistant : m)));
-        await putMagicTeaPartyMessage(finalAssistant);
+        if (!await persistTerminalMessage(finalAssistant)) return null;
+        if (!isGenerationCurrent(controller, params.session.id)) return null;
 
         const shouldAutoTitle = !params.session.titleMeta || params.session.titleMeta.source === 'auto';
-        const hasChoices = Boolean(parsed.choices && parsed.choices.length > 0 && !hasErrorNotice);
+        const hasChoices = projectedChoices !== null;
         if (shouldAutoTitle && !hasErrorNotice && (params.session.title === '新会话' || params.session.title === '未命名会话')) {
           const nextTitle = deriveMagicTeaPartyTitle({
             outputFormat: params.outputFormat,
@@ -1100,7 +1244,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
           const nextSession: MagicTeaPartySession = {
             ...params.session,
             title: titleFiltered,
-            ...(hasChoices ? { lastChoices: parsed.choices ?? undefined } : {}),
+            ...(hasChoices ? { lastChoices: projectedChoices ?? undefined } : {}),
             titleMeta: {
               source: 'auto',
               generatedAt: Date.now(),
@@ -1109,15 +1253,17 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
               reason: 'first-message',
             },
           };
-          await persistSession(nextSession);
+          await persistSession(nextSession, { preserveSummary: true });
+          if (!isGenerationCurrent(controller, params.session.id)) return null;
           finalSession = nextSession;
         } else {
           const nextSession: MagicTeaPartySession = {
             ...params.session,
-            ...(hasChoices ? { lastChoices: parsed.choices ?? undefined } : {}),
+            ...(hasChoices ? { lastChoices: projectedChoices ?? undefined } : {}),
             updatedAt: Date.now(),
           };
-          await persistSession(nextSession);
+          await persistSession(nextSession, { preserveSummary: true });
+          if (!isGenerationCurrent(controller, params.session.id)) return null;
           finalSession = nextSession;
         }
 
@@ -1125,16 +1271,19 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
           const summary = isJsonl ? sideChannelBundle.summary ?? null : null;
           const updates = isJsonl ? sideChannelBundle.updates ?? null : null;
           const updatesMeta = isJsonl ? sideChannelBundle.updatesMeta ?? null : null;
+          let summaryAccepted = false;
           if (onSideChannels && isJsonl && (summary || updates)) {
-            await onSideChannels({
+            summaryAccepted = (await onSideChannels({
               summary,
               updates,
               updatesMeta,
               outputFormat: params.outputFormat,
               sourceMessageId: params.assistantMessageId,
-            });
+              signal: controller.signal, isCurrent: () => isGenerationCurrent(controller, params.session.id),
+            })) === true;
           }
-          await requestOutputPlanFallbacks({
+          if (!isGenerationCurrent(controller, params.session.id)) return null;
+          const summaryFallbackAttempted = await requestOutputPlanFallbacks({
             session: params.session,
             outputFormat: params.outputFormat,
             historyForRequest: params.historyForRequest,
@@ -1142,13 +1291,29 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
             assistantContent: finalContent,
             summary,
             updates,
+            signal: controller.signal, isCurrent: () => isGenerationCurrent(controller, params.session.id),
           });
+          if (!isGenerationCurrent(controller, params.session.id)) return null;
+          completedAssistant = finalAssistant;
+          autoSummaryEligible = summaryIntentRef.current === summaryIntentAtStart
+            && completionEvidenceCount === 1 && normalStopEvidence && status === 'done'
+            && Boolean(finalContent.trim()) && !summaryAccepted && !summaryFallbackAttempted;
         }
       } catch (error) {
+        previewOpen = false;
         safety.clearTimer();
-        if (error instanceof Error && error.name === 'AbortError') {
+        if (terminalOutputReady) {
+          if (ownsCurrentSession()) {
+            const detail = error instanceof Error ? error.message : '本地处理失败';
+            onGlobalError?.(`生成已结束，但保存或后续处理未完成：${detail}。内容仍保留在当前窗口。`);
+          }
+          return null;
+        }
+        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
           const { safeText, status, blockedAt, truncatedAt } = await safety.finalizeAfterAbort(controller.signal.reason);
           const isJsonl = params.outputFormat === 'jsonl';
+          const completion = status === 'blocked' ? 'blocked' : 'stopped';
+          const projectedChoices = isJsonl ? projectMagicTeaPartyChoices({ rawText: safeText, completion }).lastChoices : null;
           const parsed = isJsonl
             ? parseMagicTeaPartyJsonl(safeText)
             : { segments: undefined, choices: null, notices: [], summary: null, updates: null, updatesMeta: null };
@@ -1166,7 +1331,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
               })
             : [];
           const allNotices = [...noticeBundle.notices, ...extraNotices];
-          emitNotices(allNotices);
+          if (ownsCurrentSession()) emitNotices(allNotices);
 
           const hasErrorNotice = allNotices.some((notice) => notice.level === 'error');
           const previewText = isJsonl ? buildMagicTeaPartyJsonlPreview(safeText) : (noticeBundle.cleanedText ?? safeText);
@@ -1175,7 +1340,8 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
             ...params.assistantMessage,
             content: finalContent,
             status,
-            ...(isJsonl && parsed.segments ? { segments: parsed.segments, choices: parsed.choices ?? undefined } : {}),
+            ...(isJsonl && parsed.segments ? { segments: parsed.segments, choices: projectedChoices ?? [] } : {}),
+            meta: { ...params.assistantMessage.meta, rawOutput: safeText, completion, choicesValid: projectedChoices !== null, notices: allNotices },
             ...(status === 'blocked'
               ? { safety: { status: 'blocked', blockedBy: 'output', blockedAt: blockedAt ?? Date.now(), action: 'soft-block' } }
               : { safety: { status: 'ok' } }),
@@ -1186,8 +1352,8 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
             aiModel: latestAiModel,
           });
           setMessages((prev) => prev.map((m) => (m.id === params.assistantMessageId ? finalAssistant : m)));
-          await putMagicTeaPartyMessage(finalAssistant);
-          if (onSideChannels && isJsonl && !hasErrorNotice && status !== 'blocked') {
+          await persistTerminalMessage(finalAssistant);
+          if (onSideChannels && isJsonl && !hasErrorNotice && status !== 'blocked' && isGenerationCurrent(controller, params.session.id)) {
             const summary = sideChannelBundle.summary ?? null;
             const updates = sideChannelBundle.updates ?? null;
             const updatesMeta = sideChannelBundle.updatesMeta ?? null;
@@ -1198,30 +1364,50 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
                 updatesMeta,
                 outputFormat: params.outputFormat,
                 sourceMessageId: params.assistantMessageId,
+              signal: controller.signal, isCurrent: () => isGenerationCurrent(controller, params.session.id),
               });
             }
           }
-          return finalSession;
+          return null;
         }
 
         const message = error instanceof Error ? error.message : '生成失败';
-        const errorRecord: MagicTeaPartyMessage = mergeAssistantAiMeta(
-          { ...params.assistantMessage, status: 'error', error: { code: 'exception', message } },
-          { reasoning: latestReasoning, usage: latestUsage, aiModel: latestAiModel }
-        );
+        const failedOutput = await safety.finalizeAfterAbort(controller.signal.reason);
+        const completion = failedOutput.status === 'blocked' ? 'blocked' : 'failed';
+        const projection = projectMagicTeaPartyChoices({ rawText: failedOutput.safeText, completion });
+        const isJsonl = params.outputFormat === 'jsonl';
+        const markdown = isJsonl ? null : extractMagicTeaPartyNoticesFromMarkdown(failedOutput.safeText);
+        const errorRecord: MagicTeaPartyMessage = mergeAssistantAiMeta({
+          ...params.assistantMessage,
+          content: isJsonl ? projection.content : markdown?.cleanedText ?? failedOutput.safeText,
+          status: failedOutput.status === 'blocked' ? 'blocked' : 'error',
+          error: { code: 'exception', message },
+          ...(isJsonl ? { segments: projection.segments, choices: [] } : {}),
+          meta: { ...params.assistantMessage.meta, rawOutput: failedOutput.safeText, completion, choicesValid: false,
+            notices: isJsonl ? projection.notices : markdown?.notices ?? [] },
+          ...(failedOutput.status === 'blocked'
+            ? { safety: { status: 'blocked', blockedBy: 'output', blockedAt: failedOutput.blockedAt ?? Date.now(), action: 'soft-block' } }
+            : { safety: { status: 'ok' } }),
+          ...(typeof failedOutput.truncatedAt === 'number' ? { truncatedAt: failedOutput.truncatedAt } : {}),
+        }, { reasoning: latestReasoning, usage: latestUsage, aiModel: latestAiModel });
         setMessages((prev) => prev.map((m) => (m.id === params.assistantMessageId ? errorRecord : m)));
-        await putMagicTeaPartyMessage(errorRecord);
+        await persistTerminalMessage(errorRecord);
       } finally {
-        abortControllerRef.current = null;
-        setIsGenerating(false);
+        previewOpen = false;
+        safety.clearTimer();
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
+        if (generationEntryRef.current === controller) setIsGenerating(false);
       }
-      return finalSession;
+      return finalSession && completedAssistant ? { session: finalSession, assistant: completedAssistant, autoSummaryEligible } : null;
     },
     [
+      assertGenerationActive,
       buildChoiceNotices,
       buildRequestSettings,
       emitNotices,
       generationApiIntentLatch,
+      isGenerationCurrent,
+      onGlobalError,
       onSideChannels,
       persistSession,
       requestOutputPlanFallbacks,
@@ -1232,180 +1418,116 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
     ]
   );
 
-  const maybeAutoSummarize = useCallback(
-    async (session: MagicTeaPartySession) => {
-      if (!session) return;
-      const enableSummary =
-        typeof session.settings.enableSummary === 'boolean' ? session.settings.enableSummary : preferences.enableSummary;
-      if (!enableSummary) return;
-      if (autoSummaryRunningRef.current || isSummarizing) return;
+  const cancelPendingSummary = useCallback(() => {
+    summaryIntentRef.current += 1;
+    summarizeAbortControllerRef.current?.abort('new-intent');
+    if (autoSummaryRunningRef.current) {
+      autoSummaryRunningRef.current = false;
+      summarizeAbortControllerRef.current = null;
+      setIsSummarizing(false);
+    }
+  }, []);
 
-      const providerId = userProviderConfig?.providerId ?? session.settings.providerId;
-      const providerReady =
-        userProviderConfig &&
-        userProviderConfig.providerId !== 'system' &&
-        userProviderConfig.apiKey?.trim() &&
-        userProviderConfig.modelId?.trim();
-      if (!providerReady) return;
+  const maybeAutoSummarize = useCallback(async (session: MagicTeaPartySession, sourceMessages: MagicTeaPartyMessage[]) => {
+    if (activeSessionEpochRef.current !== activeSessionEpoch || providerEpochRef.current !== providerEpoch
+      || activeSessionIdRef.current !== session.id || session.settings.autoSummaryEnabled !== true
+      || autoSummaryRunningRef.current || summarizeAbortControllerRef.current || !userProviderConfig
+      || !ensureProviderReady().ok) return;
+    const providerId = userProviderConfig.providerId;
+    const userDisplayName = session.settings.userDisplayName || preferences.userDisplayName || '旅人';
+    const history = buildMagicTeaPartyHistory(sourceMessages, { includeEmptyContent: false });
+    const scan = history.reduce((current, message) => appendMagicTeaPartyAutoSummaryMessage(current, message, {
+      providerId, userDisplayName, summaryThroughMessageId: session.summaryMeta?.toMessageId,
+      lastAttemptedThroughMessageId: session.autoSummaryState?.lastAttemptedThroughMessageId,
+    }), createMagicTeaPartyAutoSummaryScan());
+    const plan = planMagicTeaPartyAutoSummary({ settings: session.settings, providerId, scan,
+      consecutiveDroppedTurns: dropTrackerRef.current[session.id]?.consecutive ?? 0 });
+    if (!plan) return;
+    const budget = resolveMagicTeaPartyAutoSummaryBudget({ settings: session.settings, providerId,
+      previousSummary: session.summary, maxOutputTokens: userProviderConfig.generationOverrides?.maxOutputTokens });
+    const selected = trimMagicTeaPartyHistory(history, { maxMessages: budget.maxMessages,
+      tokenBudget: budget.historyBudgetTokens, providerId, userDisplayName, minKeep: 2 });
+    const projection = projectMagicTeaPartyAutoSummaryInput({ messages: selected, sourceMessageCount: history.length,
+      contextWindowTokens: budget.contextWindowTokens, language: session.settings.language ?? preferences.language,
+      userDisplayName, seedContent: budget.seedContent });
+    if (!projection.coverage.selectedMessageIds.length || isMagicTeaPartyTotalOverflow(
+      projection.requestMessages.reduce((sum, message) => sum + message.content.length, 0))) return;
 
-      const history = buildMagicTeaPartyHistory(messagesRef.current, { includeEmptyContent: false });
-      if (history.length === 0) return;
-
-      const tokenBudget = resolveMagicTeaPartyTokenBudget(session.settings, providerId);
-      const userDisplayName = session.settings.userDisplayName || preferences.userDisplayName || '旅人';
-      const historyTokens = estimateMagicTeaPartyHistoryTokens(history, { providerId, userDisplayName });
-
-      const triggerByTokens = historyTokens > tokenBudget.historyBudgetTokens * tokenBudget.summaryTriggerRatio;
-      const triggerByCount = history.length > tokenBudget.maxContextMessages;
-      const dropStats = dropTrackerRef.current[session.id];
-      const triggerByDropRatio = (dropStats?.consecutive ?? 0) >= 2;
-      if (!triggerByTokens && !triggerByCount && !triggerByDropRatio) return;
-
-      const summaryGap = tokenBudget.summaryMinGapMessages;
-      if (session.summaryMeta?.toMessageId) {
-        const summaryIndex = history.findIndex((message) => message.id === session.summaryMeta?.toMessageId);
-        if (summaryIndex >= 0) {
-          const gap = history.length - summaryIndex - 1;
-          if (gap < summaryGap) return;
-        }
-      } else if (history.length < summaryGap) {
-        return;
+    const controller = new AbortController();
+    const intent = summaryIntentRef.current;
+    summarizeAbortControllerRef.current = controller;
+    autoSummaryRunningRef.current = true;
+    setIsSummarizing(true);
+    setSummaryError(null);
+    const isCurrent = () => mountedRef.current && !controller.signal.aborted
+      && summarizeAbortControllerRef.current === controller && summaryIntentRef.current === intent
+      && activeSessionEpochRef.current === activeSessionEpoch && activeSessionIdRef.current === session.id
+      && providerEpochRef.current === providerEpoch && activeSessionRef.current?.settings.autoSummaryEnabled === true;
+    const assertCurrent = () => { if (!isCurrent()) controller.abort('superseded'); controller.signal.throwIfAborted(); };
+    let frozen = captureMagicTeaPartySummarySnapshot(session);
+    try {
+      const headers = await buildMagicTeaPartyRequestHeaders();
+      assertCurrent();
+      const claimed = await compareAndPatchMagicTeaPartySummary({ sessionId: session.id,
+        expectedSnapshot: captureMagicTeaPartySummarySnapshot(session),
+        patch: { autoSummaryState: { lastAttemptedThroughMessageId: plan.throughMessageId } },
+        signal: controller.signal, isCurrent });
+      assertCurrent();
+      if (!claimed) return;
+      onSummaryCommitted?.(claimed);
+      frozen = captureMagicTeaPartySummarySnapshot(claimed);
+      const response = await fetch('/api/magic-tea-party/summarize', {
+        method: 'POST', headers, signal: controller.signal,
+        body: JSON.stringify({ sessionId: session.id, mode: 'summary',
+          language: session.settings.language ?? preferences.language, userDisplayName,
+          contextWindowTokens: budget.contextWindowTokens, messages: projection.requestMessages,
+          customProvider: { ...buildMagicTeaPartyCustomProviderPayload(userProviderConfig), maxOutputTokens: budget.maxOutputTokens },
+        }),
+      });
+      assertCurrent();
+      const payload = await response.json().catch(() => null);
+      assertCurrent();
+      if (!response.ok) throw new Error(formatHttpErrorMessage({
+        serverMessage: resolveApiErrorMessage({ payload, fallback: '自动摘要失败' }), status: response.status, fallback: '自动摘要失败' }));
+      const raw = typeof payload?.summary === 'string' ? payload.summary.trim() : '';
+      const safeText = applyShieldWords(raw).filteredText;
+      if (!safeText.trim()) throw new Error('模型返回空摘要。');
+      const hasInputCheck = payload?.summaryInput !== undefined;
+      if (hasInputCheck && !matchesMagicTeaPartySummaryInput(payload.summaryInput, projection.summaryInput)) {
+        throw new Error('服务端摘要输入与本次选择不一致，请重试。');
       }
-
-      const keepRatio = 0.35;
-      const keepCount = Math.max(2, Math.ceil(history.length * keepRatio));
-      if (history.length <= keepCount) return;
-
-      const summarizedHistory = history.slice(0, history.length - keepCount);
-      if (summarizedHistory.length < 2) return;
-
-      autoSummaryRunningRef.current = true;
-      setIsSummarizing(true);
-      setSummaryError(null);
-
-      const MAX_SUMMARY_MESSAGES = 200;
-      const summarySeed = session.summary?.trim() || '';
-
-      const summaryCharLimit = resolveMagicTeaPartyMessageCharLimit(tokenBudget.contextWindowTokens);
-      const normalizedHistory = applyMagicTeaPartyMessageLimits(summarizedHistory, summaryCharLimit).messages.map(
-        (message) => ({
-          id: message.id,
-          role: message.role,
-          content: message.content,
-        })
-      );
-
-      const withSeed = summarySeed
-        ? [
-            {
-              id: randomUUID(),
-              role: 'system' as const,
-              content: `【既有摘要】\n${summarySeed.slice(0, 12_000)}`,
-            },
-            ...normalizedHistory,
-          ]
-        : normalizedHistory;
-
-      let summaryMessages = withSeed;
-      if (summaryMessages.length > MAX_SUMMARY_MESSAGES) {
-        const headCount = Math.max(1, Math.floor(MAX_SUMMARY_MESSAGES * 0.7));
-        const tailCount = MAX_SUMMARY_MESSAGES - headCount;
-        summaryMessages = [...withSeed.slice(0, headCount), ...withSeed.slice(-tailCount)];
-      }
-
-      const controller = new AbortController();
-      summarizeAbortControllerRef.current = controller;
-
-      try {
-        const response = await fetch('/api/magic-tea-party/summarize', {
-          method: 'POST',
-          headers: await buildMagicTeaPartyRequestHeaders(),
-          signal: controller.signal,
-          body: JSON.stringify({
-            sessionId: session.id,
-            mode: 'summary',
-            language: session.settings.language ?? preferences.language,
-            userDisplayName,
-            contextWindowTokens: tokenBudget.contextWindowTokens,
-            messages: summaryMessages,
-            customProvider: buildMagicTeaPartyCustomProviderPayload(userProviderConfig!),
-          }),
-        });
-
-        const payload = await response.json().catch(() => null);
-        if (!response.ok) {
-          const serverMessage = resolveApiErrorMessage({ payload, fallback: '摘要生成失败' });
-          setSummaryError(formatHttpErrorMessage({ serverMessage, status: response.status, fallback: '摘要生成失败' }));
-          return;
-        }
-
-        const summaryRaw = typeof payload?.summary === 'string' ? payload.summary.trim() : '';
-        if (!summaryRaw) {
-          setSummaryError('模型返回空摘要。');
-          return;
-        }
-
-        if (activeSessionId !== session.id) return;
-
-        const now = Date.now();
-        const safeText = applyShieldWords(summaryRaw).filteredText;
-        const summaryMeta: MagicTeaPartySession['summaryMeta'] = {
-          updatedAt: now,
-          fromMessageId: summarizedHistory[0]?.id,
-          toMessageId: summarizedHistory[summarizedHistory.length - 1]?.id,
-          tokenCount: estimateMagicTeaPartyHistoryTokens(summarizedHistory, { providerId, userDisplayName }),
-        };
-
-        const nextSession: MagicTeaPartySession = {
-          ...session,
-          summary: safeText,
-          summarySections: undefined,
-          summaryMeta,
-          updatedAt: now,
-        };
-        await persistSession(nextSession);
+      const { coverage: _coverage, tokenCount: _tokenCount, ...metadata } = claimed.summaryMeta ?? {};
+      const committed = await compareAndPatchMagicTeaPartySummary({ sessionId: session.id, expectedSnapshot: frozen,
+        patch: { summary: safeText, summarySections: undefined, summaryMeta: { ...metadata, updatedAt: Date.now(),
+          fromMessageId: scan.fromMessageId, toMessageId: scan.toMessageId,
+          ...(hasInputCheck ? { coverage: projection.coverage } : {}) } }, signal: controller.signal, isCurrent });
+      assertCurrent();
+      if (committed) {
+        onSummaryCommitted?.(committed);
         dropTrackerRef.current[session.id] = { consecutive: 0, lastRatio: 0 };
-
-        const latestMessages = messagesRef.current;
-        const cutoffId = summarizedHistory[summarizedHistory.length - 1]?.id;
-        if (!cutoffId) return;
-        const cutoffIndex = latestMessages.findIndex((message) => message.id === cutoffId);
-        if (cutoffIndex < 0) return;
-
-        const removed = latestMessages.slice(0, cutoffIndex + 1);
-        const remaining = latestMessages.slice(cutoffIndex + 1);
-        if (removed.length > 0) {
-          setMessages(remaining);
-          await deleteMagicTeaPartyMessages(removed.map((message) => message.id));
-        }
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') return;
-        const message = error instanceof Error ? error.message : '自动摘要失败';
-        setSummaryError(message);
-      } finally {
-        if (summarizeAbortControllerRef.current === controller) {
-          summarizeAbortControllerRef.current = null;
-        }
-        autoSummaryRunningRef.current = false;
-        setIsSummarizing(false);
       }
-    },
-    [
-      activeSessionId,
-      isSummarizing,
-      persistSession,
-      preferences.enableSummary,
-      preferences.language,
-      preferences.userDisplayName,
-      setMessages,
-      userProviderConfig,
-    ]
-  );
+    } catch (error) {
+      if (isCurrent()) {
+        const stored = await getMagicTeaPartySession(session.id).catch(() => null);
+        if (isCurrent() && stored && captureMagicTeaPartySummarySnapshot(stored) === frozen) {
+          setSummaryError(error instanceof Error ? error.message : '自动摘要失败');
+        }
+      }
+    } finally {
+      if (summarizeAbortControllerRef.current === controller) {
+        summarizeAbortControllerRef.current = null;
+        autoSummaryRunningRef.current = false;
+        if (mountedRef.current) setIsSummarizing(false);
+      }
+    }
+  }, [activeSessionEpoch, ensureProviderReady, onSummaryCommitted, preferences.language, preferences.userDisplayName,
+    providerEpoch, userProviderConfig]);
 
   const sendMessage = useCallback(
     async (text: string) => {
       if (!activeSession) return false;
-      if (isGenerating) return false;
+      if (isGenerating || generationEntryRef.current) return false;
+      cancelPendingSummary();
       const trimmed = text.trim();
       if (!trimmed) return false;
 
@@ -1415,93 +1537,129 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         return false;
       }
 
-      onGlobalError?.(null);
+      const controller = new AbortController();
+      generationEntryRef.current = controller;
+      abortControllerRef.current = controller;
+      setIsGenerating(true);
+      let preparedAssistant: MagicTeaPartyMessage | null = null;
+      try {
+        onGlobalError?.(null);
 
-      const redirectTarget = await getSensitiveWordRedirectTarget(trimmed, { reason: '使用危险符文' });
-      if (redirectTarget) {
-        persistArrestedBackup({
-          triggerSource: 'input',
-          reason: '使用危险符文',
-          origin: '/magic-tea-party',
-          items: [
-            {
-              label: '魔法茶会输入',
-              filename: 'magic-tea-party-input.txt',
-              mimeType: 'text/plain',
-              content: trimmed,
-            },
-          ],
+        const redirectTarget = await getSensitiveWordRedirectTarget(trimmed, { reason: '使用危险符文' });
+        assertGenerationActive(controller, activeSession.id);
+        if (redirectTarget) {
+          persistArrestedBackup({
+            triggerSource: 'input',
+            reason: '使用危险符文',
+            origin: '/magic-tea-party',
+            items: [
+              {
+                label: '魔法茶会输入',
+                filename: 'magic-tea-party-input.txt',
+                mimeType: 'text/plain',
+                content: trimmed,
+              },
+            ],
+          });
+          await router.push(redirectTarget as any);
+          return false;
+        }
+
+        const now = Date.now();
+        const sessionOutputFormat = (activeSession.settings.outputFormat ?? 'jsonl') as MagicTeaPartyOutputFormat;
+        const userDisplayNameAtSend = resolvePromptSettings(activeSession, sessionOutputFormat).userDisplayName;
+        const player = resolveMagicTeaPartyPlayerIdentity({ roles: activeSession.roles,
+          playerRoleId: activeSession.playerRoleId, userDisplayName: userDisplayNameAtSend });
+        const userMessage: MagicTeaPartyMessage = {
+          id: randomUUID(),
+          sessionId: activeSession.id,
+          role: 'user',
+          content: trimmed,
+          createdAt: now,
+          status: 'done',
+          ...(player.playerRoleId ? { speakerId: player.playerRoleId } : {}),
+          meta: { speakerName: player.speakerName },
+        };
+
+        const assistantMessageId = randomUUID();
+        const assistantMessage: MagicTeaPartyMessage = {
+          id: assistantMessageId,
+          sessionId: activeSession.id,
+          role: 'assistant',
+          content: '',
+          createdAt: now + 1,
+          status: 'streaming',
+          sourceMessageId: userMessage.id,
+          meta: { kind: 'reply', outputFormat: sessionOutputFormat },
+        };
+
+        preparedAssistant = assistantMessage;
+        const nextMessages = [...messages, userMessage, assistantMessage];
+        setMessages(nextMessages);
+
+        await putMagicTeaPartyMessage(userMessage);
+        assertGenerationActive(controller, activeSession.id);
+        await putMagicTeaPartyMessage(assistantMessage);
+        assertGenerationActive(controller, activeSession.id);
+
+        const updatedSession: MagicTeaPartySession = { ...activeSession, updatedAt: now, playerRoleId: player.playerRoleId };
+        await persistSession(updatedSession, { preserveSummary: true });
+        assertGenerationActive(controller, activeSession.id);
+
+        const { history: historyForRequest, trimStats } = buildHistoryForRequest({
+          session: updatedSession,
+          messages: [...messages, userMessage],
+          outputFormat: sessionOutputFormat,
         });
-        await router.push(redirectTarget as any);
+
+        const finalSession = await runGenerateStream({
+          session: updatedSession,
+          controller,
+          historyForRequest,
+          outputFormat: sessionOutputFormat,
+          assistantMessageId,
+          assistantMessage,
+          arrestedBackupInput: trimmed,
+        });
+        if (!isGenerationCurrent(controller, activeSession.id)) return false;
+        if (finalSession?.autoSummaryEligible) {
+          recordDropStats(updatedSession.id, trimStats.droppedRatio);
+          void maybeAutoSummarize(finalSession.session, [...messages, userMessage, finalSession.assistant]);
+        } else {
+          recordDropStats(updatedSession.id, 0);
+        }
+        return true;
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+        if (preparedAssistant) {
+          const stopped: MagicTeaPartyMessage = {
+            ...preparedAssistant, status: 'error', error: { code: 'cancelled', message: '生成已取消。' },
+          };
+          if (activeSessionIdRef.current === activeSession.id) {
+            setMessages((prev) => prev.map((message) => message.id === stopped.id ? stopped : message));
+          }
+          await putMagicTeaPartyMessage(stopped);
+        }
         return false;
+      } finally {
+        if (generationEntryRef.current === controller) {
+          generationEntryRef.current = null;
+          setIsGenerating(false);
+        }
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
       }
-
-      const now = Date.now();
-      const sessionOutputFormat = (activeSession.settings.outputFormat ?? 'jsonl') as MagicTeaPartyOutputFormat;
-      const playerRoleIdAtSend = activeSession.playerRoleId ?? null;
-      const userDisplayNameAtSend =
-        (activeSession.settings.userDisplayName || preferences.userDisplayName || '旅人').trim() || '旅人';
-      const playerRoleNameAtSend = playerRoleIdAtSend
-        ? (activeSession.roles ?? []).find((role) => role.id === playerRoleIdAtSend)?.name ?? ''
-        : '';
-      const userMessage: MagicTeaPartyMessage = {
-        id: randomUUID(),
-        sessionId: activeSession.id,
-        role: 'user',
-        content: trimmed,
-        createdAt: now,
-        status: 'done',
-        ...(playerRoleIdAtSend ? { speakerId: playerRoleIdAtSend } : {}),
-        meta: { speakerName: playerRoleIdAtSend ? playerRoleNameAtSend || playerRoleIdAtSend : userDisplayNameAtSend },
-      };
-
-      const assistantMessageId = randomUUID();
-      const assistantMessage: MagicTeaPartyMessage = {
-        id: assistantMessageId,
-        sessionId: activeSession.id,
-        role: 'assistant',
-        content: '',
-        createdAt: now + 1,
-        status: 'streaming',
-        sourceMessageId: userMessage.id,
-        meta: { kind: 'reply', outputFormat: sessionOutputFormat },
-      };
-
-      const nextMessages = [...messages, userMessage, assistantMessage];
-      setMessages(nextMessages);
-
-      await putMagicTeaPartyMessage(userMessage);
-      await putMagicTeaPartyMessage(assistantMessage);
-
-      const updatedSession: MagicTeaPartySession = { ...activeSession, updatedAt: now };
-      await persistSession(updatedSession);
-
-      const { history: historyForRequest, trimStats } = buildHistoryForRequest({
-        session: updatedSession,
-        messages: [...messages, userMessage],
-        outputFormat: sessionOutputFormat,
-      });
-      recordDropStats(updatedSession.id, trimStats.droppedRatio);
-
-      const finalSession = await runGenerateStream({
-        session: updatedSession,
-        historyForRequest,
-        outputFormat: sessionOutputFormat,
-        assistantMessageId,
-        assistantMessage,
-        arrestedBackupInput: trimmed,
-      });
-      if (finalSession) void maybeAutoSummarize(finalSession);
-      return true;
     },
     [
       activeSession,
+      cancelPendingSummary,
+      assertGenerationActive,
       buildHistoryForRequest,
       ensureProviderReady,
       isGenerating,
+      isGenerationCurrent,
       messages,
       onGlobalError,
-      preferences.userDisplayName,
+      resolvePromptSettings,
       persistSession,
       router,
       runGenerateStream,
@@ -1513,7 +1671,8 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
 
   const continueGeneration = useCallback(async () => {
     if (!activeSession) return;
-    if (isGenerating) return;
+    if (isGenerating || generationEntryRef.current) return;
+    cancelPendingSummary();
 
     const providerCheck = ensureProviderReady();
     if (!providerCheck.ok) {
@@ -1521,53 +1680,89 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       return;
     }
 
-    onGlobalError?.(null);
+    const controller = new AbortController();
+    generationEntryRef.current = controller;
+    abortControllerRef.current = controller;
+    setIsGenerating(true);
+    let preparedAssistant: MagicTeaPartyMessage | null = null;
+    try {
+      onGlobalError?.(null);
 
-    const now = Date.now();
-    const sessionOutputFormat = (activeSession.settings.outputFormat ?? 'jsonl') as MagicTeaPartyOutputFormat;
+      const now = Date.now();
+      const sessionOutputFormat = (activeSession.settings.outputFormat ?? 'jsonl') as MagicTeaPartyOutputFormat;
 
-    const assistantMessageId = randomUUID();
-    const lastUserMessageId = [...messages].reverse().find((message) => message.role === 'user')?.id;
-    const kind = messages.length === 0 ? 'opening' : 'continue';
+      const assistantMessageId = randomUUID();
+      const lastUserMessageId = [...messages].reverse().find((message) => message.role === 'user')?.id;
+      const kind = messages.length === 0 ? 'opening' : 'continue';
 
-    const assistantMessage: MagicTeaPartyMessage = {
-      id: assistantMessageId,
-      sessionId: activeSession.id,
-      role: 'assistant',
-      content: '',
-      createdAt: now,
-      status: 'streaming',
-      ...(lastUserMessageId ? { sourceMessageId: lastUserMessageId } : {}),
-      meta: { kind, outputFormat: sessionOutputFormat },
-    };
+      const assistantMessage: MagicTeaPartyMessage = {
+        id: assistantMessageId,
+        sessionId: activeSession.id,
+        role: 'assistant',
+        content: '',
+        createdAt: now,
+        status: 'streaming',
+        ...(lastUserMessageId ? { sourceMessageId: lastUserMessageId } : {}),
+        meta: { kind, outputFormat: sessionOutputFormat },
+      };
 
-    const nextMessages = [...messages, assistantMessage];
-    setMessages(nextMessages);
-    await putMagicTeaPartyMessage(assistantMessage);
+      preparedAssistant = assistantMessage;
+      const nextMessages = [...messages, assistantMessage];
+      setMessages(nextMessages);
+      await putMagicTeaPartyMessage(assistantMessage);
+      assertGenerationActive(controller, activeSession.id);
 
-    const updatedSession: MagicTeaPartySession = { ...activeSession, updatedAt: now };
-    await persistSession(updatedSession);
+      const updatedSession: MagicTeaPartySession = { ...activeSession, updatedAt: now };
+      await persistSession(updatedSession, { preserveSummary: true });
+      assertGenerationActive(controller, activeSession.id);
 
-    const { history: baseHistory, trimStats } = buildHistoryForRequest({
-      session: updatedSession,
-      messages,
-      outputFormat: sessionOutputFormat,
-    });
-    recordDropStats(updatedSession.id, trimStats.droppedRatio);
+      const { history: baseHistory, trimStats } = buildHistoryForRequest({
+        session: updatedSession,
+        messages,
+        outputFormat: sessionOutputFormat,
+      });
 
-    const finalSession = await runGenerateStream({
-      session: updatedSession,
-      historyForRequest: appendMagicTeaPartySystemInstruction(baseHistory, kind, randomUUID()),
-      outputFormat: sessionOutputFormat,
-      assistantMessageId,
-      assistantMessage,
-    });
-    if (finalSession) void maybeAutoSummarize(finalSession);
+      const finalSession = await runGenerateStream({
+        session: updatedSession,
+        controller,
+        historyForRequest: appendMagicTeaPartySystemInstruction(baseHistory, kind, randomUUID()),
+        outputFormat: sessionOutputFormat,
+        assistantMessageId,
+        assistantMessage,
+      });
+      if (kind === 'continue' && finalSession?.autoSummaryEligible && isGenerationCurrent(controller, activeSession.id)) {
+        recordDropStats(updatedSession.id, trimStats.droppedRatio);
+        void maybeAutoSummarize(finalSession.session, [...messages, finalSession.assistant]);
+      } else {
+        recordDropStats(updatedSession.id, 0);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+      if (preparedAssistant) {
+        const stopped: MagicTeaPartyMessage = {
+          ...preparedAssistant, status: 'error', error: { code: 'cancelled', message: '生成已取消。' },
+        };
+        if (activeSessionIdRef.current === activeSession.id) {
+          setMessages((prev) => prev.map((message) => message.id === stopped.id ? stopped : message));
+        }
+        await putMagicTeaPartyMessage(stopped);
+      }
+      return;
+    } finally {
+      if (generationEntryRef.current === controller) {
+        generationEntryRef.current = null;
+        setIsGenerating(false);
+      }
+      if (abortControllerRef.current === controller) abortControllerRef.current = null;
+    }
   }, [
     activeSession,
+    cancelPendingSummary,
+    assertGenerationActive,
     buildHistoryForRequest,
     ensureProviderReady,
     isGenerating,
+    isGenerationCurrent,
     messages,
     onGlobalError,
     persistSession,
@@ -1578,8 +1773,8 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
   ]);
 
   const generateChoices = useCallback(async () => {
-    if (!activeSession) return;
-    if (isGenerating) return;
+    if (!activeSession || isGenerating || generationEntryRef.current) return;
+    cancelPendingSummary();
 
     const providerCheck = ensureProviderReady();
     if (!providerCheck.ok) {
@@ -1587,6 +1782,10 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       return;
     }
 
+    const controller = new AbortController();
+    generationEntryRef.current = controller;
+    abortControllerRef.current = controller;
+    setIsGenerating(true);
     onGlobalError?.(null);
 
     const now = Date.now();
@@ -1600,78 +1799,121 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       createdAt: now,
       status: 'streaming',
       ...(lastUserMessageId ? { sourceMessageId: lastUserMessageId } : {}),
-      meta: { kind: 'choices', outputFormat: 'jsonl' },
+      meta: { kind: 'choices', outputFormat: 'jsonl', choicesValid: false, rawOutput: '' },
     };
-
-    const nextMessages = [...messages, assistantMessage];
-    setMessages(nextMessages);
-    await putMagicTeaPartyMessage(assistantMessage);
-
     const updatedSession: MagicTeaPartySession = { ...activeSession, updatedAt: now };
-    await persistSession(updatedSession);
-
-    const { history: historyForRequest } = buildHistoryForRequest({
-      session: updatedSession,
-      messages,
-      outputFormat: 'jsonl',
-    });
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    setIsGenerating(true);
+    let latestReasoning: AIReasoningEnvelope | null = null;
+    let latestUsage: Record<string, unknown> | null = null;
+    let latestAiModel: string | null = null;
+    let previewOpen = true;
+    const ownsCurrentSession = () => generationEntryRef.current === controller && activeSessionIdRef.current === activeSession.id;
+    const canPreview = () => previewOpen && ownsCurrentSession() && !controller.signal.aborted;
 
     const preview = createMagicTeaPartyStreamPreview({
       outputFormat: 'jsonl',
       onUpdate: (update) => {
-        setMessages((prev) =>
+        if (!canPreview()) return;
+        setMessages((prev) => !canPreview() ? prev :
           prev.map((m) => {
             if (m.id !== assistantMessageId) return m;
-            const patch: Partial<MagicTeaPartyMessage> = {
+            return {
+              ...m,
               content: update.content,
               ...(typeof update.status === 'string' ? { status: update.status } : {}),
-              ...(update.includeJsonl ? { segments: update.segments, choices: update.choices } : {}),
+              ...(update.includeJsonl ? { segments: update.segments } : {}),
             };
-            return { ...m, ...patch };
           })
         );
-        if (update.notices && update.notices.length > 0) {
-          emitNotices(update.notices);
-        }
+        if (update.notices?.length) emitNotices(update.notices);
       },
     });
     const safety = createMagicTeaPartyStreamSafety({
       outputFormat: 'jsonl',
-      onSafePreview: (safeText) => {
-        preview.applySafeText(safeText);
-      },
+      onSafePreview: (safeText) => { if (canPreview()) preview.applySafeText(safeText); },
       onBlocked: (safeText) => {
+        if (!canPreview()) return;
         preview.applySafeText(safeText, 'blocked');
         controller.abort('output-safety');
       },
     });
-    let latestReasoning: AIReasoningEnvelope | null = null;
-    let latestUsage: Record<string, unknown> | null = null;
-    let latestAiModel: string | null = null;
 
     const applyAssistantMetaPatch = () => {
-      setMessages((prev) =>
+      if (!canPreview()) return;
+      setMessages((prev) => !canPreview() ? prev :
         prev.map((message) =>
           message.id === assistantMessageId
-            ? mergeAssistantAiMeta(message, {
-                reasoning: latestReasoning,
-                usage: latestUsage,
-                aiModel: latestAiModel,
-              })
+            ? mergeAssistantAiMeta(message, { reasoning: latestReasoning, usage: latestUsage, aiModel: latestAiModel })
             : message
         )
       );
     };
+    const saveProjection = async (
+      result: MagicTeaPartyStreamSafetyResult,
+      completion: MagicTeaPartyChoicesCompletion,
+      failure?: { code: string; message: string }
+    ) => {
+      previewOpen = false;
+      safety.clearTimer();
+      const projection = projectMagicTeaPartyChoices({
+        rawText: result.safeText,
+        completion: result.status === 'blocked' ? 'blocked' : completion,
+      });
+      const extraNotices = buildChoiceNotices({
+        choices: projection.segments.filter((segment) => segment.type === 'choices').at(-1)?.items,
+        expectedCount: activeSession.settings.choiceCount ?? preferences.choiceCount,
+        enableChoices: true,
+        stage: 'choices',
+      });
+      const notices = [...projection.notices, ...extraNotices];
+      if (ownsCurrentSession()) emitNotices(notices);
+      const finalAssistant: MagicTeaPartyMessage = mergeAssistantAiMeta({
+        ...assistantMessage,
+        content: projection.content,
+        segments: projection.segments,
+        choices: projection.choices,
+        status: projection.status,
+        ...(projection.error ? { error: failure && projection.status !== 'blocked' ? failure : projection.error } : {}),
+        meta: { ...assistantMessage.meta, rawOutput: result.safeText, completion: result.status === 'blocked' ? 'blocked' : completion, choicesValid: projection.lastChoices !== null, notices },
+        ...(projection.status === 'blocked'
+          ? { safety: { status: 'blocked', blockedBy: 'output', blockedAt: result.blockedAt ?? Date.now(), action: 'soft-block' } }
+          : { safety: { status: 'ok' } }),
+        ...(projection.status === 'blocked' && typeof result.truncatedAt === 'number' ? { truncatedAt: result.truncatedAt } : {}),
+      }, { reasoning: latestReasoning, usage: latestUsage, aiModel: latestAiModel });
+      if (ownsCurrentSession()) {
+        setMessages((prev) => prev.map((m) => (m.id === assistantMessageId ? finalAssistant : m)));
+      }
+      try {
+        await putMagicTeaPartyMessage(finalAssistant);
+        if (projection.lastChoices && ownsCurrentSession() && !controller.signal.aborted) {
+          await persistSession({ ...updatedSession, lastChoices: projection.lastChoices, updatedAt: Date.now() });
+        }
+      } catch (error) {
+        if (ownsCurrentSession()) {
+          const message = error instanceof Error ? error.message : '本地存储不可用';
+          onGlobalError?.(`选项结果尚未完整保存：${message}。内容仍保留在当前窗口。`);
+        }
+      }
+    };
+
     try {
+      setMessages([...messages, assistantMessage]);
+      await putMagicTeaPartyMessage(assistantMessage);
+      assertGenerationActive(controller, activeSession.id);
+      await persistSession(updatedSession, { preserveSummary: true });
+      assertGenerationActive(controller, activeSession.id);
+      const { history: historyForRequest } = buildHistoryForRequest({
+        session: updatedSession,
+        messages,
+        outputFormat: 'jsonl',
+      });
+      assertGenerationActive(controller, activeSession.id);
+      const headers = await buildMagicTeaPartyRequestHeaders({ acceptSse: true });
+      assertGenerationActive(controller, activeSession.id);
       const generationIntent = generationApiIntentLatch.tryAcquire();
-      if (!generationIntent) return;
+      if (!generationIntent) throw new Error('另一项生成请求仍在处理中。');
       const response = await generationIntent.dispatch('/api/magic-tea-party/generate-choices?format=sse', {
         method: 'POST',
-        headers: await buildMagicTeaPartyRequestHeaders({ acceptSse: true }),
+        headers,
         signal: controller.signal,
         body: JSON.stringify({
           sessionId: activeSession.id,
@@ -1696,34 +1938,26 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       if (!response.ok) {
         const payload = await response.json().catch(() => null);
         const shouldRedirect = Boolean(payload?.shouldRedirect);
-        if (shouldRedirect) {
-          const reason = typeof payload?.reason === 'string' ? payload.reason : '使用危险符文';
-          const blockedMessage: MagicTeaPartyMessage = {
-            ...assistantMessage,
-            status: 'blocked',
-            safety: { status: 'blocked', blockedBy: 'server', blockedAt: Date.now(), action: 'redirect' },
-            error: { code: `${response.status}`, message: reason },
-          };
-          setMessages((prev) => prev.map((m) => (m.id === assistantMessageId ? blockedMessage : m)));
-          await putMagicTeaPartyMessage(blockedMessage);
-          await router.push('/arrested');
-          return;
-        }
-
-        const errorMessage = resolveApiErrorMessage({ payload, fallback: `请求失败（${response.status}）` });
-
-        setMessages((prev) =>
-          prev.map((m) => (m.id === assistantMessageId ? { ...m, status: 'error', error: { code: `${response.status}`, message: errorMessage } } : m))
-        );
-        await putMagicTeaPartyMessage({
+        const errorMessage = shouldRedirect
+          ? (typeof payload?.reason === 'string' ? payload.reason : '使用危险符文')
+          : resolveApiErrorMessage({ payload, fallback: `请求失败（${response.status}）` });
+        previewOpen = false;
+        const failedMessage: MagicTeaPartyMessage = {
           ...assistantMessage,
-          status: 'error',
+          status: shouldRedirect ? 'blocked' : 'error',
+          ...(shouldRedirect ? { safety: { status: 'blocked', blockedBy: 'server', blockedAt: Date.now(), action: 'redirect' } } : {}),
           error: { code: `${response.status}`, message: errorMessage },
-        });
+        };
+        if (ownsCurrentSession()) {
+          setMessages((prev) => prev.map((m) => (m.id === assistantMessageId ? failedMessage : m)));
+        }
+        await putMagicTeaPartyMessage(failedMessage);
+        if (shouldRedirect && ownsCurrentSession() && !controller.signal.aborted) await router.push('/arrested');
         return;
       }
 
       const { text: streamedText } = await readTextAndReasoningStreamFromResponse(response, {
+        onSoftTimeout: (event) => { if (canPreview()) emitNotices([streamTimeoutNotice(event)]); },
         label: '魔法茶会选项',
         onText: (accumulated) => {
           safety.ingest(accumulated);
@@ -1738,90 +1972,27 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
           applyAssistantMetaPatch();
         },
       });
-
-      const { safeText, status, blockedAt, truncatedAt } = await safety.finalize(streamedText);
-
-      const parsed = parseMagicTeaPartyJsonl(safeText);
-      const sideChannelBundle = extractMagicTeaPartySideChannelsFromJsonl(safeText);
-      const expectedCount = activeSession.settings.choiceCount ?? preferences.choiceCount;
-      const extraNotices = buildChoiceNotices({
-        choices: parsed.choices ?? undefined,
-        expectedCount,
-        enableChoices: true,
-        stage: 'choices',
-      });
-      const allNotices = [...sideChannelBundle.notices, ...extraNotices];
-      emitNotices(allNotices);
-      const hasErrorNotice = allNotices.some((notice) => notice.level === 'error');
-      const previewText = buildMagicTeaPartyJsonlPreview(safeText);
-      const finalAssistant: MagicTeaPartyMessage = mergeAssistantAiMeta({
-        ...assistantMessage,
-        content: previewText,
-        status,
-        ...(parsed.segments ? { segments: parsed.segments, choices: parsed.choices ?? undefined } : {}),
-        ...(status === 'blocked'
-          ? { safety: { status: 'blocked', blockedBy: 'output', blockedAt: blockedAt ?? Date.now(), action: 'soft-block' } }
-          : { safety: { status: 'ok' } }),
-        ...(status === 'blocked' && typeof truncatedAt === 'number' ? { truncatedAt } : {}),
-      }, {
-        reasoning: latestReasoning,
-        usage: latestUsage,
-        aiModel: latestAiModel,
-      });
-
-      setMessages((prev) => prev.map((m) => (m.id === assistantMessageId ? finalAssistant : m)));
-      await putMagicTeaPartyMessage(finalAssistant);
-      await persistSession({
-        ...updatedSession,
-        ...(parsed.choices && parsed.choices.length > 0 && !hasErrorNotice ? { lastChoices: parsed.choices } : {}),
-        updatedAt: Date.now(),
-      });
+      const result = await safety.finalize(streamedText);
+      await saveProjection(result, controller.signal.aborted ? 'stopped' : 'completed');
     } catch (error) {
-      safety.clearTimer();
-      if (error instanceof Error && error.name === 'AbortError') {
-        const { safeText, status, blockedAt, truncatedAt } = await safety.finalizeAfterAbort(controller.signal.reason);
-        const parsed = parseMagicTeaPartyJsonl(safeText);
-        const sideChannelBundle = extractMagicTeaPartySideChannelsFromJsonl(safeText);
-        const expectedCount = activeSession.settings.choiceCount ?? preferences.choiceCount;
-        const extraNotices = buildChoiceNotices({
-          choices: parsed.choices ?? undefined,
-          expectedCount,
-          enableChoices: true,
-          stage: 'choices',
-        });
-        const allNotices = [...sideChannelBundle.notices, ...extraNotices];
-        emitNotices(allNotices);
-        const previewText = buildMagicTeaPartyJsonlPreview(safeText);
-        const finalAssistant: MagicTeaPartyMessage = mergeAssistantAiMeta({
-          ...assistantMessage,
-          content: previewText,
-          status,
-          ...(parsed.segments ? { segments: parsed.segments, choices: parsed.choices ?? undefined } : {}),
-          ...(status === 'blocked'
-            ? { safety: { status: 'blocked', blockedBy: 'output', blockedAt: blockedAt ?? Date.now(), action: 'soft-block' } }
-            : { safety: { status: 'ok' } }),
-          ...(status === 'blocked' && typeof truncatedAt === 'number' ? { truncatedAt } : {}),
-        }, {
-          reasoning: latestReasoning,
-          usage: latestUsage,
-          aiModel: latestAiModel,
-        });
-        setMessages((prev) => prev.map((m) => (m.id === assistantMessageId ? finalAssistant : m)));
-        await putMagicTeaPartyMessage(finalAssistant);
-        return;
-      }
-
-      const message = error instanceof Error ? error.message : '生成失败';
-      setMessages((prev) =>
-        prev.map((m) => (m.id === assistantMessageId ? { ...m, status: 'error', error: { code: 'exception', message } } : m))
-      );
-      await putMagicTeaPartyMessage({ ...assistantMessage, status: 'error', error: { code: 'exception', message } });
+      const stopped = controller.signal.aborted || (error instanceof Error && error.name === 'AbortError');
+      const result = await safety.finalizeAfterAbort(controller.signal.reason);
+      await saveProjection(result, stopped ? 'stopped' : 'failed', stopped ? undefined : {
+        code: 'exception', message: error instanceof Error ? error.message : '生成失败',
+      });
     } finally {
-      abortControllerRef.current = null;
-      setIsGenerating(false);
+      previewOpen = false;
+      safety.clearTimer();
+      if (generationEntryRef.current === controller) {
+        generationEntryRef.current = null;
+        setIsGenerating(false);
+      }
+      if (abortControllerRef.current === controller) abortControllerRef.current = null;
     }
   }, [
     activeSession,
+    cancelPendingSummary,
+    assertGenerationActive,
     buildChoiceNotices,
     buildHistoryForRequest,
     buildRequestSettings,
@@ -1838,26 +2009,48 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
     userProviderConfig,
   ]);
 
-  const clearSummary = useCallback(async () => {
-    if (!activeSession) return;
+  const saveSummary = useCallback(async (patch: MagicTeaPartySummaryPatch) => {
+    if (!activeSession || activeSessionIdRef.current !== activeSession.id || activeSessionEpochRef.current !== activeSessionEpoch) return false;
+    cancelPendingSummary();
     setSummaryError(null);
-    const now = Date.now();
-    await persistSession({ ...activeSession, summary: undefined, summarySections: undefined, summaryMeta: undefined, updatedAt: now });
-  }, [activeSession, persistSession]);
+    const intent = summaryIntentRef.current;
+    const isCurrent = () => mountedRef.current && activeSessionIdRef.current === activeSession.id
+      && activeSessionEpochRef.current === activeSessionEpoch && summaryIntentRef.current === intent;
+    try {
+      const committed = await compareAndPatchMagicTeaPartySummary({ sessionId: activeSession.id,
+      expectedSnapshot: captureMagicTeaPartySummarySnapshot(activeSession), patch, isCurrent });
+      if (committed && isCurrent()) { onSummaryCommitted?.(committed); return true; }
+      if (isCurrent()) setSummaryError('摘要已在其他位置更改，草稿已保留。请重新加载后核对。');
+      return false;
+    } catch (error) {
+      if (isCurrent()) setSummaryError(error instanceof Error ? error.message : '保存摘要失败');
+      return false;
+    }
+  }, [activeSession, activeSessionEpoch, cancelPendingSummary, onSummaryCommitted]);
+
+  const clearSummary = useCallback(async () => {
+    const { coverage: _coverage, tokenCount: _tokenCount, fromMessageId: _from, toMessageId: _to,
+      ...extensions } = activeSession?.summaryMeta ?? {};
+    return await saveSummary({ summary: undefined, summarySections: undefined,
+      summaryMeta: Object.keys(extensions).length ? { ...extensions, updatedAt: Date.now() } : undefined });
+  }, [activeSession, saveSummary]);
 
   const generateSummary = useCallback(async () => {
-    if (!activeSession) return;
-    if (isGenerating || isSummarizing) return;
+    if (!activeSession || activeSessionIdRef.current !== activeSession.id || activeSessionEpochRef.current !== activeSessionEpoch) return false;
+    if (isGenerating || generationEntryRef.current || (summarizeAbortControllerRef.current && !autoSummaryRunningRef.current)) return false;
+    cancelPendingSummary();
+    const intent = summaryIntentRef.current;
+    const frozen = captureMagicTeaPartySummarySnapshot(activeSession);
 
     const providerCheck = ensureProviderReady();
     if (!providerCheck.ok) {
       onGlobalError?.(providerCheck.message);
-      return;
+      return false;
     }
 
     if (!userProviderConfig) {
       onGlobalError?.('请先配置模型与 API Key。');
-      return;
+      return false;
     }
 
     onGlobalError?.(null);
@@ -1867,7 +2060,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
 
     if (rawHistoryForSummary.length === 0) {
       setSummaryError('还没有可用于摘要的对话。');
-      return;
+      return false;
     }
 
     const summaryTokenBudget = resolveMagicTeaPartyTokenBudget(
@@ -1882,24 +2075,44 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         activeSession.settings.userDisplayName || preferences.userDisplayName || '旅人',
       minKeep: 2,
     });
-    const historyForRequest = applyMagicTeaPartyMessageLimits(
-      trimmedForSummary,
-      resolveMagicTeaPartyMessageCharLimit(summaryTokenBudget.contextWindowTokens)
-    ).messages;
+    const projection = projectMagicTeaPartySummaryInput({
+      messages: trimmedForSummary,
+      contextWindowTokens: summaryTokenBudget.contextWindowTokens,
+      language: activeSession.settings.language ?? preferences.language,
+      userDisplayName: activeSession.settings.userDisplayName || preferences.userDisplayName || '旅人',
+      sourceMessageCount: rawHistoryForSummary.length,
+    });
+    const historyForRequest = projection.requestMessages;
 
     if (historyForRequest.length === 0) {
       setSummaryError('还没有可用于摘要的对话。');
-      return;
+      return false;
+    }
+
+    const requestChars = historyForRequest.reduce((total, message) => total + message.content.length, 0);
+    if (isMagicTeaPartyTotalOverflow(requestChars)) {
+      setSummaryError(formatMagicTeaPartyTotalOverflowMessage(requestChars));
+      return false;
     }
 
     const controller = new AbortController();
+    generationEntryRef.current = controller;
+    abortControllerRef.current = controller;
     summarizeAbortControllerRef.current = controller;
+    setIsGenerating(true);
     setIsSummarizing(true);
+    const assertSummaryActive = () => {
+      if (!mountedRef.current || activeSessionEpochRef.current !== activeSessionEpoch
+        || providerEpochRef.current !== providerEpoch || summaryIntentRef.current !== intent) controller.abort('superseded');
+      assertGenerationActive(controller, activeSession.id);
+    };
 
     try {
+      const headers = await buildMagicTeaPartyRequestHeaders();
+      assertSummaryActive();
       const response = await fetch('/api/magic-tea-party/summarize', {
         method: 'POST',
-        headers: await buildMagicTeaPartyRequestHeaders(),
+        headers,
         signal: controller.signal,
         body: JSON.stringify({
           sessionId: activeSession.id,
@@ -1912,30 +2125,42 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         }),
       });
 
+      assertSummaryActive();
       const payload = await response.json().catch(() => null);
+      assertSummaryActive();
 
       if (!response.ok) {
         const shouldRedirect = Boolean(payload?.shouldRedirect);
         const reason = typeof payload?.reason === 'string' ? payload.reason : '';
         const serverMessage = resolveApiErrorMessage({ payload, fallback: '摘要生成失败' });
         const errorMessage = formatHttpErrorMessage({ serverMessage, status: response.status, fallback: '摘要生成失败' });
-        setSummaryError((shouldRedirect ? reason : errorMessage) || errorMessage);
-        return;
+        throw new Error((shouldRedirect ? reason : errorMessage) || errorMessage);
       }
 
       const summaryRaw = typeof payload?.summary === 'string' ? payload.summary.trim() : '';
       if (!summaryRaw) {
-        setSummaryError('模型返回空摘要。');
-        return;
+        throw new Error('模型返回空摘要。');
+      }
+
+      const hasInputCheck = payload?.summaryInput !== undefined;
+      if (hasInputCheck && !matchesMagicTeaPartySummaryInput(payload.summaryInput, projection.summaryInput)) {
+        throw new Error('服务端摘要输入与本次选择不一致，请重试。');
       }
 
       const now = Date.now();
       const safeText = applyShieldWords(summaryRaw).filteredText;
+      if (!safeText.trim()) {
+        throw new Error('模型返回空摘要。');
+      }
       const summaryMeta: MagicTeaPartySession['summaryMeta'] = {
+        ...activeSession.summaryMeta,
         updatedAt: now,
         fromMessageId: rawHistoryForSummary[0]?.id,
         toMessageId: rawHistoryForSummary[rawHistoryForSummary.length - 1]?.id,
       };
+      delete summaryMeta.tokenCount;
+      delete summaryMeta.coverage;
+      if (hasInputCheck) summaryMeta.coverage = projection.coverage;
 
       const nextSession: MagicTeaPartySession = {
         ...activeSession,
@@ -1944,25 +2169,48 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         summaryMeta,
         updatedAt: now,
       };
-      await persistSession(nextSession);
+      assertSummaryActive();
+      const committed = await compareAndPatchMagicTeaPartySummary({ sessionId: activeSession.id, expectedSnapshot: frozen,
+        patch: { summary: nextSession.summary, summarySections: undefined, summaryMeta }, signal: controller.signal,
+        isCurrent: () => mountedRef.current && activeSessionEpochRef.current === activeSessionEpoch
+          && providerEpochRef.current === providerEpoch && summaryIntentRef.current === intent
+          && isGenerationCurrent(controller, activeSession.id) });
+      assertSummaryActive();
+      if (committed) onSummaryCommitted?.(committed);
+      return Boolean(committed);
     } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') return;
+      if (!mountedRef.current || providerEpochRef.current !== providerEpoch || summaryIntentRef.current !== intent
+        || activeSessionEpochRef.current !== activeSessionEpoch || !isGenerationCurrent(controller, activeSession.id)
+        || (error instanceof Error && error.name === 'AbortError')) return false;
       const message = error instanceof Error ? error.message : '生成摘要失败';
-      setSummaryError(message);
+      const stored = await getMagicTeaPartySession(activeSession.id).catch(() => null);
+      if (mountedRef.current && providerEpochRef.current === providerEpoch && summaryIntentRef.current === intent
+        && activeSessionEpochRef.current === activeSessionEpoch && isGenerationCurrent(controller, activeSession.id)
+        && stored && captureMagicTeaPartySummarySnapshot(stored) === frozen) setSummaryError(message);
+      return false;
     } finally {
       if (summarizeAbortControllerRef.current === controller) {
         summarizeAbortControllerRef.current = null;
+        if (activeSessionEpochRef.current === activeSessionEpoch && activeSessionIdRef.current === activeSession.id) setIsSummarizing(false);
       }
-      setIsSummarizing(false);
+      if (generationEntryRef.current === controller) {
+        generationEntryRef.current = null;
+        if (activeSessionEpochRef.current === activeSessionEpoch && activeSessionIdRef.current === activeSession.id) setIsGenerating(false);
+      }
+      if (abortControllerRef.current === controller) abortControllerRef.current = null;
     }
   }, [
     activeSession,
+    activeSessionEpoch,
+    assertGenerationActive,
+    cancelPendingSummary,
+    onSummaryCommitted,
+    providerEpoch,
     ensureProviderReady,
+    isGenerationCurrent,
     isGenerating,
-    isSummarizing,
     messages,
     onGlobalError,
-    persistSession,
     preferences.language,
     preferences.userDisplayName,
     userProviderConfig,
@@ -1971,7 +2219,8 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
   const regenerateMessage = useCallback(
     async (targetMessage: MagicTeaPartyMessage) => {
       if (!activeSession) return;
-      if (isGenerating) return;
+      if (isGenerating || generationEntryRef.current) return;
+      cancelPendingSummary();
       if (targetMessage.role !== 'assistant') return;
 
       const providerCheck = ensureProviderReady();
@@ -1995,12 +2244,11 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
 
       const historyBefore = messages.slice(0, targetIndex);
       const sessionOutputFormat = (activeSession.settings.outputFormat ?? 'jsonl') as MagicTeaPartyOutputFormat;
-      const { history: historyForRequestBase, trimStats } = buildHistoryForRequest({
+      const { history: historyForRequestBase } = buildHistoryForRequest({
         session: activeSession,
         messages: historyBefore,
         outputFormat: sessionOutputFormat,
       });
-      recordDropStats(activeSession.id, trimStats.droppedRatio);
 
       let arrestedBackupInput: string | undefined;
       let sourceMessageId: string | undefined;
@@ -2021,50 +2269,99 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
         sourceMessageId = lastUserMessage.id;
       }
 
-      const now = Date.now();
-      const supersededMessage: MagicTeaPartyMessage = {
-        ...targetMessage,
-        meta: { ...(targetMessage.meta ?? {}), superseded: true },
-      };
-      setMessages((prev) => prev.map((message) => (message.id === targetMessage.id ? supersededMessage : message)));
-      await putMagicTeaPartyMessage(supersededMessage);
+      const controller = new AbortController();
+      generationEntryRef.current = controller;
+      abortControllerRef.current = controller;
+      setIsGenerating(true);
+      let preparedAssistant: MagicTeaPartyMessage | null = null;
+      let retiringTarget = false;
+      try {
+        const now = Date.now();
+        const supersededMessage: MagicTeaPartyMessage = {
+          ...targetMessage,
+          meta: { ...(targetMessage.meta ?? {}), superseded: true },
+        };
+        retiringTarget = true;
+        setMessages((prev) => prev.map((message) => (message.id === targetMessage.id ? supersededMessage : message)));
+        await putMagicTeaPartyMessage(supersededMessage);
+        assertGenerationActive(controller, activeSession.id);
 
-      const assistantMessageId = randomUUID();
-      const assistantMessage: MagicTeaPartyMessage = {
-        id: assistantMessageId,
-        sessionId: activeSession.id,
-        role: 'assistant',
-        content: '',
-        createdAt: now,
-        status: 'streaming',
-        ...(sourceMessageId ? { sourceMessageId } : {}),
-        revisionOf: targetMessage.id,
-        meta: { ...(targetMessage.meta ?? {}), kind, outputFormat: sessionOutputFormat },
-      };
+        const assistantMessageId = randomUUID();
+        const replacementMeta = { ...(targetMessage.meta ?? {}) };
+        for (const key of ['rawOutput', 'completion', 'choicesValid', 'notices']) delete replacementMeta[key];
+        const assistantMessage: MagicTeaPartyMessage = {
+          id: assistantMessageId,
+          sessionId: activeSession.id,
+          role: 'assistant',
+          content: '',
+          createdAt: now,
+          status: 'streaming',
+          ...(sourceMessageId ? { sourceMessageId } : {}),
+          revisionOf: targetMessage.id,
+          meta: { ...replacementMeta, kind, outputFormat: sessionOutputFormat },
+        };
 
-      setMessages((prev) => [...prev, assistantMessage]);
-      await putMagicTeaPartyMessage(assistantMessage);
+        preparedAssistant = assistantMessage;
+        setMessages((prev) => [...prev, assistantMessage]);
+        await putMagicTeaPartyMessage(assistantMessage);
+        assertGenerationActive(controller, activeSession.id);
 
-      const updatedSession: MagicTeaPartySession = { ...activeSession, updatedAt: now };
-      await persistSession(updatedSession);
+        const updatedSession: MagicTeaPartySession = { ...activeSession, updatedAt: now };
+        await persistSession(updatedSession, { preserveSummary: true });
+        assertGenerationActive(controller, activeSession.id);
 
-      const historyForRequest: MagicTeaPartyHistoryMessage[] =
-        kind === 'opening' || kind === 'continue'
-          ? appendMagicTeaPartySystemInstruction(historyForRequestBase, kind, randomUUID())
-          : historyForRequestBase;
+        const historyForRequest: MagicTeaPartyHistoryMessage[] =
+          kind === 'opening' || kind === 'continue'
+            ? appendMagicTeaPartySystemInstruction(historyForRequestBase, kind, randomUUID())
+            : historyForRequestBase;
 
-      const finalSession = await runGenerateStream({
-        session: updatedSession,
-        historyForRequest,
-        outputFormat: sessionOutputFormat,
-        assistantMessageId,
-        assistantMessage,
-        arrestedBackupInput,
-      });
-      if (finalSession) void maybeAutoSummarize(finalSession);
+        await runGenerateStream({
+          session: updatedSession,
+          controller,
+          historyForRequest,
+          outputFormat: sessionOutputFormat,
+          assistantMessageId,
+          assistantMessage,
+          arrestedBackupInput,
+        });
+
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+        if (retiringTarget && !preparedAssistant) {
+          try {
+            await putMagicTeaPartyMessage(targetMessage);
+          } catch (restoreError) {
+            if (activeSessionIdRef.current === activeSession.id) {
+              onGlobalError?.('生成已取消，但旧回答恢复失败；请先重新读取会话确认原记录。');
+            }
+            throw restoreError;
+          }
+          if (activeSessionIdRef.current === activeSession.id) {
+            setMessages((prev) => prev.map((message) => message.id === targetMessage.id ? targetMessage : message));
+          }
+        }
+        if (preparedAssistant) {
+          const stopped: MagicTeaPartyMessage = {
+            ...preparedAssistant, status: 'error', error: { code: 'cancelled', message: '生成已取消。' },
+          };
+          if (activeSessionIdRef.current === activeSession.id) {
+            setMessages((prev) => prev.map((message) => message.id === stopped.id ? stopped : message));
+          }
+          await putMagicTeaPartyMessage(stopped);
+        }
+        return;
+      } finally {
+        if (generationEntryRef.current === controller) {
+          generationEntryRef.current = null;
+          setIsGenerating(false);
+        }
+        if (abortControllerRef.current === controller) abortControllerRef.current = null;
+      }
     },
     [
       activeSession,
+      cancelPendingSummary,
+      assertGenerationActive,
       buildHistoryForRequest,
       ensureProviderReady,
       isGenerating,
@@ -2073,8 +2370,6 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       persistSession,
       runGenerateStream,
       setMessages,
-      maybeAutoSummarize,
-      recordDropStats,
     ]
   );
 
@@ -2082,13 +2377,14 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
     async (targetMessage: MagicTeaPartyMessage) => {
       if (!activeSession) return;
       if (targetMessage.status === 'streaming') return;
+      cancelPendingSummary();
       const nextMessages = messagesRef.current.filter((message) => message.id !== targetMessage.id);
       setMessages(nextMessages);
       await deleteMagicTeaPartyMessages([targetMessage.id]);
       const now = Date.now();
-      await persistSession({ ...activeSession, updatedAt: now });
+      await persistSession({ ...activeSession, updatedAt: now }, { preserveSummary: true });
     },
-    [activeSession, persistSession, setMessages]
+    [activeSession, cancelPendingSummary, persistSession, setMessages]
   );
 
   /**
@@ -2099,6 +2395,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
     async (targetMessage: MagicTeaPartyMessage) => {
       if (!activeSession) return;
       if (targetMessage.status === 'streaming') return;
+      cancelPendingSummary();
       const tokenBudget = resolveMagicTeaPartyTokenBudget(
         activeSession.settings,
         userProviderConfig?.providerId ?? activeSession.settings.providerId
@@ -2111,9 +2408,9 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
       setMessages((prev) => prev.map((message) => (message.id === targetMessage.id ? nextMessage : message)));
       await putMagicTeaPartyMessage(nextMessage);
       const now = Date.now();
-      await persistSession({ ...activeSession, updatedAt: now });
+      await persistSession({ ...activeSession, updatedAt: now }, { preserveSummary: true });
     },
-    [activeSession, persistSession, setMessages, userProviderConfig?.providerId]
+    [activeSession, cancelPendingSummary, persistSession, setMessages, userProviderConfig?.providerId]
   );
 
   /** 单条消息是否超出当前预算——供 UI 决定是否显示「精简」入口。 */
@@ -2139,5 +2436,7 @@ export function useMagicTeaPartyChat(options: UseMagicTeaPartyChatOptions): UseM
     getMessageCharLimit,
     generateSummary,
     clearSummary,
+    saveSummary,
+    cancelSummary: cancelPendingSummary,
   };
 }

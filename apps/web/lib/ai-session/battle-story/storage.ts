@@ -1,3 +1,4 @@
+import { digestBattleStoryCommitValue } from '@mahoshojo/domain/arena-story-commit';
 import { randomUUID } from '@/lib/crypto';
 import { openAiSessionDb, requestToPromise, transactionToPromise } from '@/lib/ai-session/storage';
 import { AI_SESSION_STORE_NAMES } from '@/lib/ai-session/types';
@@ -11,6 +12,22 @@ import type {
   BattleStorySessionListOptions,
   BattleStorySessionRecord,
 } from '@/lib/ai-session/battle-story/types';
+
+export { commitCompletedBattleStoryChapter, getBattleStoryOperationReceipt, BattleStoryCommitConflictError, BattleStoryCommitNotSavedError } from './commit-storage';
+export type { WebBattleStoryCompletedCommit } from './commit-storage';
+
+export { readBattleStoryBranchSource, captureBattleStoryBranchExpected, createBattleStoryBranchReceipt, getBattleStoryBranchOperationReceipt, commitCompletedBattleStoryBranch } from './branch-commit-storage';
+export type { WebBattleStoryBranchSource, WebBattleStoryBranchExpected, WebBattleStoryBranchCommit, WebBattleStoryBranchReceipt } from './branch-commit-storage';
+
+export { readBattleStoryTailRewriteSource, captureBattleStoryTailRewriteExpected, createBattleStoryTailRewriteReceipt, getBattleStoryTailRewriteOperationReceipt, commitCompletedBattleStoryTailRewrite } from './tail-rewrite-commit-storage';
+export type { WebBattleStoryTailRewriteSource, WebBattleStoryTailRewriteExpected, WebBattleStoryTailRewriteCommit, WebBattleStoryTailRewriteReceipt } from './tail-rewrite-commit-storage';
+
+export { readBattleStorySource } from './source-storage';
+export type { WebBattleStorySource } from './source-storage';
+export { readBattleStoryMiddleRewriteSource, captureBattleStoryMiddleRewriteExpected, createBattleStoryMiddleRewriteReceipt, getBattleStoryMiddleRewriteOperationReceipt, commitCompletedBattleStoryMiddleRewrite } from './middle-rewrite-commit-storage';
+export type { WebBattleStoryMiddleRewriteSource, WebBattleStoryMiddleRewriteExpected, WebBattleStoryMiddleRewriteCommit, WebBattleStoryMiddleRewriteReceipt } from './middle-rewrite-commit-storage';
+export { captureBattleStoryTruncationExpected, buildBattleStoryTruncationCommit, commitBattleStoryTruncation } from './truncation-commit-storage';
+export type { WebBattleStoryTruncationExpected, WebBattleStoryTruncationCommit } from './truncation-commit-storage';
 
 const DEFAULT_LIST_LIMIT = 50;
 
@@ -166,7 +183,8 @@ export const getBattleStorySession = async (sessionId: string): Promise<BattleSt
 
 export const updateBattleStorySession = async (
   sessionId: string,
-  updater: (session: BattleStorySessionRecord) => BattleStorySessionRecord
+  updater: (session: BattleStorySessionRecord) => BattleStorySessionRecord,
+  expectedSession?: BattleStorySessionRecord
 ): Promise<BattleStorySessionRecord> => {
   const db = await openAiSessionDb();
 
@@ -175,8 +193,10 @@ export const updateBattleStorySession = async (
     const store = transaction.objectStore(AI_SESSION_STORE_NAMES.battleStorySessions);
     const request = store.get(sessionId);
 
-    transaction.oncomplete = () => undefined;
-    transaction.onabort = () => reject(transaction.error ?? new Error('更新 battle story session 失败'));
+    let next: BattleStorySessionRecord | undefined;
+    let failure: unknown;
+    transaction.oncomplete = () => next ? resolve(next) : reject(new Error('更新会话没有结果'));
+    transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('更新 battle story session 失败'));
     transaction.onerror = () => reject(transaction.error ?? new Error('更新 battle story session 失败'));
 
     request.onsuccess = () => {
@@ -186,9 +206,16 @@ export const updateBattleStorySession = async (
         return;
       }
 
-      const next = updater(current);
-      store.put(next);
-      resolve(next);
+      try {
+        if (expectedSession && digestBattleStoryCommitValue(current) !== digestBattleStoryCommitValue(expectedSession)) {
+          throw new Error('会话已变化，忽略过时的摘要更新');
+        }
+        next = updater(current);
+        store.put(next);
+      } catch (error) {
+        failure = error;
+        transaction.abort();
+      }
     };
 
     request.onerror = () => reject(request.error ?? new Error('读取 battle story session 失败'));
@@ -220,98 +247,136 @@ export const listBattleStorySessions = async (options?: BattleStorySessionListOp
   return result;
 };
 
-export const deleteBattleStorySession = async (
-  sessionId: string
-): Promise<{ deletedSession: boolean; deletedChapterCount: number }> => {
-  const db = await openAiSessionDb();
+export class BattleStoryDeleteNotWrittenError extends Error {
+  readonly evidence = 'not-written';
+}
+export type BattleStorySessionDeleteOutcome = {
+  status: 'deleted' | 'currently-absent' | 'conflict';
+  deletedSession: boolean;
+  deletedChapterCount: number;
+  deletedCheckpointCount: number;
+};
 
-  return await new Promise<{ deletedSession: boolean; deletedChapterCount: number }>((resolve, reject) => {
-    const transaction = db.transaction(
-      [
+/** expectedSession is a frozen confirmation snapshot, compared inside the same transaction. */
+export const deleteBattleStorySession = async (
+  sessionId: string,
+  expectedSession?: BattleStorySessionRecord,
+): Promise<BattleStorySessionDeleteOutcome> => {
+  let expectedDigest: string | undefined;
+  let db: IDBDatabase;
+  try {
+    if (expectedSession && expectedSession.id !== sessionId) throw new Error('删除目标身份不匹配');
+    expectedDigest = expectedSession ? digestBattleStoryCommitValue(expectedSession) : undefined;
+    db = await openAiSessionDb();
+  } catch (error) {
+    throw new BattleStoryDeleteNotWrittenError(error instanceof Error ? error.message : '无法读取本机会话');
+  }
+  return await new Promise<BattleStorySessionDeleteOutcome>((resolve, reject) => {
+    let transaction: IDBTransaction;
+    try {
+      transaction = db.transaction([
         AI_SESSION_STORE_NAMES.battleStorySessions,
         AI_SESSION_STORE_NAMES.battleStoryChapters,
         AI_SESSION_STORE_NAMES.battleStoryCheckpoints,
-      ],
-      'readwrite'
-    );
-    const sessionStore = transaction.objectStore(AI_SESSION_STORE_NAMES.battleStorySessions);
-    const chapterStore = transaction.objectStore(AI_SESSION_STORE_NAMES.battleStoryChapters);
-    const checkpointStore = transaction.objectStore(AI_SESSION_STORE_NAMES.battleStoryCheckpoints);
-    const chapterIndex = chapterStore.index('by_session_index');
-    const checkpointIndex = checkpointStore.index('by_session_boundary');
-    const chapterCursorRequest = chapterIndex.openCursor(buildSessionRange(sessionId), 'next');
-
-    let deletedChapterCount = 0;
-    let deletedSession = false;
-    let deletedCheckpoints = false;
-
-    transaction.oncomplete = () => resolve({ deletedSession, deletedChapterCount });
-    transaction.onabort = () => reject(transaction.error ?? new Error('删除 battle story session 失败'));
-    transaction.onerror = () => reject(transaction.error ?? new Error('删除 battle story session 失败'));
-
-    chapterCursorRequest.onsuccess = () => {
-      const cursor = chapterCursorRequest.result;
-      if (!cursor) {
-        if (!deletedCheckpoints) {
-          deletedCheckpoints = true;
-          const checkpointCursorRequest = checkpointIndex.openCursor(buildCheckpointRange(sessionId), 'next');
-          checkpointCursorRequest.onsuccess = () => {
-            const checkpointCursor = checkpointCursorRequest.result;
-            if (!checkpointCursor) {
-              const deleteSessionRequest = sessionStore.delete(sessionId);
-              deleteSessionRequest.onsuccess = () => {
-                deletedSession = true;
-              };
-              deleteSessionRequest.onerror = () => {
-                reject(deleteSessionRequest.error ?? new Error('删除 battle story session 失败'));
-              };
-              return;
-            }
-            checkpointStore.delete(checkpointCursor.primaryKey);
-            checkpointCursor.continue();
-          };
-          checkpointCursorRequest.onerror = () => {
-            reject(checkpointCursorRequest.error ?? new Error('删除 battle story checkpoint 失败'));
-          };
+      ], 'readwrite');
+    } catch (error) {
+      reject(new BattleStoryDeleteNotWrittenError(error instanceof Error ? error.message : '无法开始删除事务'));
+      return;
+    }
+    const outcome: BattleStorySessionDeleteOutcome = { status: 'currently-absent', deletedSession: false, deletedChapterCount: 0, deletedCheckpointCount: 0 };
+    let failure: unknown;
+    const abort = (error: unknown) => { failure = error; transaction.abort(); };
+    transaction.oncomplete = () => resolve(outcome);
+    // Request success is never a commit acknowledgement. Only a completed abort proves no write.
+    transaction.onabort = () => reject(new BattleStoryDeleteNotWrittenError(
+      failure instanceof Error ? failure.message : transaction.error?.message ?? '删除事务已回滚，原会话未修改',
+    ));
+    transaction.onerror = () => { failure ??= transaction.error; };
+    const sessions = transaction.objectStore(AI_SESSION_STORE_NAMES.battleStorySessions);
+    const chapters = transaction.objectStore(AI_SESSION_STORE_NAMES.battleStoryChapters);
+    const checkpoints = transaction.objectStore(AI_SESSION_STORE_NAMES.battleStoryCheckpoints);
+    const request = sessions.get(sessionId);
+    request.onsuccess = () => {
+      try {
+        const current = request.result as BattleStorySessionRecord | undefined;
+        if (!current) return;
+        if (expectedDigest && digestBattleStoryCommitValue(current) !== expectedDigest) {
+          outcome.status = 'conflict';
           return;
+        }
+        const chapterCursor = chapters.index('by_session_index').openCursor(buildSessionRange(sessionId), 'next');
+        chapterCursor.onsuccess = () => {
+          try {
+            const cursor = chapterCursor.result;
+            if (cursor) {
+              cursor.delete(); outcome.deletedChapterCount += 1; cursor.continue(); return;
+            }
+            const checkpointCursor = checkpoints.index('by_session_boundary').openCursor(buildCheckpointRange(sessionId), 'next');
+            checkpointCursor.onsuccess = () => {
+              try {
+                const cursor = checkpointCursor.result;
+                if (cursor) { cursor.delete(); outcome.deletedCheckpointCount += 1; cursor.continue(); return; }
+                sessions.delete(sessionId);
+                outcome.status = 'deleted'; outcome.deletedSession = true;
+              } catch (error) { abort(error); }
+            };
+          } catch (error) { abort(error); }
         };
-        return;
-      }
-
-      chapterStore.delete(cursor.primaryKey);
-      deletedChapterCount += 1;
-      cursor.continue();
+      } catch (error) { abort(error); }
     };
+  });
+};
 
-    chapterCursorRequest.onerror = () => {
-      reject(chapterCursorRequest.error ?? new Error('删除 battle story chapter 失败'));
-    };
+// Keep the parent check and child writes under the same lock as whole-session deletion.
+// This does not make the surrounding legacy branch/rewrite phases atomic.
+const putBattleStoryChildren = async (
+  storeName: typeof AI_SESSION_STORE_NAMES.battleStoryChapters | typeof AI_SESSION_STORE_NAMES.battleStoryCheckpoints,
+  records: (BattleStoryChapterRecord | BattleStoryCheckpointRecord)[],
+): Promise<void> => {
+  const db = await openAiSessionDb();
+  const pendingRecords = records.map((record) => ({ record, sessionId: record.sessionId }));
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction([AI_SESSION_STORE_NAMES.battleStorySessions, storeName], 'readwrite');
+    const sessions = transaction.objectStore(AI_SESSION_STORE_NAMES.battleStorySessions);
+    const children = transaction.objectStore(storeName);
+    const sessionIds = [...new Set(pendingRecords.map((record) => record.sessionId))];
+    let remaining = sessionIds.length;
+    let failure: unknown;
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('写入 battle story 子记录失败'));
+    transaction.onerror = () => { failure ??= transaction.error; };
+    for (const sessionId of sessionIds) {
+      const request = sessions.getKey(sessionId);
+      request.onsuccess = () => {
+        try {
+          if (request.result === undefined) throw new Error(`未找到 battle story session: ${sessionId}`);
+          remaining -= 1;
+          if (remaining === 0) {
+            if (pendingRecords.some(({ record, sessionId }) => record.sessionId !== sessionId)) {
+              throw new Error('battle story 子记录所属会话已变化，未写入');
+            }
+            pendingRecords.forEach(({ record }) => children.put(record));
+          }
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      };
+    }
   });
 };
 
 export const putBattleStoryChapter = async (chapter: BattleStoryChapterRecord): Promise<void> => {
-  const db = await openAiSessionDb();
-  const transaction = db.transaction([AI_SESSION_STORE_NAMES.battleStoryChapters], 'readwrite');
-  transaction.objectStore(AI_SESSION_STORE_NAMES.battleStoryChapters).put(chapter);
-  await transactionToPromise(transaction);
+  await putBattleStoryChildren(AI_SESSION_STORE_NAMES.battleStoryChapters, [chapter]);
 };
 
 export const putBattleStoryCheckpoint = async (checkpoint: BattleStoryCheckpointRecord): Promise<void> => {
-  const db = await openAiSessionDb();
-  const transaction = db.transaction([AI_SESSION_STORE_NAMES.battleStoryCheckpoints], 'readwrite');
-  transaction.objectStore(AI_SESSION_STORE_NAMES.battleStoryCheckpoints).put(checkpoint);
-  await transactionToPromise(transaction);
+  await putBattleStoryChildren(AI_SESSION_STORE_NAMES.battleStoryCheckpoints, [checkpoint]);
 };
 
 export const putBattleStoryCheckpoints = async (checkpoints: BattleStoryCheckpointRecord[]): Promise<void> => {
   if (!Array.isArray(checkpoints) || checkpoints.length === 0) return;
-  const db = await openAiSessionDb();
-  const transaction = db.transaction([AI_SESSION_STORE_NAMES.battleStoryCheckpoints], 'readwrite');
-  const store = transaction.objectStore(AI_SESSION_STORE_NAMES.battleStoryCheckpoints);
-  checkpoints.forEach((checkpoint) => {
-    store.put(checkpoint);
-  });
-  await transactionToPromise(transaction);
+  await putBattleStoryChildren(AI_SESSION_STORE_NAMES.battleStoryCheckpoints, checkpoints);
 };
 
 export const getBattleStoryChapter = async (chapterId: string): Promise<BattleStoryChapterRecord | null> => {

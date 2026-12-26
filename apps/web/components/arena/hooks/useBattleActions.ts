@@ -1,8 +1,20 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
+import { getCombatantCardLibrarySelectionId } from '@mahoshojo/domain/arena-file-parser';
+import {
+  isArenaRandomCombatantPlaceholder,
+  materializeArenaRandomCombatants,
+} from '@mahoshojo/domain/arena-random-combatants';
+import type { CardLibrarySelectionContext } from '@mahoshojo/ui-web/card-library';
 
-import { buildAdjudicationSourceKey, markAdjudicationEventsWithSource } from '@/lib/arena/adjudication-events';
+import {
+  appendAdjudicationEventsFromSource,
+  buildAdjudicationSourceKey,
+  getCombatantAdjudicationSourceKey,
+  prepareAdjudicationEventImport,
+  removeAdjudicationEventsForKeys,
+} from '@/lib/arena/adjudication-events';
 import { buildArenaMaterialState } from '@/lib/arena/materials';
 import {
   canAddArenaReferenceItems,
@@ -13,7 +25,6 @@ import {
   mapDataCardRuntimeSourceInfo,
   mapPublicDataCardRowToBattleSelectionPayload,
 } from '@/lib/data-card-read-mappers';
-import { generateRandomCanshou, generateRandomMagicalGirl } from '@/lib/random-character-generator';
 import { verifyArenaContentOrigin as verifyOrigin } from '@/lib/arena/verify-origin';
 
 import { useBattleStore } from '../stores/useBattleStore';
@@ -28,7 +39,6 @@ import {
 import {
   getCombatantDisplayName,
   inferCombatantType,
-  isLegacyAdjudicatorFormat,
 } from '../utils/characterValidator';
 import { parseCombatantsFromText } from '../utils/fileParser';
 import { resolveArenaDataCardTemplate } from '../utils/data-card-template';
@@ -44,23 +54,10 @@ const arenaReferenceLimitMessage = `参考项（辅助情景、素材和问卷�
 
 export const materializeRandomCombatants = (
   placeholders: readonly RandomCombatantPlaceholder[],
-): CombatantData[] => placeholders.map((placeholder) => {
-  const data = placeholder.type === 'random-magical-girl'
-    ? generateRandomMagicalGirl()
-    : generateRandomCanshou();
-  return {
-    type: data.codename ? 'magical-girl' : 'canshou',
-    data,
-    filename: `${placeholder.filename} - ${data.codename || data.name}`,
-    // 本地随机生成器不持有签名能力，不得自行授予原生标记。
-    isValid: false,
-    isPreset: false,
-    isNonStandard: false,
-    teamId: placeholder.teamId,
-  };
-});
+): CombatantData[] => materializeArenaRandomCombatants(placeholders);
 
 export const useBattleActions = () => {
+  const pendingLibrarySelections = useRef(new Map<string, symbol>());
   const useBattleSelector = <T,>(selector: (state: BattleStoreState) => T) => useBattleStore(selector);
   const combatants = useBattleSelector((state) => state.combatants);
   const auxScenarios = useBattleSelector((state) => state.auxScenarios);
@@ -69,7 +66,6 @@ export const useBattleActions = () => {
   const setError = useBattleSelector((state) => state.setError);
   const addCombatant = useBattleSelector((state) => state.addCombatant);
   const setCombatants = useBattleSelector((state) => state.setCombatants);
-  const removeCombatant = useBattleSelector((state) => state.removeCombatant);
   const setScenario = useBattleSelector((state) => state.setScenario);
   const addAuxScenario = useBattleSelector((state) => state.addAuxScenario);
   const removeAuxScenario = useBattleSelector((state) => state.removeAuxScenario);
@@ -129,15 +125,13 @@ export const useBattleActions = () => {
 
   const appendAdjudicationEvents = useCallback(
     (events: unknown, label: string, sourceKey?: string | null) => {
-      if (!Array.isArray(events) || events.length === 0) return;
-      if (isLegacyAdjudicatorFormat(events as any[])) {
+      const prepared = prepareAdjudicationEventImport(events, label, sourceKey);
+      if (prepared.status === 'legacy') {
         setError(`⚠️ 文件 "${label}" 包含旧版随机事件，已被忽略。`);
         return;
       }
-      const effectiveSourceKey = sourceKey ?? buildAdjudicationSourceKey({ sourceLabel: label });
-      const marked = markAdjudicationEventsWithSource(events, effectiveSourceKey);
-      if (marked.length === 0) return;
-      appendAdjudicationEventsToStore(marked, effectiveSourceKey);
+      if (prepared.status !== 'ready') return;
+      appendAdjudicationEventsToStore(prepared.events, prepared.sourceKey);
     },
     [appendAdjudicationEventsToStore, setError]
   );
@@ -436,19 +430,124 @@ export const useBattleActions = () => {
   );
 
   const handleToggleCombatantDataCard = useCallback(
-    async (cardData: any, nextSelected: boolean) => {
-      const sourceDataCardId = mapDataCardRuntimeSourceInfo(cardData).sourceDataCardId ?? '';
-      if (!sourceDataCardId) return;
+    async (cardData: unknown, nextSelected: boolean, context: CardLibrarySelectionContext): Promise<void | false> => {
+      const selectionId = context.rowSelectionId ?? context.selectionId;
+      if (context.signal?.aborted || !/^(cloud|local|cache):.+$/.test(selectionId)) return false;
+      const isSelected = (item: unknown) => getCombatantCardLibrarySelectionId(item) === selectionId;
 
+      // 撤选只依赖展示行身份；失效缓存或账号切换后不再读取正文和云端 ID。
       if (!nextSelected) {
-        removeCombatant(sourceDataCardId);
-        setError(null);
-        return;
+        pendingLibrarySelections.current.delete(selectionId);
+        let removed = false;
+        useBattleStore.setState((state) => {
+          if (context.signal?.aborted || state.isGenerating) return state;
+          const removedItems = state.combatants.filter(isSelected);
+          if (removedItems.length === 0) return state;
+          removed = true;
+          return {
+            combatants: state.combatants.filter((item) => !isSelected(item)),
+            adjudicationEvents: removeAdjudicationEventsForKeys(
+              state.adjudicationEvents,
+              removedItems.map(getCombatantAdjudicationSourceKey),
+            ),
+            error: null,
+          };
+        });
+        return removed ? undefined : false;
       }
 
-      await handleSelectDataCard(cardData);
+      if (pendingLibrarySelections.current.has(selectionId)
+        || useBattleStore.getState().isGenerating
+        || useBattleStore.getState().combatants.some(isSelected)) return false;
+      const token = Symbol();
+      pendingLibrarySelections.current.set(selectionId, token);
+      const releasePending = () => {
+        if (pendingLibrarySelections.current.get(selectionId) === token) pendingLibrarySelections.current.delete(selectionId);
+      };
+      context.signal?.addEventListener('abort', releasePending, { once: true });
+      const isCurrent = () => !context.signal?.aborted && pendingLibrarySelections.current.get(selectionId) === token;
+
+      try {
+        if (!context.rawSourceData) throw new Error('数据卡缺少原始正文，请重新选择。');
+        // 正文与展示元数据分离，保留原卡中同名的 _cardId 等用户扩展字段。
+        const data = JSON.parse(JSON.stringify(context.rawSourceData)) as Record<string, unknown>;
+        const metadata = mapDataCardRuntimeSourceInfo({
+          ...(cardData as Record<string, unknown>),
+          _storageLocation: context.storageLocation,
+          _cardId: context.storageLocation === 'cloud' ? context.cloudCardId : '',
+          _updatedAt: context.storageLocation === 'cloud' ? context.cloudCardUpdatedAt : undefined,
+        });
+        const resolvedName = getCombatantDisplayName(data);
+        const inferredTemplate = resolveArenaDataCardTemplate(data, 'character');
+        if (inferredTemplate === 'scenario' || inferredTemplate === 'general-scenario') {
+          throw new Error('请选择“角色”类型的数据卡。');
+        }
+        if (context.storageLocation === 'cloud'
+          && (!context.cloudCardId || context.selectionId !== `cloud:${context.cloudCardId}`)) {
+          throw new Error('线上数据卡来源无效，请重新选择。');
+        }
+        const isValid = await verifyOrigin(data);
+        if (!isCurrent()) return false;
+        const adjudicationSourceKey = `library:${selectionId}`;
+        const prepared = prepareAdjudicationEventImport(data.adjudicationEvents, resolvedName, adjudicationSourceKey);
+        const combatant: CombatantData = {
+          type: inferCombatantType(data),
+          data,
+          filename: `${metadata.sourceDataCardName || resolvedName}.json`,
+          isValid,
+          isPreset: false,
+          isNonStandard: false,
+          cardLibrarySelectionId: selectionId,
+          adjudicationSourceKey,
+          sourceDataCardName: metadata.sourceDataCardName,
+          sourceDataCardDescription: metadata.sourceDataCardDescription,
+          ...(context.storageLocation === 'cloud' ? {
+            sourceDataCardId: context.cloudCardId,
+            sourceDataCardUpdatedAt: context.cloudCardUpdatedAt,
+            sourceDataCardCreatedAt: metadata.sourceDataCardCreatedAt,
+            sourceIsPublic: metadata.sourceIsPublic,
+            sourceAuthor: metadata.sourceAuthor,
+            sourceDataCardUsageCount: metadata.sourceDataCardUsageCount,
+            sourceDataCardLikeCount: metadata.sourceDataCardLikeCount,
+            sourceDataCardFavoriteCount: metadata.sourceDataCardFavoriteCount,
+          } : {}),
+        };
+        let committed = false;
+        // 名单和事件在同一次更新中提交；异步校验结束后按最新名单判重/限额。
+        useBattleStore.setState((state) => {
+          if (!isCurrent() || state.isGenerating || state.combatants.some(isSelected)) return state;
+          if (isCombatantLimitReached(state.combatants.length, MAX_COMBATANTS)) {
+            return { error: `❌ 最多只能添加 ${MAX_COMBATANTS} 位角色。` };
+          }
+          committed = true;
+          return {
+            combatants: [...state.combatants, combatant],
+            adjudicationEvents: prepared.status === 'ready'
+              ? appendAdjudicationEventsFromSource(state.adjudicationEvents, prepared.events, prepared.sourceKey)
+              : state.adjudicationEvents,
+            error: prepared.status === 'legacy' ? `⚠️ 文件 "${resolvedName}" 包含旧版随机事件，已被忽略。` : null,
+          };
+        });
+        if (!isCurrent()) {
+          if (committed) {
+            useBattleStore.setState((state) => ({
+              combatants: state.combatants.filter((item) => item !== combatant),
+              adjudicationEvents: removeAdjudicationEventsForKeys(state.adjudicationEvents, [adjudicationSourceKey]),
+            }));
+          }
+          return false;
+        }
+        return committed ? undefined : false;
+      } catch (error) {
+        if (!isCurrent()) return false;
+        setError(`❌ 添加角色失败: ${error instanceof Error ? error.message : '未知错误'}`);
+        throw error;
+      } finally {
+        context.signal?.removeEventListener('abort', releasePending);
+        releasePending();
+      }
     },
-    [handleSelectDataCard, removeCombatant, setError]
+    [setError]
   );
 
   const handleRandomMatchAuxScenario = useCallback(async () => {
@@ -682,11 +781,11 @@ export const useBattleActions = () => {
   );
 
   const handleResolveRandomPlaceholders = useCallback(async () => {
-    const placeholders = combatants.filter((item): item is RandomCombatantPlaceholder => 'id' in item);
+    const placeholders = combatants.filter(isArenaRandomCombatantPlaceholder);
     if (placeholders.length === 0) return;
     setError('正在生成随机角色...');
     const newCombatantData = materializeRandomCombatants(placeholders);
-    const existing = combatants.filter((item): item is CombatantData => !('id' in item));
+    const existing = combatants.filter((item): item is CombatantData => !isArenaRandomCombatantPlaceholder(item));
     setCombatants([...existing, ...newCombatantData]);
     setError(null);
   }, [combatants, setCombatants, setError]);

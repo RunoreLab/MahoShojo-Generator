@@ -11,7 +11,9 @@ import { saveLocalDataCard } from '@/lib/local-library/save-local-data-card';
 import { mapDataCardRuntimeSourceInfo } from '@/lib/data-card-read-mappers';
 
 vi.mock('@/lib/useAuth', () => ({ useAuth: () => ({ isAuthenticated: false, user: null, userBadges: [] }) }));
-vi.mock('@/components/DataCard', () => ({ default: (props: any) => (
+// 卡片块的实现已迁入 ui-web（D5.0e）：mock 必须打在共享模块的解析路径上，
+// `@/components/DataCard` 现在只是它的薄包装。
+vi.mock('../../../packages/ui-web/src/card-library/DataCard', () => ({ default: (props: any) => (
   <div
     data-testid={`card-${props.id}`}
     data-storage={props.storageLocation}
@@ -37,7 +39,7 @@ const character = (name: string): Record<string, unknown> => ({ name, codename: 
 beforeEach(async () => {
   resetLocalLibraryDbConnection();
   resetLocalCardRepository();
-  await new Promise<void>((resolve) => {
+  await new Promise<void>((resolve, reject) => {
     const request = indexedDB.deleteDatabase(LOCAL_LIBRARY_DB_NAME);
     request.onsuccess = () => resolve();
     request.onerror = () => reject(request.error);
@@ -70,6 +72,7 @@ const render = async (props: Record<string, unknown> = {}): Promise<void> => {
       {...props}
     />,
   ));
+  await act(async () => { await vi.dynamicImportSettled(); });
 };
 
 it('未登录也能打开本地库并看到本机数据卡', async () => {

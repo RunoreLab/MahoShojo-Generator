@@ -1,7 +1,7 @@
 /**
  * 共源百科目录。
  *
- * 它是 53 篇百科的**元数据权威**：标题、摘要、分类与关键词都在这里。Markdown 正文本身不携带
+ * 它是百科条目的**元数据权威**：标题、摘要、分类与关键词都在这里。Markdown 正文本身不携带
  * frontmatter，因此正文与目录各有一份标题——`stripLeadingMatchingTitle` 存在的理由正是这个约定，
  * 而不是它自己是个 hack。
  *
@@ -100,12 +100,28 @@ export const encyclopediaEntries: EncyclopediaEntry[] = [
     keywords: ['新手', '入口', '流程', '速查'],
   },
   {
+    slug: 'desktop-client',
+    title: '桌面客户端：安装、更新与本地数据',
+    summary: 'Windows 桌面版正式发布状态、安装校验、Beta 升级、网页本地库隔离与常见故障。',
+    contentFile: 'desktop-client.md',
+    categoryId: 'guide',
+    keywords: ['桌面版', '客户端', 'Desktop', 'Tauri', 'Windows', '下载', '安装', '升级', '本地数据', '/download'],
+  },
+  {
     slug: 'auth-migration',
     title: '账号迁移指南（v0.8.0）',
     summary: '旧密钥用户如何迁移到新版密码登录：状态说明、操作步骤与常见问题。',
     contentFile: 'auth-migration.md',
     categoryId: 'management',
     keywords: ['账号迁移', '旧密钥', '密码登录', '/me', 'settings', 'auth migration'],
+  },
+  {
+    slug: 'account-security',
+    title: '账号登录与安全',
+    summary: '密码与通行密钥登录、凭据管理、邮箱找回和桌面端浏览器授权。',
+    contentFile: 'account-security.md',
+    categoryId: 'management',
+    keywords: ['账号', '登录', '密码', '通行密钥', 'Passkey', '邮箱', '桌面授权', '/settings'],
   },
   {
     slug: 'magic-tea-party',
@@ -326,10 +342,10 @@ export const encyclopediaEntries: EncyclopediaEntry[] = [
   {
     slug: 'local-library',
     title: '本地库：属于你自己这台设备的数据',
-    summary: '数据卡与 Web 包的本机存储：三个填充入口、去重规则、存储状态、删除导出，以及尚未实现的整库备份。',
+    summary: '数据卡、Web 包与图片的本机存储、回收站、归档，以及桌面端备份与恢复。',
     contentFile: 'local-library.md',
     categoryId: 'guide',
-    keywords: ['本地库', '本地存储', 'IndexedDB', '离线', '设备数据', '不跨设备', '持久化存储', '配额', '存到本地库'],
+    keywords: ['本地库', '本地存储', 'IndexedDB', '离线', '设备数据', '不跨设备', '持久化存储', '配额', '存到本地库', '图片', '回收站', '归档', '桌面备份'],
   },
   {
     slug: 'arena',

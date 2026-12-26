@@ -1,4 +1,10 @@
+import { saveImportedUnsignedCard } from '@mahoshojo/local-library/imported-unsigned-card';
+import { getLocalCardRepository } from '@/lib/local-library/card-repository';
+import { TavernCloudSaveControls, TavernConversionControls, describeTavernGenerationMode, TavernTemplateSelector, TAVERN_WEB_IMPORT_TEMPLATES, getTavernProjectionTitle, getTavernProjectionCardType, TavernPlaceholderFields, useTavernPlaceholderPreference, TavernFileInput, TavernCandidateSelector, TavernOriginalExport, TavernLocalProjection, TavernLocalSources, useTavernSourceSelection, readTavernFile, type TavernInputFile, type TavernProjection } from '@mahoshojo/ui-web/tavern';
+import { applyTavernPlaceholderReplacement, resolveTavernCharReplacement, buildGeneralMarkdown, buildTavernGeneralScenarioCard, buildTavernCanshouCard, buildTavernMagicalGirlCard, projectTavernStreamMarkdown } from '@mahoshojo/domain/tavern-card';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+
+import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
 
 import AiProviderSelector, { type UserAIProviderConfig } from '@/components/AiProviderSelector';
 import AiReasoningPanel from '@/components/ai/AiReasoningPanel';
@@ -7,9 +13,10 @@ import { ErrorMessage } from '@/components/ErrorMessage';
 import GeneralCharacterCard from '@/components/GeneralCharacterCard';
 import GeneralScenarioCard from '@/components/GeneralScenarioCard';
 import MagicalGirlCard from '@/components/MagicalGirlCard';
+import { MAGICAL_GIRL_CARD_GRADIENT } from '@mahoshojo/ui-web/character-card';
 import SaveToCloudButton from '@/components/SaveToCloudButton';
 import TachieGenerator from '@/components/TachieGenerator';
-import { GenerationModeSwitcher, type GenerationMode } from '@/components/shared/GenerationModeSwitcher';
+import type { GenerationMode } from '@/components/shared/GenerationModeSwitcher';
 import { ImagePreviewModal } from '@/components/shared/ImagePreviewModal';
 import { JsonSizeIndicator } from '@/components/shared/JsonSizeIndicator';
 import { StreamStopButton } from '@/components/shared/StreamStopButton';
@@ -24,7 +31,6 @@ import { downloadBlob } from '@/lib/client/blobUrl';
 import { useCooldown } from '@/lib/cooldown';
 import { createBlankDataCard, type DataCardTemplate } from '@/lib/data-card-converter';
 import { formatKilobytes, MAX_DATA_CARD_BYTES } from '@/lib/data-card-size';
-import { buildGeneralCharacterCardFromMarkdown, buildGeneralScenarioCardFromMarkdown } from '@/lib/stream/markdown-card';
 import { STREAM_ABORT_REASON_USER } from '@/lib/stream/abort';
 import { readSafeTextAndReasoningStreamFromResponse } from '@/lib/stream/read-safe-text-and-reasoning-stream';
 import { useAppRouterAdapter } from '@/lib/app-router-adapter';
@@ -32,9 +38,7 @@ import {
   buildTavernCloudSavePayload,
   buildTavernAiAttachment,
   normalizeTavernCard,
-  parseTavernCardFromPngFile,
   type TavernCardCandidate,
-  type TavernCardNormalized,
   type TavernCloudSavePreset,
   type TavernImportMeta,
   type TavernParseResult,
@@ -51,15 +55,6 @@ type ConvertMode = 'rules' | 'ai';
 type ImageSaveMode = 'download' | 'modal';
 type JsonSaveMode = 'download' | 'text';
 type DeviceType = 'mobile' | 'desktop' | 'unknown';
-
-type PlaceholderReplaceMode = 'auto' | 'custom';
-
-interface PlaceholderPreference {
-  enabled: boolean;
-  userReplacement: string;
-  charReplacementMode: PlaceholderReplaceMode;
-  customCharReplacement: string;
-}
 
 interface ImportState {
   step: ImportStep;
@@ -103,9 +98,9 @@ function reducer(state: ImportState, action: ImportAction): ImportState {
     case 'reset':
       return { ...initialState };
     case 'parsing':
-      return { ...state, step: 'parsing', error: null, parseResult: null, outputDataCard: null, outputKey: null };
+      return { ...state, step: 'parsing', error: null };
     case 'parseError':
-      return { ...state, step: 'error', error: action.message, parseResult: null, outputDataCard: null, outputKey: null };
+      return { ...state, step: state.parseResult ? 'parsed' : 'error', error: action.message };
     case 'setError':
       return { ...state, error: action.message };
     case 'parsed':
@@ -179,136 +174,6 @@ const guessTemplate = (result: TavernParseResult): DataCardTemplate => {
   return 'general';
 };
 
-const buildGeneralMarkdown = (normalized: TavernParseResult['normalized']): string => {
-  const lines: string[] = [];
-  lines.push(`# 角色：${normalized.name}`);
-  if (normalized.description?.trim()) {
-    lines.push('');
-    lines.push('## 描述');
-    lines.push(normalized.description.trim());
-  }
-  if (normalized.personality?.trim()) {
-    lines.push('');
-    lines.push('## 性格');
-    lines.push(normalized.personality.trim());
-  }
-  if (normalized.scenario?.trim()) {
-    lines.push('');
-    lines.push('## 场景');
-    lines.push(normalized.scenario.trim());
-  }
-  if (normalized.firstMes?.trim()) {
-    lines.push('');
-    lines.push('## 开场白');
-    lines.push(normalized.firstMes.trim());
-  }
-  if (normalized.mesExample?.trim()) {
-    lines.push('');
-    lines.push('## 对话样例');
-    lines.push(normalized.mesExample.trim());
-  }
-  if (normalized.tags && normalized.tags.length > 0) {
-    lines.push('');
-    lines.push('## 标签');
-    lines.push(normalized.tags.join('、'));
-  }
-  return lines.join('\n');
-};
-
-const PLACEHOLDER_PREFERENCE_KEY = 'mahoshojo.tavern.import.placeholder.v1';
-const DEFAULT_USER_REPLACEMENT = '【某人】';
-const DEFAULT_CHAR_FALLBACK = '角色';
-
-const replacePlaceholderToken = (input: string, token: string, replacement: string): string => {
-  if (!input.includes(token)) return input;
-  return input.split(token).join(replacement);
-};
-
-const applyPlaceholderReplacement = (
-  value: string | undefined,
-  config: { enabled: boolean; userReplacement: string; charReplacement: string }
-): string | undefined => {
-  if (!config.enabled || typeof value !== 'string') return value;
-  let next = value;
-  next = replacePlaceholderToken(next, '{{user}}', config.userReplacement);
-  next = replacePlaceholderToken(next, '{{char}}', config.charReplacement);
-  return next;
-};
-
-const applyPlaceholderReplacementToList = (
-  value: string[] | undefined,
-  config: { enabled: boolean; userReplacement: string; charReplacement: string }
-): string[] | undefined => {
-  if (!config.enabled || !Array.isArray(value)) return value;
-  return value.map((item) => applyPlaceholderReplacement(item, config) ?? '');
-};
-
-const applyPlaceholderReplacementToNormalized = (
-  normalized: TavernCardNormalized,
-  config: { enabled: boolean; userReplacement: string; charReplacement: string }
-): TavernCardNormalized => {
-  if (!config.enabled) return normalized;
-  return {
-    ...normalized,
-    name: applyPlaceholderReplacement(normalized.name, config) ?? normalized.name,
-    description: applyPlaceholderReplacement(normalized.description, config),
-    personality: applyPlaceholderReplacement(normalized.personality, config),
-    scenario: applyPlaceholderReplacement(normalized.scenario, config),
-    firstMes: applyPlaceholderReplacement(normalized.firstMes, config),
-    mesExample: applyPlaceholderReplacement(normalized.mesExample, config),
-    creatorComment: applyPlaceholderReplacement(normalized.creatorComment, config),
-    creatorNotes: applyPlaceholderReplacement(normalized.creatorNotes, config),
-    systemPrompt: applyPlaceholderReplacement(normalized.systemPrompt, config),
-    postHistoryInstructions: applyPlaceholderReplacement(normalized.postHistoryInstructions, config),
-    alternateGreetings: applyPlaceholderReplacementToList(normalized.alternateGreetings, config),
-    groupOnlyGreetings: applyPlaceholderReplacementToList(normalized.groupOnlyGreetings, config),
-  };
-};
-
-const buildGeneralScenarioMarkdown = (normalized: TavernParseResult['normalized']): string => {
-  const title = normalized.name?.trim() || '未命名情景';
-  const lines: string[] = [];
-  lines.push(`# ${title}`);
-
-  if (normalized.scenario?.trim()) {
-    lines.push('');
-    lines.push('## 场景概览');
-    lines.push(normalized.scenario.trim());
-  }
-
-  if (normalized.description?.trim()) {
-    lines.push('');
-    lines.push('## 背景摘要');
-    lines.push(normalized.description.trim());
-  }
-
-  if (normalized.personality?.trim()) {
-    lines.push('');
-    lines.push('## 氛围');
-    lines.push(normalized.personality.trim());
-  }
-
-  if (normalized.firstMes?.trim()) {
-    lines.push('');
-    lines.push('## 开场白');
-    lines.push(normalized.firstMes.trim());
-  }
-
-  if (normalized.mesExample?.trim()) {
-    lines.push('');
-    lines.push('## 对话样例');
-    lines.push(normalized.mesExample.trim());
-  }
-
-  if (normalized.tags && normalized.tags.length > 0) {
-    lines.push('');
-    lines.push('## 标签');
-    lines.push(normalized.tags.join('、'));
-  }
-
-  return lines.join('\n');
-};
-
 const buildStructuredScenarioFromTavern = (normalized: TavernParseResult['normalized']): ScenarioData => {
   const base = createBlankDataCard('scenario') as ScenarioData;
   const title = normalized.name?.trim() || base.title || '未命名情景';
@@ -373,7 +238,7 @@ const buildTavernMeta = (parseResult: TavernParseResult, candidate: TavernCardCa
 type TavernAttachment = { meta: TavernImportMeta; raw?: unknown };
 type WithTavern<T> = T & { _tavern: TavernAttachment };
 
-export function TavernImportPanel() {
+export function TavernImportPanel({ onBusyChange }: { onBusyChange?: (busy: boolean) => void } = {}) {
   const router = useAppRouterAdapter();
   const [state, dispatch] = useReducer(reducer, initialState);
   const { user } = useAuth();
@@ -385,6 +250,9 @@ export function TavernImportPanel() {
   const [streamingReasoning, setStreamingReasoning] = useState<AIReasoningEnvelope | null>(null);
   const [nonStreamReasoning, setNonStreamReasoning] = useState<AIReasoningEnvelope | null>(null);
   const [streamNotice, setStreamNotice] = useState<string | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const beginResultNavigation = useGeneratedResultAutoScroll(resultRef);
+  const resultNavigationRef = useRef<ReturnType<typeof beginResultNavigation> | null>(null);
   const streamAbortControllerRef = useRef<AbortController | null>(null);
   const isUserCustomKey = isUsingUserProvidedKey(userProviderConfig);
   const tavernAiCooldownMs = isUserCustomKey ? USER_PROVIDED_KEY_COOLDOWN_MS : OFFICIAL_KEY_MAX_AI_COOLDOWN_MS;
@@ -401,10 +269,10 @@ export function TavernImportPanel() {
   const [showImageModal, setShowImageModal] = useState(false);
   const [savedImageUrl, setSavedImageUrl] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'success' | 'error'>('idle');
-  const [placeholderEnabled, setPlaceholderEnabled] = useState(true);
-  const [userReplacement, setUserReplacement] = useState(DEFAULT_USER_REPLACEMENT);
-  const [charReplacementMode, setCharReplacementMode] = useState<PlaceholderReplaceMode>('auto');
-  const [customCharReplacement, setCustomCharReplacement] = useState('');
+  const copyAttempt = useRef(0);
+  useEffect(() => () => { copyAttempt.current += 1; }, []);
+  const { preference: placeholderPreference, setPreference: setPlaceholderPreference, isHydrated: placeholderHydrated } = useTavernPlaceholderPreference();
+  const { enabled: placeholderEnabled, userReplacement, charReplacementMode, customCharReplacement } = placeholderPreference;
 
   const recommendedImageMode: ImageSaveMode = deviceType === 'mobile' ? 'modal' : 'download';
   const recommendedJsonMode: JsonSaveMode = deviceType === 'mobile' ? 'text' : 'download';
@@ -433,38 +301,6 @@ export function TavernImportPanel() {
     setJsonSaveMode(isMobile ? 'text' : 'download');
   }, []);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      const saved = window.localStorage.getItem(PLACEHOLDER_PREFERENCE_KEY);
-      if (!saved) return;
-      const parsed = JSON.parse(saved) as Partial<PlaceholderPreference>;
-      if (typeof parsed?.enabled === 'boolean') setPlaceholderEnabled(parsed.enabled);
-      if (typeof parsed?.userReplacement === 'string') setUserReplacement(parsed.userReplacement);
-      if (parsed?.charReplacementMode === 'auto' || parsed?.charReplacementMode === 'custom') {
-        setCharReplacementMode(parsed.charReplacementMode);
-      }
-      if (typeof parsed?.customCharReplacement === 'string') setCustomCharReplacement(parsed.customCharReplacement);
-    } catch {
-      // localStorage 可能不可用或内容损坏，忽略
-    }
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      const payload: PlaceholderPreference = {
-        enabled: placeholderEnabled,
-        userReplacement,
-        charReplacementMode,
-        customCharReplacement,
-      };
-      window.localStorage.setItem(PLACEHOLDER_PREFERENCE_KEY, JSON.stringify(payload));
-    } catch {
-      // localStorage 可能不可用，忽略
-    }
-  }, [placeholderEnabled, userReplacement, charReplacementMode, customCharReplacement]);
-
   const selectedCandidate = useMemo(() => {
     if (!state.parseResult) return null;
     return state.parseResult.candidates[state.selectedCandidateIndex] ?? state.parseResult.selected;
@@ -475,24 +311,18 @@ export function TavernImportPanel() {
     return normalizeTavernCard(selectedCandidate).normalized;
   }, [selectedCandidate]);
 
-  const resolvedCharReplacement = useMemo(() => {
-    if (charReplacementMode === 'custom') return customCharReplacement;
-    const name = (selectedNormalized?.name ?? '').trim();
-    const hasPlaceholder = name.includes('{{user}}') || name.includes('{{char}}');
-    const safeName = hasPlaceholder ? '' : name;
-    return safeName || DEFAULT_CHAR_FALLBACK;
-  }, [charReplacementMode, customCharReplacement, selectedNormalized?.name]);
-
-  const placeholderConfig = useMemo(() => ({
-    enabled: placeholderEnabled,
-    userReplacement,
-    charReplacement: resolvedCharReplacement,
-  }), [placeholderEnabled, userReplacement, resolvedCharReplacement]);
-
-  const normalizedForConvert = useMemo(() => {
-    if (!selectedNormalized) return null;
-    return applyPlaceholderReplacementToNormalized(selectedNormalized, placeholderConfig);
-  }, [selectedNormalized, placeholderConfig]);
+  const resolvedCharReplacement = resolveTavernCharReplacement(selectedNormalized?.name, placeholderPreference);
+  const replacement = useMemo(() => {
+    if (!selectedNormalized) return { normalized: null, error: null };
+    try {
+      return { normalized: applyTavernPlaceholderReplacement(selectedNormalized, {
+        enabled: placeholderEnabled, userReplacement, charReplacement: resolvedCharReplacement,
+      }), error: null };
+    } catch (error) {
+      return { normalized: null, error: error instanceof Error ? error.message : '占位符替换失败，原件仍保留。' };
+    }
+  }, [selectedNormalized, placeholderEnabled, userReplacement, resolvedCharReplacement]);
+  const normalizedForConvert = replacement.normalized;
 
   const isScenarioTemplate = state.targetTemplate === 'scenario' || state.targetTemplate === 'general-scenario';
   const targetLabel = isScenarioTemplate ? '情景' : '角色';
@@ -532,6 +362,8 @@ export function TavernImportPanel() {
   const imageSaveButtonLabel = imageSaveMode === 'download' ? '💾 一键保存长图' : '📱 打开长按保存弹窗';
 
   const resetGeneratedPreview = () => {
+    copyAttempt.current += 1;
+    resultNavigationRef.current?.cancel();
     setStreamingMarkdown(null);
     setStreamedGeneralCard(null);
     setStreamingReasoning(null);
@@ -539,6 +371,8 @@ export function TavernImportPanel() {
   };
 
   const handleAiProviderConfigChange = useCallback((config: UserAIProviderConfig | null) => {
+    copyAttempt.current += 1;
+    resultNavigationRef.current?.cancel();
     setUserProviderConfig(config);
     setStreamingMarkdown(null);
     setStreamedGeneralCard(null);
@@ -552,31 +386,22 @@ export function TavernImportPanel() {
     const markdown = streamingMarkdown ?? streamedGeneralCard?.content ?? null;
     if (markdown === null) return null;
 
-    const fallbackName = (selectedNormalized?.name ?? '').trim();
-    const isScenarioTarget = state.targetTemplate === 'scenario' || state.targetTemplate === 'general-scenario';
-
-    if (isScenarioTarget) {
-      const { card } = buildGeneralScenarioCardFromMarkdown({
-        markdown,
-        fallbackTitle: fallbackName,
-        defaultTitle: '情景',
-      });
-      return card;
-    }
-
-    const defaultName =
-      state.targetTemplate === 'magical-girl' ? '魔法少女' : state.targetTemplate === 'canshou' ? '残兽' : '角色';
-
-    const { card } = buildGeneralCharacterCardFromMarkdown({
+    const { card } = projectTavernStreamMarkdown({
+      template: state.targetTemplate,
       markdown,
-      fallbackName,
-      defaultName,
+      sourceName: (selectedNormalized?.name ?? '').trim(),
     });
     return card;
   }, [state.convertMode, generationMode, streamingMarkdown, streamedGeneralCard, selectedNormalized?.name, state.targetTemplate]);
 
-  const onFileSelected = async (file: File | null) => {
+  const sourceSelection = useTavernSourceSelection();
+  const [originalPng, setOriginalPng] = useState<Uint8Array | undefined>();
+
+  const onFileSelected = async (file: TavernInputFile | null) => {
     if (!file) return;
+    copyAttempt.current += 1;
+    const epoch = sourceSelection.begin();
+    resultNavigationRef.current?.cancel();
     dispatch({ type: 'parsing' });
     setStreamingMarkdown(null);
     setStreamedGeneralCard(null);
@@ -586,15 +411,15 @@ export function TavernImportPanel() {
     setSavedImageUrl(null);
 
     try {
-      const parsed = await parseTavernCardFromPngFile(file);
-      if ('code' in parsed) {
-        dispatch({ type: 'parseError', message: `${parsed.message}（${parsed.code}）` });
-        return;
-      }
+      const { parsed, basePngBytes } = await readTavernFile(file);
+      if (!sourceSelection.isCurrent(epoch)) return;
+      setOriginalPng(basePngBytes);
+
 
       dispatch({ type: 'parsed', result: parsed });
       dispatch({ type: 'setTemplate', template: guessTemplate(parsed) });
     } catch (error) {
+      if (!sourceSelection.isCurrent(epoch)) return;
       dispatch({ type: 'parseError', message: error instanceof Error ? error.message : '解析失败' });
     }
   };
@@ -622,14 +447,20 @@ export function TavernImportPanel() {
       parts.push(`model=${modelId}`);
     }
 
-    return parts.join('|');
+    return JSON.stringify(parts);
   };
 
-  const convertToDataCard = async (): Promise<unknown> => {
+  const convertToDataCard = async (
+    requestController?: AbortController,
+    revealGeneratedResult?: ReturnType<typeof beginResultNavigation>,
+  ): Promise<unknown> => {
+    if (replacement.error) throw new Error(replacement.error);
     if (!state.parseResult || !selectedCandidate || !selectedNormalized || !normalizedForConvert) {
       throw new Error('尚未解析到可用的 SillyTavern 候选块');
     }
 
+    // Starting conversion commits to this source; an older pending library read cannot replace it.
+    sourceSelection.begin();
     const meta = buildTavernMeta(state.parseResult, selectedCandidate);
     const tavernPayload: TavernAttachment = state.keepRaw ? { meta, raw: selectedCandidate.parsed } : { meta };
 
@@ -667,7 +498,7 @@ export function TavernImportPanel() {
         setNonStreamReasoning(null);
         setStreamNotice(null);
         setCopyStatus('idle');
-        const streamController = new AbortController();
+        const streamController = requestController ?? new AbortController();
         streamAbortControllerRef.current?.abort(STREAM_ABORT_REASON_USER);
         streamAbortControllerRef.current = streamController;
 
@@ -702,9 +533,13 @@ export function TavernImportPanel() {
           }
 
           const { text: markdown, outputSafetyStatus, wasAborted, abortReason } = await readSafeTextAndReasoningStreamFromResponse(response, {
+            onTimeoutNotice: setStreamNotice,
             abortController: streamController,
             label: '酒馆导入（流式）',
-            onText: (text) => setStreamingMarkdown(text),
+            onText: (text) => {
+              setStreamingMarkdown(text);
+              if (text.trim()) revealGeneratedResult?.();
+            },
             onReasoning: (reasoning) => setStreamingReasoning(reasoning),
             safetyReason: '使用危险符文',
           });
@@ -719,29 +554,19 @@ export function TavernImportPanel() {
             );
           }
 
-          const isScenarioTarget = state.targetTemplate === 'scenario' || state.targetTemplate === 'general-scenario';
-          if (isScenarioTarget) {
-            const { card } = buildGeneralScenarioCardFromMarkdown({
-              markdown,
-              fallbackTitle: selectedNormalized.name,
-              defaultTitle: '情景',
-            });
-            setStreamedGeneralCard(card);
-            startCooldown(tavernAiCooldownMs);
-            return { ...card, _tavern: tavernPayload };
-          }
-
-          const defaultName =
-            state.targetTemplate === 'magical-girl' ? '魔法少女' : state.targetTemplate === 'canshou' ? '残兽' : '角色';
-          const { card } = buildGeneralCharacterCardFromMarkdown({
+          if (markdown.trim()) revealGeneratedResult?.();
+          const { card } = projectTavernStreamMarkdown({
+            template: state.targetTemplate,
             markdown,
-            fallbackName: selectedNormalized.name,
-            defaultName,
+            sourceName: selectedNormalized.name,
           });
 
           setStreamedGeneralCard(card);
           startCooldown(tavernAiCooldownMs);
           return { ...card, _tavern: tavernPayload };
+        } catch (error) {
+          revealGeneratedResult?.cancel();
+          throw error;
         } finally {
           streamAbortControllerRef.current = null;
         }
@@ -750,6 +575,7 @@ export function TavernImportPanel() {
       setNonStreamReasoning(null);
       const response = await fetch('/api/tavern/convert', {
         method: 'POST',
+        signal: requestController?.signal,
         headers: {
           'Content-Type': 'application/json',
           [AI_META_REQUEST_HEADER]: AI_META_REQUEST_VALUE,
@@ -781,11 +607,8 @@ export function TavernImportPanel() {
     }
 
     if (state.targetTemplate === 'general-scenario') {
-      const base = createBlankDataCard('general-scenario') as GeneralScenarioData;
       const output: WithTavern<GeneralScenarioData> = {
-        ...base,
-        title: normalizedForConvert.name || base.title || '未命名情景',
-        content: buildGeneralScenarioMarkdown(normalizedForConvert),
+        ...buildTavernGeneralScenarioCard(normalizedForConvert),
         _tavern: tavernPayload,
       };
       return output;
@@ -812,50 +635,23 @@ export function TavernImportPanel() {
     }
 
     if (state.targetTemplate === 'magical-girl') {
-      const base = createBlankDataCard('magical-girl') as MagicalGirlData;
       const output: WithTavern<MagicalGirlData> = {
-        ...base,
-        codename: normalizedForConvert.name,
-        appearance: {
-          ...(base.appearance ?? {}),
-          overallLook: normalizedForConvert.description ?? base.appearance?.overallLook ?? '',
-        },
-        analysis: {
-          ...(base.analysis ?? {}),
-          personalityAnalysis: normalizedForConvert.personality ?? base.analysis?.personalityAnalysis ?? '',
-          predictionBasis: [
-            base.analysis?.predictionBasis ? String(base.analysis.predictionBasis) : '',
-            normalizedForConvert.scenario ? `【场景】\n${normalizedForConvert.scenario}` : '',
-            normalizedForConvert.firstMes ? `【开场白】\n${normalizedForConvert.firstMes}` : '',
-            normalizedForConvert.mesExample ? `【对话样例】\n${normalizedForConvert.mesExample}` : '',
-          ]
-            .filter((part) => part.trim())
-            .join('\n\n'),
-        },
+        ...buildTavernMagicalGirlCard(normalizedForConvert),
         _tavern: tavernPayload,
       };
       return output;
     }
 
-    const base = createBlankDataCard('canshou') as CanshouData;
     const output: WithTavern<CanshouData> = {
-      ...base,
-      name: normalizedForConvert.name,
-      appearance: normalizedForConvert.description ?? base.appearance ?? '',
-      coreEmotion: normalizedForConvert.personality ?? base.coreEmotion ?? '',
-      researcherNotes: [
-        base.researcherNotes ? String(base.researcherNotes) : '',
-        normalizedForConvert.scenario ? `【场景】\n${normalizedForConvert.scenario}` : '',
-        normalizedForConvert.mesExample ? `【对话样例】\n${normalizedForConvert.mesExample}` : '',
-      ]
-        .filter((part) => part.trim())
-        .join('\n\n'),
+      ...buildTavernCanshouCard(normalizedForConvert),
       _tavern: tavernPayload,
     };
     return output;
   };
 
   const ensureConverted = async (): Promise<{ output: unknown; outputKey: string } | null> => {
+    if (state.step === 'parsing') return null;
+    if (replacement.error) throw new Error(replacement.error);
     const outputKey = buildOutputKey();
     if (!outputKey) return null;
     if (state.outputDataCard && state.outputKey === outputKey) {
@@ -867,10 +663,21 @@ export function TavernImportPanel() {
       return null;
     }
 
+    const requestController = state.convertMode === 'ai' ? new AbortController() : undefined;
+    const revealGeneratedResult = requestController
+      ? beginResultNavigation(requestController, requestController.signal)
+      : undefined;
+    resultNavigationRef.current = revealGeneratedResult ?? null;
     dispatch({ type: 'converting' });
-    const output = await convertToDataCard();
-    dispatch({ type: 'done', output, outputKey });
-    return { output, outputKey };
+    try {
+      const output = await convertToDataCard(requestController, revealGeneratedResult);
+      dispatch({ type: 'done', output, outputKey });
+      if (generationMode === 'non-stream') revealGeneratedResult?.();
+      return { output, outputKey };
+    } catch (error) {
+      revealGeneratedResult?.cancel();
+      throw error;
+    }
   };
 
   const onGenerate = async () => {
@@ -901,30 +708,37 @@ export function TavernImportPanel() {
   };
 
   const onCopyJson = async () => {
-    if (!state.parseResult || !selectedCandidate || !selectedNormalized) return;
+    if (state.step === 'parsing' || !state.parseResult || !selectedCandidate || !selectedNormalized) return;
+    const attempt = ++copyAttempt.current;
     try {
       const result = await ensureConverted();
-      if (!result) return;
+      if (!result || attempt !== copyAttempt.current) return;
       if (typeof navigator === 'undefined' || !navigator.clipboard) {
         throw new Error('当前环境不支持剪贴板');
       }
       await navigator.clipboard.writeText(JSON.stringify(result.output, null, 2));
+      if (attempt !== copyAttempt.current) return;
       setCopyStatus('success');
-      setTimeout(() => setCopyStatus('idle'), 2000);
+      setTimeout(() => { if (attempt === copyAttempt.current) setCopyStatus('idle'); }, 2000);
     } catch (error) {
+      if (attempt !== copyAttempt.current) return;
       setCopyStatus('error');
       dispatch({ type: 'parseError', message: error instanceof Error ? error.message : '复制失败' });
     }
   };
 
   const currentOutputKey = buildOutputKey();
-  const outputDataCard = currentOutputKey && state.outputKey === currentOutputKey ? state.outputDataCard : null;
+  // Keep the previous result recoverable on read failure, but do not expose any
+  // old result actions (including images/cloud) while a new source is parsing.
+  const outputDataCard = state.step !== 'parsing' && !replacement.error && currentOutputKey && state.outputKey === currentOutputKey ? state.outputDataCard : null;
   const outputTemplateForPreview: DataCardTemplate =
     state.convertMode === 'ai' && generationMode === 'stream'
       ? (state.targetTemplate === 'scenario' || state.targetTemplate === 'general-scenario' ? 'general-scenario' : 'general')
       : state.targetTemplate;
 
   const previewDataCard = outputDataCard ?? streamedGeneralCardForDisplay;
+  useEffect(() => { onBusyChange?.(state.step === 'parsing' || state.step === 'converting'); return () => onBusyChange?.(false); }, [state.step, onBusyChange]);
+
   const isPreviewStreaming = state.convertMode === 'ai' && generationMode === 'stream' && state.step === 'converting';
 
   const scenarioPreview = useMemo(() => {
@@ -1027,19 +841,8 @@ export function TavernImportPanel() {
         </div>
       </div>
 
-      <div className="input-group mt-4">
-        <label className="input-label" htmlFor="tavern-import-file">
-          上传 SillyTavern 角色卡 PNG
-        </label>
-        <input
-          id="tavern-import-file"
-          type="file"
-          accept="image/png"
-          className="cursor-pointer input-field file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-pink-50 file:text-pink-700 hover:file:bg-pink-100 disabled:opacity-50 disabled:cursor-not-allowed"
-          disabled={state.step === 'parsing' || state.step === 'converting'}
-          onChange={(event) => onFileSelected(event.target.files?.[0] ?? null)}
-        />
-      </div>
+      <TavernLocalSources selection={sourceSelection} repository={getLocalCardRepository()} disabled={state.step === 'parsing' || state.step === 'converting'} onSource={onFileSelected} />
+      <TavernFileInput disabled={state.step === 'parsing' || state.step === 'converting'} onFileSelected={onFileSelected} />
 
       {state.error ? <ErrorMessage message={state.error} className="error-message mt-3" /> : null}
 
@@ -1048,62 +851,18 @@ export function TavernImportPanel() {
       {state.parseResult && selectedCandidate && selectedNormalized ? (
         <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="space-y-4">
-            <div className="rounded-xl border border-pink-200 bg-white/70 p-4">
-              <div className="text-sm font-semibold text-pink-700">候选来源块</div>
-              <div className="mt-2 grid grid-cols-1 gap-2">
-                {state.parseResult.candidates.map((candidate, index) => {
-                  const info = normalizeTavernCard(candidate).normalized;
-                  return (
-                    <label
-                      key={`${candidate.keyword}-${candidate.chunkType}-${index}`}
-                      className="flex cursor-pointer items-start gap-2 rounded-lg border border-pink-100 bg-white/70 p-2 hover:bg-pink-50"
-                    >
-                      <input
-                        type="radio"
-                        name="tavern-candidate"
-                        checked={state.selectedCandidateIndex === index}
-                        onChange={() => {
-                          dispatch({ type: 'selectCandidate', index });
-                          resetGeneratedPreview();
-                        }}
-                        className="mt-1"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-sm text-gray-900">
-                          <span className="font-semibold">{candidate.keyword}</span>
-                          <span className="ml-2 text-xs text-gray-600">
-                            {candidate.chunkType} · {candidate.parseMethod}
-                            {info.spec ? ` · ${info.spec}` : ''}
-                            {info.specVersion ? `@${info.specVersion}` : ''}
-                          </span>
-                        </div>
-                        <div className="text-xs text-gray-700">name：{info.name}</div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
+            <TavernCandidateSelector candidates={state.parseResult.candidates} selectedIndex={state.selectedCandidateIndex}
+              disabled={state.step === 'converting' || state.step === 'parsing'} onSelect={(index) => { sourceSelection.begin(); dispatch({ type: 'selectCandidate', index }); resetGeneratedPreview(); }} />
 
             <div className="rounded-xl border border-pink-200 bg-white/70 p-4">
               <div className="grid gap-4">
                 <div>
-                  <label className="block text-sm font-semibold text-pink-700">导入为</label>
-                  <select
-                    className="mt-2 w-full rounded-xl border border-pink-100 bg-white/80 p-3 text-sm text-gray-900"
-                    value={state.targetTemplate}
-                    onChange={(e) => {
-                      dispatch({ type: 'setTemplate', template: e.target.value as DataCardTemplate });
+                  <TavernTemplateSelector value={state.targetTemplate} templates={TAVERN_WEB_IMPORT_TEMPLATES}
+                    onChange={(template) => {
+                      sourceSelection.begin();
+                      dispatch({ type: 'setTemplate', template });
                       resetGeneratedPreview();
-                    }}
-                    disabled={state.step === 'converting'}
-                  >
-                    <option value="general">通用角色（最稳，推荐）</option>
-                    <option value="general-scenario">通用情景（规则映射推荐）</option>
-                    <option value="magical-girl">魔法少女（保守填充）</option>
-                    <option value="canshou">残兽（保守填充）</option>
-                    <option value="scenario">情景（结构化 JSON）</option>
-                  </select>
+                    }} disabled={state.step === 'converting' || state.step === 'parsing'} />
                   <div className="mt-2 text-xs text-gray-600">
                     {isScenarioTemplate
                       ? '规则映射更推荐通用情景卡；结构化情景建议使用 AI 转换。'
@@ -1122,7 +881,7 @@ export function TavernImportPanel() {
                         dispatch({ type: 'setKeepRaw', value: e.target.checked });
                         resetGeneratedPreview();
                       }}
-                      disabled={state.step === 'converting'}
+                      disabled={state.step === 'converting' || state.step === 'parsing'}
                     />
                     <div className="min-w-0">
                       <div className="text-sm text-gray-900">同时保存 `_tavern.raw`（体积很大，仅建议本地下载）</div>
@@ -1134,124 +893,27 @@ export function TavernImportPanel() {
                 </div>
               </div>
 
-              <div className="mt-4">
-                <label className="block text-sm font-semibold text-pink-700">转换模式</label>
-                <div className="mt-2 grid gap-2">
-                  <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-pink-100 bg-white/80 p-3">
-                    <input
-                      type="radio"
-                      name="tavern-convert-mode"
-                      className="mt-1"
-                      checked={state.convertMode === 'rules'}
-                      onChange={() => {
-                        dispatch({ type: 'setConvertMode', mode: 'rules' });
-                        resetGeneratedPreview();
-                      }}
-                      disabled={state.step === 'converting'}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-sm text-gray-900">规则映射（不调用 AI）</div>
-                      <div className="mt-1 text-xs text-gray-600">稳定、可解释、不会发起网络请求。</div>
-                    </div>
-                  </label>
-
-                  <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-pink-100 bg-white/80 p-3">
-                    <input
-                      type="radio"
-                      name="tavern-convert-mode"
-                      className="mt-1"
-                      checked={state.convertMode === 'ai'}
-                      onChange={() => {
-                        dispatch({ type: 'setConvertMode', mode: 'ai' });
-                        resetGeneratedPreview();
-                      }}
-                      disabled={state.step === 'converting'}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-sm text-gray-900">AI 深度转换（可选）</div>
-                      <div className="mt-1 text-xs text-gray-600">
-                        结构化质量更高，但会发送裁剪后的输入包到生成接口；输出会通过 schema 校验。
-                      </div>
-                    </div>
-                  </label>
-                </div>
-              </div>
-
-              {state.convertMode === 'ai' ? (
-                <div className="mt-4 rounded-xl border border-pink-100 bg-white/60 p-3">
-                  <div className="grid gap-3">
-                    <div className="rounded-xl border border-pink-100 bg-white/70 p-3">
-                      <button
-                        type="button"
-                        className="flex w-full items-center justify-between text-left text-sm font-semibold text-pink-700"
-                        onClick={() => setShowLanguageSection(!showLanguageSection)}
-                        disabled={state.step === 'converting'}
-                      >
-                        <span>生成语言</span>
-                        <span className="text-xs">{showLanguageSection ? '▲' : '▼'}</span>
-                      </button>
-                      {showLanguageSection ? (
-                        <div className="mt-3">
-                          <select
-                            className="w-full rounded-xl border border-pink-100 bg-white/80 p-3 text-sm text-gray-900"
-                            value={selectedLanguage}
-                            onChange={(e) => {
-                              setSelectedLanguage(e.target.value);
-                              resetGeneratedPreview();
-                            }}
-                            disabled={state.step === 'converting'}
-                          >
-                            {languages.map((lang) => (
-                              <option key={lang.code} value={lang.code}>
-                                {lang.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      ) : (
-                        <div className="mt-2 text-xs text-gray-600">当前：{selectedLanguage}</div>
-                      )}
-                    </div>
-
-                    <div className="rounded-xl border border-pink-100 bg-white/70 p-3">
-                      <GenerationModeSwitcher
-                        label="生成方式"
-                        value={generationMode}
-                        disabled={state.step === 'converting'}
-                        helper={false}
-                        onChange={(mode) => {
-                          setGenerationMode(mode);
-                          resetGeneratedPreview();
-                        }}
-                      />
-                      <div className="mt-2 text-xs text-gray-600">
-                        {generationMode === 'stream'
-                          ? (isScenarioTemplate
-                            ? '提示：流式生成会实时输出 Markdown，并生成【通用情景卡】。'
-                            : '提示：流式生成会实时输出 Markdown，并生成【通用角色卡】；若需要结构化的魔法少女/残兽字段与 userAnswers，请切换为非流式。')
-                          : (isScenarioTemplate
-                            ? '提示：非流式生成会返回结构化情景 JSON（包含 elements 等字段），更适合进阶玩法。'
-                            : '提示：非流式生成会返回结构化数据卡（魔法少女/残兽会同时生成 userAnswers），适合后续升华/导出酒馆卡。')}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-3">
-                    <AiProviderSelector
-                      onConfigChange={handleAiProviderConfigChange}
-                    />
-                    <div className="mt-2 text-xs text-gray-600">
-                      可选：使用自有 API Key 冷却统一为 3 秒；使用官方 Key 冷却为 {Math.ceil(OFFICIAL_KEY_MAX_AI_COOLDOWN_MS / 1000)} 秒。API Key 仅存储于浏览器本地（localStorage），不会上传到服务器。
-                    </div>
-                  </div>
-                </div>
-              ) : null}
+              <TavernConversionControls
+                mode={state.convertMode}
+                onModeChange={(mode) => { dispatch({ type: 'setConvertMode', mode }); resetGeneratedPreview(); }}
+                disabled={state.step === 'converting' || state.step === 'parsing'}
+                language={selectedLanguage}
+                languages={languages}
+                onLanguageChange={(language) => { setSelectedLanguage(language); resetGeneratedPreview(); }}
+                languageExpanded={showLanguageSection}
+                onLanguageExpandedChange={setShowLanguageSection}
+                generationMode={generationMode}
+                onGenerationModeChange={(mode) => { setGenerationMode(mode); resetGeneratedPreview(); }}
+                generationModeDescription={describeTavernGenerationMode(state.targetTemplate, generationMode)}
+                provider={<AiProviderSelector onConfigChange={handleAiProviderConfigChange} />}
+                providerFootnote={<>可选：使用自有 API Key 冷却统一为 3 秒；使用官方 Key 冷却为 {Math.ceil(OFFICIAL_KEY_MAX_AI_COOLDOWN_MS / 1000)} 秒。API Key 仅存储于浏览器本地（localStorage），不会上传到服务器。</>}
+              />
 
               <div className="mt-4">
                 <button
                   type="button"
                   className="generate-button mb-0 w-full"
-                  disabled={state.step === 'converting' || (state.convertMode === 'ai' && isCooldown)}
+                  disabled={state.step === 'converting' || state.step === 'parsing' || !placeholderHydrated || !!replacement.error || (state.convertMode === 'ai' && isCooldown)}
                   onClick={onGenerate}
                 >
                   {state.step === 'converting'
@@ -1273,99 +935,31 @@ export function TavernImportPanel() {
                   </div>
                 ) : null}
 
-                <div>
-                  <label className="block text-sm font-semibold text-pink-700">占位符替换</label>
-                  <label className="mt-2 flex cursor-pointer items-start gap-2 rounded-xl border border-pink-100 bg-white/80 p-3">
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      checked={placeholderEnabled}
-                      onChange={(e) => {
-                        setPlaceholderEnabled(e.target.checked);
-                        resetGeneratedPreview();
-                      }}
-                      disabled={state.step === 'converting'}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-sm text-gray-900">
-                        替换 <code>{'{{user}}'}</code> / <code>{'{{char}}'}</code>
-                      </div>
-                      <div className="mt-1 text-xs text-gray-600">
-                        规则映射与 AI 输入都会使用替换后的文本，避免导入后出现角色/用户占位符残留。
-                      </div>
-                    </div>
-                  </label>
-
-                  <div className="mt-3 grid gap-3">
-                    <div>
-                      <div className="text-xs font-semibold text-gray-700">
-                        <code>{'{{user}}'}</code> →
-                      </div>
-                      <input
-                        className="mt-1 w-full rounded-lg border border-pink-100 bg-white/80 px-3 py-2 text-sm text-gray-900"
-                        value={userReplacement}
-                        onChange={(e) => {
-                          setUserReplacement(e.target.value);
-                          resetGeneratedPreview();
-                        }}
-                        disabled={!placeholderEnabled || state.step === 'converting'}
-                      />
-                      <div className="mt-1 text-[11px] text-gray-500">默认：{DEFAULT_USER_REPLACEMENT}</div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between text-xs font-semibold text-gray-700">
-                        <span>
-                          <code>{'{{char}}'}</code> →
-                        </span>
-                        <label className="flex items-center gap-2 text-[11px] font-normal text-gray-600">
-                          <input
-                            type="checkbox"
-                            checked={charReplacementMode === 'auto'}
-                            onChange={(e) => {
-                              const nextAuto = e.target.checked;
-                              if (!nextAuto && !customCharReplacement.trim()) {
-                                const fallback = selectedNormalized?.name?.trim() || DEFAULT_CHAR_FALLBACK;
-                                setCustomCharReplacement(fallback);
-                              }
-                              setCharReplacementMode(nextAuto ? 'auto' : 'custom');
-                              resetGeneratedPreview();
-                            }}
-                            disabled={!placeholderEnabled || state.step === 'converting'}
-                          />
-                          使用角色名
-                        </label>
-                      </div>
-                      <input
-                        className="mt-1 w-full rounded-lg border border-pink-100 bg-white/80 px-3 py-2 text-sm text-gray-900"
-                        value={charReplacementMode === 'auto' ? resolvedCharReplacement : customCharReplacement}
-                        onChange={(e) => {
-                          setCustomCharReplacement(e.target.value);
-                          setCharReplacementMode('custom');
-                          resetGeneratedPreview();
-                        }}
-                        disabled={!placeholderEnabled || charReplacementMode === 'auto' || state.step === 'converting'}
-                      />
-                      <div className="mt-1 text-[11px] text-gray-500">默认：角色名（{resolvedCharReplacement}）</div>
-                    </div>
-                  </div>
-                </div>
+                <TavernPlaceholderFields preference={placeholderPreference} name={selectedNormalized.name}
+                  disabled={state.step === 'converting' || state.step === 'parsing' || !placeholderHydrated}
+                  description="规则映射与 AI 输入都会使用替换后的文本，避免导入后出现角色/用户占位符残留。"
+                  onChange={(next) => { setPlaceholderPreference(next); resetGeneratedPreview(); }} />
+                {replacement.error ? <div role="alert" className="mt-3 text-sm text-red-700">{replacement.error}</div> : null}
               </div>
             </div>
           </div>
 
           <div className="space-y-4">
             <TavernCardPreview normalized={selectedNormalized} warnings={combinedWarnings} />
+            <TavernOriginalExport candidate={selectedCandidate} basePngBytes={originalPng} disabled={state.step === 'converting' || state.step === 'parsing'}
+              exportFile={({ name, bytes, mimeType }) => { downloadBlob(new Blob([new Uint8Array(bytes)], { type: mimeType }), name); }} />
+
+
 
             {previewDataCard ? (
-              <div>
+              <div ref={resultRef}>
                 <div className="rounded-xl border border-pink-200 bg-white/70 p-4">
                   <div className="text-sm font-semibold text-pink-700">{targetLabel}卡预览</div>
                   <div className="mt-3">
                     {outputTemplateForPreview === 'magical-girl' ? (
                       <MagicalGirlCard
                         magicalGirl={previewDataCard as any}
-                        gradientStyle="linear-gradient(135deg, #9775fa 0%, #b197fc 100%)"
+                        gradientStyle={MAGICAL_GIRL_CARD_GRADIENT}
                         onSaveImage={handleSaveImage}
                         imageSaveMode={imageSaveMode}
                         saveButtonLabel={imageSaveButtonLabel}
@@ -1397,16 +991,23 @@ export function TavernImportPanel() {
                   </div>
                 </div>
                 {state.convertMode === 'ai' && generationMode === 'stream' && (
-                  <AiReasoningPanel reasoning={streamingReasoning} status={streamingReasoning?.status ?? 'idle'} compact />
+                  <AiReasoningPanel background="solid-dark" reasoning={streamingReasoning} status={streamingReasoning?.status ?? 'idle'} compact />
                 )}
                 {state.convertMode === 'ai' && generationMode === 'non-stream' && nonStreamReasoning && (
                   <AiReasoningPanel
+                    background="solid-dark"
                     reasoning={nonStreamReasoning}
                     status={nonStreamReasoning.status}
                     displayMode="content-only"
                     compact
                   />
                 )}
+
+                {outputDataCard && state.convertMode === 'rules' && (state.targetTemplate === 'general' || state.targetTemplate === 'general-scenario' || state.targetTemplate === 'canshou' || state.targetTemplate === 'magical-girl') ? (
+                  <TavernLocalProjection data={outputDataCard as TavernProjection} hideExport disabled={state.step === 'parsing' || state.step === 'converting'}
+                    exportFile={({ name, bytes, mimeType }) => { downloadBlob(new Blob([new Uint8Array(bytes)], { type: mimeType }), name); }}
+                    saveCard={(data) => saveImportedUnsignedCard(getLocalCardRepository(), data, getTavernProjectionTitle(data), getTavernProjectionCardType(data))} />
+                ) : null}
 
                 {outputDataCard ? (
                   <div className="mt-4 rounded-xl border border-pink-200 bg-white/70 p-4">
@@ -1443,48 +1044,11 @@ export function TavernImportPanel() {
                         <p className="mt-2 text-xs text-gray-500">两种方式可随时切换；若你开启了 `_tavern.raw`，JSON 会变大。</p>
                       </div>
 
-                      <div className="rounded-xl border border-pink-100 bg-white/60 p-3">
-                        <div className="text-sm font-semibold text-pink-700">保存到档案馆（可选）</div>
-                        <div className="mt-2 grid gap-2 md:grid-cols-3">
-                          <button
-                            type="button"
-                            className={preferenceButtonClass(cloudPreset === 'standard')}
-                            onClick={() => setCloudPreset('standard')}
-                          >
-                            标准
-                          </button>
-                          <button type="button" className={preferenceButtonClass(cloudPreset === 'light')} onClick={() => setCloudPreset('light')}>
-                            轻量
-                          </button>
-                          <button type="button" className={preferenceButtonClass(cloudPreset === 'minimal')} onClick={() => setCloudPreset('minimal')}>
-                            极简
-                          </button>
-                        </div>
-
-                        {cloudSavePreview ? (
-                          <div className="mt-3 text-xs text-gray-600">
-                            {'error' in cloudSavePreview ? (
-                              <div className="text-red-600">预估失败：{cloudSavePreview.error}</div>
-                            ) : (
-                              <>
-                                <div>
-                                  预估写入大小：{formatKilobytes(cloudSavePreview.estimatedBytes)}KB / {MAX_DATA_CARD_BYTES / 1024}KB
-                                  {cloudSavePreview.overLimit ? <span className="ml-2 font-semibold text-red-600">超限</span> : null}
-                                </div>
-                                {cloudSavePreview.warnings.length > 0 ? (
-                                  <ul className="mt-2 list-disc space-y-1 pl-5">
-                                    {cloudSavePreview.warnings.map((warning, idx) => (
-                                      <li key={`tavern-cloud-warning-${idx}`}>{warning}</li>
-                                    ))}
-                                  </ul>
-                                ) : null}
-                              </>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="mt-3 text-xs text-gray-600">生成后会在此处显示体积预估与裁剪提示。</div>
-                        )}
-                      </div>
+                      <TavernCloudSaveControls
+                        preset={cloudPreset}
+                        onPresetChange={setCloudPreset}
+                        preview={cloudSavePreview}
+                      />
 
                       <div className="flex flex-col gap-3 sm:flex-row sm:justify-center">
                         {jsonSaveMode === 'download' ? (
@@ -1517,12 +1081,12 @@ export function TavernImportPanel() {
                         <JsonSizeIndicator
                           data={outputDataCard}
                           estimatedBytes={cloudSavePreview.estimatedBytes}
-                          warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
+                          warningText={`⚠️ 接近云端 ${MAX_DATA_CARD_BYTES / 1024}KB 上限，保存/替换可能失败，请先精简数据。`}
                         />
                       ) : outputDataCard ? (
                         <JsonSizeIndicator
                           data={outputDataCard}
-                          warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
+                          warningText={`⚠️ 接近云端 ${MAX_DATA_CARD_BYTES / 1024}KB 上限，保存/替换可能失败，请先精简数据。`}
                         />
                       ) : null}
 
@@ -1568,7 +1132,7 @@ export function TavernImportPanel() {
                   <div className="text-sm font-semibold text-pink-700">生成立绘（LibLib / ModelScope，可选）</div>
                   <div className="mt-2 text-xs text-gray-600">提示：立绘生成会直接调用对应平台 API；凭据仅存于本地。</div>
                   <div className="mt-3">
-                    <TachieGenerator prompt={tachiePrompt} />
+                    <TachieGenerator ownerKey={outputDataCard} prompt={tachiePrompt} />
                   </div>
                 </div>
               ) : null}

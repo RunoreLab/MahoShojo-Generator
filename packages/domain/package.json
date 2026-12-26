@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./creator/input-estimate": "./src/creator/input-estimate.ts",
     "./flowers": "./src/flowers.ts",
     ".": {
       "types": "./src/index.ts",
@@ -15,10 +16,35 @@
       "import": "./src/story-prompt-data.ts",
       "default": "./src/story-prompt-data.ts"
     },
+    "./canshou-lore": {
+      "types": "./src/canshou-lore.ts",
+      "import": "./src/canshou-lore.ts",
+      "default": "./src/canshou-lore.ts"
+    },
     "./data-cards": {
       "types": "./src/data-cards.ts",
       "import": "./src/data-cards.ts",
       "default": "./src/data-cards.ts"
+    },
+    "./data-card-schemas": {
+      "types": "./src/data-card-schemas.ts",
+      "import": "./src/data-card-schemas.ts",
+      "default": "./src/data-card-schemas.ts"
+    },
+    "./data-card-size": {
+      "types": "./src/data-card-size.ts",
+      "import": "./src/data-card-size.ts",
+      "default": "./src/data-card-size.ts"
+    },
+    "./arena-types": {
+      "types": "./src/arena-types.ts",
+      "import": "./src/arena-types.ts",
+      "default": "./src/arena-types.ts"
+    },
+    "./arena-random-combatants": {
+      "types": "./src/arena-random-combatants.ts",
+      "import": "./src/arena-random-combatants.ts",
+      "default": "./src/arena-random-combatants.ts"
     },
     "./game-card": {
       "types": "./src/game-card.ts",
@@ -35,11 +61,143 @@
       "import": "./src/questionnaire.ts",
       "default": "./src/questionnaire.ts"
     },
+    "./questionnaire-card": {
+      "types": "./src/questionnaire-card.ts",
+      "import": "./src/questionnaire-card.ts",
+      "default": "./src/questionnaire-card.ts"
+    },
+    "./narrative-history-operations": {
+      "types": "./src/narrative-history-operations.ts",
+      "import": "./src/narrative-history-operations.ts",
+      "default": "./src/narrative-history-operations.ts"
+    },
+    "./narrative-history": {
+      "types": "./src/narrative-history.ts",
+      "import": "./src/narrative-history.ts",
+      "default": "./src/narrative-history.ts"
+    },
+    "./creator": {
+      "types": "./src/creator/index.ts",
+      "import": "./src/creator/index.ts",
+      "default": "./src/creator/index.ts"
+    },
+    "./creator/templates": {
+      "types": "./src/creator/templates.ts",
+      "import": "./src/creator/templates.ts",
+      "default": "./src/creator/templates.ts"
+    },
+    "./creator/types": {
+      "types": "./src/creator/types.ts",
+      "import": "./src/creator/types.ts",
+      "default": "./src/creator/types.ts"
+    },
+    "./creator/build-rules": {
+      "types": "./src/creator/build-rules.ts",
+      "import": "./src/creator/build-rules.ts",
+      "default": "./src/creator/build-rules.ts"
+    },
+    "./creator/build-rule-runtime": {
+      "types": "./src/creator/build-rule-runtime.ts",
+      "import": "./src/creator/build-rule-runtime.ts",
+      "default": "./src/creator/build-rule-runtime.ts"
+    },
+    "./creator/build-rule-request": {
+      "types": "./src/creator/build-rule-request.ts",
+      "import": "./src/creator/build-rule-request.ts",
+      "default": "./src/creator/build-rule-request.ts"
+    },
+    "./creator/build-rule-projection": {
+      "types": "./src/creator/build-rule-projection.ts",
+      "import": "./src/creator/build-rule-projection.ts",
+      "default": "./src/creator/build-rule-projection.ts"
+    },
+    "./creator/prompt": {
+      "types": "./src/creator/prompt.ts",
+      "import": "./src/creator/prompt.ts",
+      "default": "./src/creator/prompt.ts"
+    },
+    "./creator/server": {
+      "types": "./src/creator/server.ts",
+      "import": "./src/creator/server.ts",
+      "default": "./src/creator/server.ts"
+    },
+    "./creator/card-metadata": {
+      "types": "./src/creator/card-metadata.ts",
+      "import": "./src/creator/card-metadata.ts",
+      "default": "./src/creator/card-metadata.ts"
+    },
+    "./creator/stream-prompt": {
+      "types": "./src/creator/stream-prompt.ts",
+      "import": "./src/creator/stream-prompt.ts",
+      "default": "./src/creator/stream-prompt.ts"
+    },
+    "./creator/stream-result": {
+      "types": "./src/creator/stream-result.ts",
+      "import": "./src/creator/stream-result.ts",
+      "default": "./src/creator/stream-result.ts"
+    },
+    "./creator/request-body": {
+      "types": "./src/creator/request-body.ts",
+      "import": "./src/creator/request-body.ts",
+      "default": "./src/creator/request-body.ts"
+    },
+    "./creator/selection": {
+      "types": "./src/creator/selection.ts",
+      "import": "./src/creator/selection.ts",
+      "default": "./src/creator/selection.ts"
+    },
+    "./questionnaire-definition": {
+      "types": "./src/questionnaire-definition.ts",
+      "import": "./src/questionnaire-definition.ts",
+      "default": "./src/questionnaire-definition.ts"
+    },
+    "./questionnaire-selection": {
+      "types": "./src/questionnaire-selection.ts",
+      "import": "./src/questionnaire-selection.ts",
+      "default": "./src/questionnaire-selection.ts"
+    },
+    "./questionnaire-bulk-parser": {
+      "types": "./src/questionnaire-bulk-parser.ts",
+      "import": "./src/questionnaire-bulk-parser.ts",
+      "default": "./src/questionnaire-bulk-parser.ts"
+    },
+    "./questionnaire-answer-import": {
+      "types": "./src/questionnaire-answer-import.ts",
+      "import": "./src/questionnaire-answer-import.ts",
+      "default": "./src/questionnaire-answer-import.ts"
+    },
+    "./questionnaire-answer-export": {
+      "types": "./src/questionnaire-answer-export.ts",
+      "import": "./src/questionnaire-answer-export.ts",
+      "default": "./src/questionnaire-answer-export.ts"
+    },
+    "./random-character": {
+      "types": "./src/random-character.ts",
+      "import": "./src/random-character.ts",
+      "default": "./src/random-character.ts"
+    },
+    "./markdown-card": {
+      "types": "./src/markdown-card.ts",
+      "import": "./src/markdown-card.ts",
+      "default": "./src/markdown-card.ts"
+    },
+    "./token-estimate": {
+      "types": "./src/token-estimate.ts",
+      "import": "./src/token-estimate.ts",
+      "default": "./src/token-estimate.ts"
+    },
+    "./external-media": {
+      "types": "./src/external-media.ts",
+      "import": "./src/external-media.ts",
+      "default": "./src/external-media.ts"
+    },
     "./sublimation": {
       "types": "./src/sublimation.ts",
       "import": "./src/sublimation.ts",
       "default": "./src/sublimation.ts"
     },
+    "./arena-strict-setup": "./src/arena-strict-setup.ts",
+    "./arena-strict-range": "./src/arena-strict-range.ts",
     "./arena-ranked-model-policy": {
       "types": "./src/arena-ranked-model-policy.ts",
       "import": "./src/arena-ranked-model-policy.ts",
@@ -54,7 +212,84 @@
       "types": "./src/arena-battle-story-session.ts",
       "import": "./src/arena-battle-story-session.ts",
       "default": "./src/arena-battle-story-session.ts"
-    }
+    },
+    "./scenario-battle-story": {
+      "types": "./src/scenario-battle-story.ts",
+      "import": "./src/scenario-battle-story.ts",
+      "default": "./src/scenario-battle-story.ts"
+    },
+    "./adjudicator-normalize": {
+      "types": "./src/adjudicator-normalize.ts",
+      "import": "./src/adjudicator-normalize.ts",
+      "default": "./src/adjudicator-normalize.ts"
+    },
+    "./sublimation-stream-result": "./src/sublimation-stream-result.ts",
+    "./tavern-card": "./src/tavern-card/index.ts",
+    "./tavern-card/cloud": "./src/tavern-card/cloud.ts",
+    "./tavern-card/types": "./src/tavern-card/types.ts",
+    "./tavern-card/base64": "./src/tavern-card/base64.ts",
+    "./tavern-card/crc32": "./src/tavern-card/crc32.ts",
+    "./tavern-card/parse": "./src/tavern-card/parse.ts",
+    "./tavern-card/normalize": "./src/tavern-card/normalize.ts",
+    "./tavern-card/png": "./src/tavern-card/png.ts",
+    "./tavern-card/v3": "./src/tavern-card/v3.ts",
+    "./tavern-card/worldbook": "./src/tavern-card/worldbook.ts",
+    "./tavern-card/scenario": "./src/tavern-card/scenario.ts",
+    "./tavern-card/limits": "./src/tavern-card/limits.ts",
+    "./tavern-card/recommend": "./src/tavern-card/recommend.ts",
+    "./magic-tea-party/player-identity": "./src/magic-tea-party/player-identity.ts",
+    "./magic-tea-party/role-editor": "./src/magic-tea-party/role-editor.ts",
+    "./magic-tea-party/branch-summary": "./src/magic-tea-party/branch-summary.ts",
+    "./magic-tea-party/organization": "./src/magic-tea-party/organization.ts",
+    "./magic-tea-party/types": "./src/magic-tea-party/types.ts",
+    "./magic-tea-party/transfer": "./src/magic-tea-party/transfer.ts",
+    "./magic-tea-party/import-plan": "./src/magic-tea-party/import-plan.ts",
+    "./team-merge": "./src/team-merge.ts",
+    "./team-input": "./src/team-input.ts",
+    "./questionnaire-editor": "./src/questionnaire-editor.ts",
+    "./questionnaire-logo": "./src/questionnaire-logo.ts",
+    "./card-forge-document": "./src/card-forge-document.ts",
+    "./game-card-image-crop": "./src/game-card-image-crop.ts",
+    "./game-card-presentation": "./src/game-card-presentation.ts",
+    "./presets": "./src/presets.ts",
+    "./scenario-presets": "./src/scenario-presets.ts",
+    "./arena-post-battle": "./src/arena-post-battle.ts",
+    "./arena-history-id": "./src/arena-history-id.ts",
+    "./arena-post-battle-candidates": "./src/arena-post-battle-candidates.ts",
+    "./story-length": "./src/story-length.ts",
+    "./arena-scenario": "./src/arena-scenario.ts",
+    "./arena-file-parser": "./src/arena-file-parser.ts",
+    "./arena-character-validator": "./src/arena-character-validator.ts",
+    "./arena-materials": "./src/arena-materials.ts",
+    "./wantu-card/adapter": "./src/wantu-card/adapter.ts",
+    "./wantu-card/markdown": "./src/wantu-card/markdown.ts",
+    "./wantu-card/schema": "./src/wantu-card/schema.ts",
+    "./wantu-card/types": "./src/wantu-card/types.ts",
+    "./wantu-card/wantu-data-card": "./src/wantu-card/wantu-data-card.ts",
+    "./arena-adjudication": "./src/arena-adjudication.ts",
+    "./arena-questionnaire-request": "./src/arena-questionnaire-request.ts",
+    "./arena-adjudication-events": "./src/arena-adjudication-events.ts",
+    "./arena-reconciliation": "./src/arena-reconciliation.ts",
+    "./arena-story-commit": "./src/arena-story-commit.ts",
+    "./arena-battle-story-request": "./src/arena-battle-story-request.ts",
+    "./arena-adjudication-markdown": "./src/arena-adjudication-markdown.ts",
+    "./arena-story-export": "./src/arena-story-export.ts",
+    "./arena-story-completed-output": "./src/arena-story-completed-output.ts",
+    "./arena-story-branch": "./src/arena-story-branch.ts",
+    "./arena-story-tail-rewrite": "./src/arena-story-tail-rewrite.ts",
+    "./arena-story-middle-rewrite": "./src/arena-story-middle-rewrite.ts",
+    "./arena-story-truncation": "./src/arena-story-truncation.ts",
+    "./public-ranking": "./src/public-ranking.ts",
+    "./arena-tier": "./src/arena-tier.ts",
+    "./ranking-season-extrema": "./src/ranking-season-extrema.ts",
+    "./name-generation": "./src/name-generation.ts",
+    "./narrative-drafts": "./src/narrative-drafts.ts",
+    "./sensitive-word-filter": "./src/sensitive-word-filter.ts",
+    "./word-filter-utils": "./src/word-filter-utils.ts",
+    "./shield-word-filter": "./src/shield-word-filter.ts",
+    "./narrative-draft-storage": "./src/narrative-draft-storage.ts",
+    "./metrics/tech-index": "./src/metrics/tech-index.ts",
+    "./arena-elo": "./src/arena-elo.ts"
   },
   "scripts": {
     "test": "vitest run --config vitest.config.ts",
@@ -63,14 +298,18 @@
   },
   "dependencies": {
     "@mahoshojo/contracts": "workspace:*",
-    "zod": "^4.1.13"
+    "zod": "4.6.7",
+    "fflate": "^0.8.4",
+    "@noble/hashes": "2.5.1",
+    "pinyin-pro": "^3.29.5"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
+    "@types/node": "^26.6.12",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^5.1.2"
   }
 }

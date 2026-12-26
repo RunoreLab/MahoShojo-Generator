@@ -19,7 +19,22 @@
       "import": "./src/security.ts",
       "default": "./src/security.ts"
     },
-    "./testing/fixtures": "./tests/helpers/generic-package.ts"
+    "./testing/fixtures": "./tests/helpers/generic-package.ts",
+    "./execution-policy": {
+      "types": "./src/execution-policy.ts",
+      "import": "./src/execution-policy.ts",
+      "default": "./src/execution-policy.ts"
+    },
+    "./runner-policy": {
+      "types": "./src/runner-policy.ts",
+      "import": "./src/runner-policy.ts",
+      "default": "./src/runner-policy.ts"
+    },
+    "./desktop-execution-policy": {
+      "types": "./src/desktop-execution-policy.ts",
+      "import": "./src/desktop-execution-policy.ts",
+      "default": "./src/desktop-execution-policy.ts"
+    }
   },
   "scripts": {
     "test": "vitest run --config vitest.config.ts",
@@ -27,21 +42,21 @@
     "build": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@cfworker/json-schema": "^4.1.1",
+    "@cfworker/json-schema": "^4.2.0",
     "@mahoshojo/contracts": "workspace:*",
-    "acorn": "8.18.0",
+    "acorn": "8.19.2",
     "css-tree": "3.2.1",
-    "fflate": "^0.8.3",
-    "parse5": "8.0.1",
-    "zod": "^4.1.13"
+    "fflate": "^0.8.4",
+    "parse5": "8.1.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/css-tree": "2.3.11",
-    "@types/node": "^20",
-    "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
+    "@types/css-tree": "3.2.0",
+    "@types/node": "^26.6.12",
+    "@typescript-eslint/parser": "^8.77.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^5.1.2"
   }
 }

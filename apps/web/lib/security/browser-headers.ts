@@ -1,14 +1,11 @@
+import { buildWebPageContentSecurityPolicy, type WebPageContentSecurityPolicyOptions } from '@mahoshojo/web-package/execution-policy';
+
 type StaticHeader = {
   key: string;
   value: string;
 };
 
-type BrowserSecurityHeaderOptions = {
-  allowCloudflareInsights?: boolean;
-  allowGoogleAnalytics?: boolean;
-  allowTurnstile?: boolean;
-  isProduction: boolean;
-};
+type BrowserSecurityHeaderOptions = WebPageContentSecurityPolicyOptions;
 
 const LOCAL_HOSTNAMES = new Set([
   '127.0.0.1',
@@ -40,54 +37,7 @@ export function buildPermissionsPolicy(): string {
   ].join(', ');
 }
 
-export function buildContentSecurityPolicy(options: BrowserSecurityHeaderOptions): string {
-  const scriptSources = [`'self'`, `'unsafe-inline'`];
-  const connectSources = [`'self'`, 'https:', 'wss:'];
-  const frameSources = [`'self'`];
-
-  if (!options.isProduction) {
-    scriptSources.push(`'unsafe-eval'`);
-    connectSources.push('http:', 'ws:');
-  }
-
-  if (options.allowTurnstile) {
-    scriptSources.push('https://challenges.cloudflare.com');
-    frameSources.push('https://challenges.cloudflare.com');
-  }
-
-  if (options.allowCloudflareInsights) {
-    scriptSources.push('https://static.cloudflareinsights.com');
-  }
-
-  if (options.allowGoogleAnalytics) {
-    scriptSources.push('https://www.googletagmanager.com');
-    connectSources.push('https://www.google-analytics.com', 'https://region1.google-analytics.com');
-  }
-
-  const directives = [
-    `default-src 'self'`,
-    `base-uri 'self'`,
-    `frame-ancestors 'none'`,
-    `form-action 'self'`,
-    `object-src 'none'`,
-    `script-src ${Array.from(new Set(scriptSources)).join(' ')}`,
-    `script-src-attr 'none'`,
-    `style-src 'self' 'unsafe-inline'`,
-    `img-src 'self' data: blob: https:`,
-    `font-src 'self' data:`,
-    `connect-src ${Array.from(new Set(connectSources)).join(' ')}`,
-    `media-src 'self' data: blob: https:`,
-    `frame-src ${Array.from(new Set(frameSources)).join(' ')}`,
-    `manifest-src 'self'`,
-    `worker-src 'self' blob:`,
-  ];
-
-  if (options.isProduction) {
-    directives.push('upgrade-insecure-requests');
-  }
-
-  return directives.join('; ');
-}
+export const buildContentSecurityPolicy = buildWebPageContentSecurityPolicy;
 
 export function buildStaticBrowserSecurityHeaders(options: BrowserSecurityHeaderOptions): StaticHeader[] {
   return [
@@ -121,6 +71,19 @@ export function buildStaticBrowserSecurityHeaders(options: BrowserSecurityHeader
     },
   ];
 }
+
+/**
+ * `/password-recovery` 专属响应头（OWASP 密码重置指引）。
+ *
+ * 恢复令牌以 query 传递；`no-referrer` 防止它经 Referer 进入同源子请求、
+ * 外链与日志链路。next.config 在通用 `/:path*` 头之后追加本条目覆盖。
+ */
+export const PASSWORD_RECOVERY_ROUTE_HEADERS: StaticHeader[] = [
+  {
+    key: 'Referrer-Policy',
+    value: 'no-referrer',
+  },
+];
 
 export function isLocalHostname(hostname: string): boolean {
   return LOCAL_HOSTNAMES.has(hostname) || hostname.endsWith('.localhost');

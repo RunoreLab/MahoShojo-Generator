@@ -256,10 +256,29 @@ describe('Hosted DR client bundle safety gate', () => {
         'new URL("/", "https://a");',
         'new URL("https://a/c%20d?a=1&c=3");',
       ].join(''),
-      'snapdom.js': 'location&&location.href?location.href:"http://localhost/"',
+      'snapdom.js': [
+        'location&&location.href?location.href:"http://localhost/";',
+        'let b=e||typeof document<"u"&&(document.baseURI||document.location?.href)||"http://localhost/";return new URL(t,b).href;',
+        'return new URL(t,globalThis.location?.href||"http://localhost/").origin;',
+      ].join(''),
     });
 
     expect(result.status).toBe(0);
+  });
+
+  it.each([
+    'fetch("http://localhost/")',
+    'fetch(globalThis.location?.href||"http://localhost/")',
+    'return new URL(t,globalThis.location?.href||"http://localhost/private").origin',
+    'return new URL(t,globalThis.location?.href||"http://router.service.internal/").origin',
+  ])('SnapDOM 的 URL parser 特例不放行其他内部地址：%s', (source) => {
+    const result = runCheckerFiles({
+      'routing.js': routingBundle(),
+      'other.js': source,
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('internal endpoint');
   });
 
   it('不把 URL parser 的动态 IPv6 模板误判为静态 endpoint', () => {
@@ -269,6 +288,28 @@ describe('Hosted DR client bundle safety gate', () => {
     });
 
     expect(result.status).toBe(0);
+  });
+
+  it('不把动态模板 host URL 误判为静态 internal endpoint', () => {
+    const result = runCheckerFiles({
+      'routing.js': routingBundle(),
+      'audio.js': [
+        'const i="music.163.com",o="/song/media/outer/url";',
+        'const m=e=>`https://${i}${o}?id=${e}.mp3`',
+      ].join(''),
+    });
+
+    expect(result.status).toBe(0);
+  });
+
+  it('模板 host 豁免要求 `${` 紧跟 `//`，不覆盖 literal internal 前缀', () => {
+    const result = runCheckerFiles({
+      'routing.js': routingBundle(),
+      'leaked.js': 'const u=`https://internal-${region}.svc`',
+    });
+
+    expect(result.status).toBe(1);
+    expect(`${result.stdout}\n${result.stderr}`).toContain('internal endpoint');
   });
 
   it('缺少完整 client-preflight routing projection 时 fail closed', () => {

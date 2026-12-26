@@ -4,7 +4,6 @@ import type { CustomProviderPayload } from '@/lib/ai/custom-provider';
 import type { Preset } from '@/lib/presets';
 import type { AdjudicatorEvent, AdjudicationResult, CharacterCurrentState } from '@/types/arena';
 import type { NormalizedStreamUpdateMeta } from '@/lib/arena/stream-meta';
-import type { QuestionnaireDefinition } from '@/lib/questionnaires';
 import type { AIReasoningEnvelope } from '@/types/ai-reasoning';
 import type { ArenaMaterialState } from '@/lib/arena/materials';
 import type { ArenaGenerationConnectionState } from '@/lib/arena/resumable-generation-client';
@@ -28,24 +27,25 @@ export const isCombatantLimitReached = (count: number, limit: number | null = MA
 export const formatCombatantCount = (count: number, limit: number | null = MAX_COMBATANTS): string =>
   hasCombatantLimit(limit) ? `${count}/${limit}` : `${count}/无限制`;
 
-export type CombatantType = 'magical-girl' | 'canshou' | 'general-character';
+export type { CombatantType } from '@mahoshojo/domain/arena-file-parser';
 export type BattleMode = 'classic' | 'kizuna' | 'daily' | 'scenario';
 export type StoryLengthOption = 'default' | 'short' | 'standard' | 'detailed' | 'long';
 export type GenerationMode = 'non-stream' | 'stream';
+/** 与当前结果一同保留的显示上下文；只在内存中存在，不含 Provider 凭据。 */
+export type ArenaBattleResultContext = Readonly<{
+  generationMode: GenerationMode;
+  battleMode: BattleMode | null;
+  scenarioDisplayName: string | null;
+}>;
 export type StreamTransportMode = 'sse';
-export type BattleReportCardWidthMode = 'auto' | 'manual';
+import type { BattleReportCardWidthMode } from '@mahoshojo/ui-web/arena';
+export type { BattleReportCardWidthMode } from '@mahoshojo/ui-web/arena';
 
-export type QuestionnaireSelectionSource = 'preset' | 'upload' | 'database';
-
-export type QuestionnaireSelection = {
-  source: QuestionnaireSelectionSource;
-  questionnaire: QuestionnaireDefinition;
-  dataCardId?: string;
-  dataCardName?: string;
-  dataCardAuthor?: string;
-  selectionId?: string;
-  useLore?: boolean;
-};
+import type {
+  QuestionnaireSelection,
+  QuestionnaireSelectionSource,
+} from '@mahoshojo/domain/questionnaire-selection';
+export type { QuestionnaireSelection, QuestionnaireSelectionSource };
 
 export type StreamUpdateMetaDebug = {
   source: 'sse' | 'inline';
@@ -76,48 +76,26 @@ export interface UpdatedCombatantData {
 }
 
 /**
- * 只在当前页面进程中保留的生成时 Provider 快照。
+ * 只在当前页面进程中保留的生成时修复上下文。
  * BYOK apiKey 不得进入 Zustand persist、D1、日志或遥测。
  */
 export type ArenaGenerationRepairContext = Readonly<{
   generationId: string;
   customProvider: CustomProviderPayload | null;
+  /** 原始请求的情景内容；缺失时不得从下一场草稿补充。 */
+  scenario?: Record<string, unknown> | null;
 }>;
 
-export interface CombatantData {
-  type: CombatantType;
-  data: any;
-  filename: string;
-  isValid: boolean;
-  isPreset: boolean;
-  isNonStandard?: boolean;
-  wasCorrected?: boolean;
-  teamId?: number;
-  /** 从多人 authority materialize 后保留原始 opaque resource key。 */
-  arenaRoomKey?: string;
-  adjudicationSourceKey?: string;
-  /** 用户对该角色的行动/想法引导（可选，最多 100 字）。 */
-  characterGuidance?: string;
-  sourceDataCardId?: string;
-  sourceDataCardDescription?: string;
-  sourceDataCardCreatedAt?: string;
-  sourceDataCardUpdatedAt?: string;
-  sourceDataCardName?: string;
-  sourceIsPublic?: boolean;
-  sourceAuthor?: string;
-  sourceDataCardUsageCount?: number;
-  sourceDataCardLikeCount?: number;
-  sourceDataCardFavoriteCount?: number;
-}
+export type { CombatantData } from '@mahoshojo/domain/arena-file-parser';
+import type { CombatantData } from '@mahoshojo/domain/arena-file-parser';
 
-export interface RandomCombatantPlaceholder {
-  type: 'random-magical-girl' | 'random-canshou';
-  id: string;
-  filename: string;
-  teamId?: number;
-}
+export type { ArenaRandomCombatantPlaceholder as RandomCombatantPlaceholder } from '@mahoshojo/domain/arena-random-combatants';
+import type { ArenaRandomCombatantPlaceholder as RandomCombatantPlaceholder } from '@mahoshojo/domain/arena-random-combatants';
 
 export type Combatant = CombatantData | RandomCombatantPlaceholder;
+
+/** 显式 roster 引用与旧文件名/来源别名分离，避免用户文本被解释为 UI key。 */
+export type CombatantIdentifier = string | { readonly rosterKey: string };
 
 export interface ScenarioState {
   content: Record<string, unknown> | null;
@@ -190,6 +168,8 @@ export interface BattleAiImpact {
 }
 
 export interface BattleStoreState {
+  /** 本次请求首次可预览通知：仅内存，不持久化、不由历史恢复填充。 */
+  resultNavigation?: { request: object; signal?: AbortSignal } | null;
   combatants: Combatant[];
   teams: BattleTeam[];
   scenario: ScenarioState;
@@ -201,10 +181,12 @@ export interface BattleStoreState {
   reportFormat: 'markdown' | 'web';
   webPackageRef: import('@mahoshojo/contracts/web-package').WebPackageRef | null;
   resultReportFormat: 'markdown' | 'web';
+  resultContext: ArenaBattleResultContext | null;
   resultWebPackage: import('@mahoshojo/contracts/web-package').WebPackageArtifact | null;
   resultWebReady: boolean;
   /** 是否启用“自由排位”计分（默认关闭；仅影响 free 队列）。 */
   arenaFreeRankingEnabled: boolean;
+  strictRandomMatchEnabled: boolean;
   isStreaming: boolean;
   streamingMarkdown: string | null;
   streamReporterInfo: NewsReport['reporterInfo'] | null;
@@ -239,6 +221,7 @@ export interface BattleStoreState {
   isGenerating: boolean;
   /** 当前可恢复生成的连接生命周期状态；仅保留在内存，不持久化。 */
   arenaGenerationConnectionState: ArenaGenerationConnectionState | null;
+  arenaGenerationCancellationRequestId: string | null;
   isRedoingUpdates: boolean;
   /** 权威角色更新与本地 repair 共用的进程内写入锁。 */
   isCombatantMutationPending: boolean;
@@ -254,6 +237,7 @@ export interface BattleStoreState {
   setResultReportFormat: (format: 'markdown' | 'web') => void;
   setResultWebReady: (ready: boolean) => void;
   setArenaFreeRankingEnabled: (enabled: boolean) => void;
+  setStrictRandomMatchEnabled: (enabled: boolean) => void;
   setIsStreaming: (state: boolean) => void;
   setStreamingMarkdown: (markdown: string | null) => void;
   setStreamReporterInfo: (info: NewsReport['reporterInfo'] | null) => void;
@@ -275,13 +259,13 @@ export interface BattleStoreState {
   updateSettings: (settings: Partial<BattleSettings>) => void;
 
   addCombatant: (combatant: Combatant) => void;
-  removeCombatant: (identifier: string) => void;
+  removeCombatant: (identifier: CombatantIdentifier) => void;
   setCombatants: (combatants: Combatant[]) => void;
   moveCombatant: (fromIndex: number, toIndex: number) => void;
   clearCombatants: () => void;
   /** 调整角色所属分队；teamId 为 null/0 代表未分队。identifier 支持角色 filename 或占位符 id。 */
-  updateCombatantTeam: (identifier: string, teamId: number | null) => void;
-  updateCombatantCharacterGuidance: (filename: string, guidance: string) => void;
+  updateCombatantTeam: (identifier: CombatantIdentifier, teamId: number | null) => void;
+  updateCombatantCharacterGuidance: (identifier: CombatantIdentifier, guidance: string) => void;
 
   /** 新建分队并返回分队 id。 */
   addTeam: (name?: string) => number;

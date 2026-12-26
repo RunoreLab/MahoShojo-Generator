@@ -1,0 +1,28 @@
+{
+  "validTargets": [
+    {"kind":"system"},
+    {"kind":"preset","providerId":"deepseek"},
+    {"kind":"custom","profileId":"conn_existing"}
+  ],
+  "invalidTargets": [
+    {"kind":"preset","providerId":"deepseek","baseUrl":"https://example.invalid"},
+    {"kind":"preset","providerId":"deepseek","apiKeyRef":"someone-else"},
+    {"kind":"system","profileId":"conn_existing"},
+    {"kind":"custom","providerId":"deepseek"},
+    {"kind":"unknown"}
+  ],
+  "desktopPlanTargets": [
+    {"target":{"kind":"chatgpt-plan","connectionId":"a0000000000000000000000000000001"},"valid":true},
+    {"target":{"kind":"chatgpt-plan","connectionId":"../connection"},"valid":false},
+    {"target":{"kind":"chatgpt-plan","connectionId":"a0000000000000000000000000000001","endpoint":"https://example.invalid"},"valid":false},
+    {"target":{"kind":"chatgpt-plan","connectionId":"a0000000000000000000000000000001","accessToken":"synthetic"},"valid":false}
+  ],
+  "models": [
+    {"input":" model ","output":"model"},
+    {"input":"\ufeffmodel\ufeff","output":"model"},
+    {"input":"\u0085model","output":null},
+    {"input":"a\nb","output":null},
+    {"input":"m\u0085odel","output":null},
+    {"input":"  ","output":null}
+  ]
+}

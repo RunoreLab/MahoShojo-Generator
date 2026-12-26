@@ -1,6 +1,5 @@
 // lib/config.ts
 
-import { STRICT_RANKED_MODEL_FALLBACKS } from '@/lib/arena/ranked-model-policy';
 import { parseAIProvidersFromEnv } from '@mahoshojo/hosted-runtime/node-runtime/providers';
 import type { AIProvider } from '@mahoshojo/hosted-runtime/node-runtime/types';
 
@@ -159,6 +158,7 @@ export const config = {
 
   // 数据卡管理配置
   DEFAULT_DATA_CARD_CAPACITY: 20,
+  // 账号全部类型合计；满时拒绝软删，不自动淘汰旧卡。
   RECYCLE_BIN_LIMIT: 5,
 
   // 数据卡自动审查（公开卡）配置
@@ -176,9 +176,6 @@ export const config = {
       enabled: false,
       threshold: 5,
     },
-
-    // 自动审查优先使用轻量模型
-    modelFallbacks: [...STRICT_RANKED_MODEL_FALLBACKS],
   },
 
 }

@@ -38,6 +38,198 @@
  */
 @source "./**/*.{ts,tsx}";
 
+/* 阅读偏好只作用于显式正文边界；默认档不产生排版覆盖。
+ * 具名正文/标题选择器替代全局星号覆盖。嵌套正文使用绝对 rem 基数，不重复乘倍率。
+ * 操作区、源码、公式与固定卡面应在边界外；data-reading-exclude 是局部排除标记。 */
+:root {
+  --app-font-serif: "SimSun", "Songti SC", "Noto Serif CJK SC", "Noto Serif SC", serif;
+  --app-reading-scale: 1;
+  --app-reading-text-xs: 0.75rem;
+  --app-reading-text-sm: 0.875rem;
+  --app-reading-text-base: 1rem;
+  --app-reading-text-lg: 1.125rem;
+  --app-reading-text-xl: 1.25rem;
+  --app-reading-text-2xl: 1.5rem;
+  --app-reading-text-3xl: 1.875rem;
+  --app-reading-leading-scaled: 1.625;
+  --app-reading-leading-comfortable: 1.75;
+  --app-reading-leading-relaxed: 2;
+  --app-reading-width-narrow: 40em;
+  --app-reading-heading-1: 2em;
+  --app-reading-heading-2: 1.5em;
+  --app-reading-heading-3: 1.25em;
+  --app-reading-heading-4: 1.125em;
+  --app-reading-heading-5: 1.0625em;
+  --app-reading-heading-6: 1em;
+}
+
+:root[data-reading-size='110'] {
+  --app-reading-scale: 1.1;
+}
+
+:root[data-reading-size='125'] {
+  --app-reading-scale: 1.25;
+}
+
+:root[data-reading-size='150'] {
+  --app-reading-scale: 1.5;
+}
+
+:root[data-reading-size='175'] {
+  --app-reading-scale: 1.75;
+}
+
+:root[data-reading-size='200'] {
+  --app-reading-scale: 2;
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) .app-reading:not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: calc(var(--app-reading-text-base) * var(--app-reading-scale));
+  line-height: var(--app-reading-leading-scaled);
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :where(.app-reading :is(p, ul, ol, li, blockquote, dd, dt, td, th, div, span, a)):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :where(.app-reading :is(h1, [data-reading-heading="1"])):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: var(--app-reading-heading-1);
+  line-height: inherit;
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :where(.app-reading :is(h2, [data-reading-heading="2"])):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: var(--app-reading-heading-2);
+  line-height: inherit;
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :where(.app-reading :is(h3, [data-reading-heading="3"])):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: var(--app-reading-heading-3);
+  line-height: inherit;
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :where(.app-reading :is(h4, [data-reading-heading="4"])):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: var(--app-reading-heading-4);
+  line-height: inherit;
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :where(.app-reading :is(h5, [data-reading-heading="5"])):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: var(--app-reading-heading-5);
+  line-height: inherit;
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :where(.app-reading :is(h6, [data-reading-heading="6"])):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: var(--app-reading-heading-6);
+  line-height: inherit;
+}
+
+:root[data-reading-font='sans'] .app-reading:not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-family: var(--app-font-sans);
+}
+:root[data-reading-font='sans'] :where(.app-reading :is(p, ul, ol, li, blockquote, dd, dt, td, th, div, span, a, h1, h2, h3, h4, h5, h6)):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-family: inherit;
+}
+
+:root[data-reading-font='serif'] .app-reading:not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-family: var(--app-font-serif);
+}
+:root[data-reading-font='serif'] :where(.app-reading :is(p, ul, ol, li, blockquote, dd, dt, td, th, div, span, a, h1, h2, h3, h4, h5, h6)):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-family: inherit;
+}
+
+:root[data-reading-line-height='comfortable'] .app-reading:not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  line-height: var(--app-reading-leading-comfortable);
+}
+:root[data-reading-line-height='comfortable'] :where(.app-reading :is(p, ul, ol, li, blockquote, dd, dt, td, th, div, span, a, h1, h2, h3, h4, h5, h6)):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  line-height: inherit;
+}
+
+:root[data-reading-line-height='relaxed'] .app-reading:not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  line-height: var(--app-reading-leading-relaxed);
+}
+:root[data-reading-line-height='relaxed'] :where(.app-reading :is(p, ul, ol, li, blockquote, dd, dt, td, th, div, span, a, h1, h2, h3, h4, h5, h6)):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  line-height: inherit;
+}
+
+:root[data-reading-width='narrow'] .app-reading-width {
+  max-inline-size: var(--app-reading-width-narrow);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+  .ui-web-reading-select {
+    color: CanvasText;
+    background-color: Canvas;
+    border-color: ButtonText;
+  }
+}
+
+
+
+/* 保留既有 Tailwind 字号阶，百分比相对该阶缩放，避免把小字正文当成 16px。 */
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :is(.app-reading.text-xs, .app-reading .text-xs):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: calc(var(--app-reading-text-xs) * var(--app-reading-scale));
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :is(.app-reading.text-sm, .app-reading .text-sm, .app-reading .result-label):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: calc(var(--app-reading-text-sm) * var(--app-reading-scale));
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :is(.app-reading.text-base, .app-reading .text-base):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: calc(var(--app-reading-text-base) * var(--app-reading-scale));
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :is(.app-reading.text-lg, .app-reading .text-lg):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: calc(var(--app-reading-text-lg) * var(--app-reading-scale));
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :is(.app-reading.text-xl, .app-reading .text-xl):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: calc(var(--app-reading-text-xl) * var(--app-reading-scale));
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :is(.app-reading.text-2xl, .app-reading .text-2xl):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: calc(var(--app-reading-text-2xl) * var(--app-reading-scale));
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :is(.app-reading.text-3xl, .app-reading .text-3xl):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: calc(var(--app-reading-text-3xl) * var(--app-reading-scale));
+}
+
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) .app-reading .app-reading:not(:is(.text-xs, .text-sm, .text-base, .text-lg, .text-xl, .text-2xl, .text-3xl)):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: inherit;
+}
+
+/* 既有 result-value 的未分层 16px 会覆盖 text-sm；保持实际原始字号倍率。 */
+:root:is([data-reading-size='110'], [data-reading-size='125'], [data-reading-size='150'], [data-reading-size='175'], [data-reading-size='200']) :is(.app-reading.result-value, .app-reading .result-value):not(:where(pre, pre *, code, code *, kbd, kbd *, samp, samp *, .katex, .katex *, button, button *, input, textarea, select, [data-reading-exclude], [data-reading-exclude] *)) {
+  font-size: calc(var(--app-reading-text-base) * var(--app-reading-scale));
+}
+
+/* 同一产品的本机字体契约，不下载 Web Font。Arial 延续 Web 西文字体；显式
+ * CJK 回退避免 Edge 用户设置与 WebView2 generic 字体映射选出不同中文字体。
+ * mono 先保留拉丁代码等宽字体，CJK 无对应字形时再用无衬线回退；不承诺 CJK 等宽。
+ * --font-* 同时供 Tailwind preflight、font-sans/font-mono 与表单继承使用。 */
+:root {
+  --app-font-sans: Arial, "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  --app-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", monospace;
+}
+
+@theme inline {
+  --font-sans: var(--app-font-sans);
+  --font-mono: var(--app-font-mono);
+}
+
+@layer base {
+  html, body {
+    font-family: var(--app-font-sans);
+  }
+
+  code, kbd, samp, pre {
+    font-family: var(--app-font-mono);
+  }
+}
+
+
 /*
  * 共享表单/选择器底座样式。
  *
@@ -106,6 +298,12 @@
     text-decoration: underline;
   }
 
+  .battle-lite-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+    text-decoration: underline;
+  }
+
   .battle-lite-info-box {
     background: var(--battle-lite-info-bg, var(--app-surface-80));
     border: 1px solid var(--battle-lite-info-border, var(--app-border-strong));
@@ -131,9 +329,133 @@
     background: var(--battle-lite-subpanel-bg, var(--app-surface));
   }
 
+  /* 键盘导航的虚拟焦点（aria-activedescendant）：与 hover 同一底色，
+     使方向键定位的选项有可见反馈而不依赖鼠标悬停。 */
+  .battle-lite-select-option-focus {
+    background: var(--battle-lite-subpanel-bg, var(--app-surface));
+  }
+
   .battle-lite-select-option-active {
     background: rgba(244, 114, 182, 0.14);
     color: var(--app-text);
+  }
+}
+
+/* 生成与结果操作沿用 Web 的圆角、渐变和主题 token；不再借用带整宽/外边距的 generate-button。
+   仅保存/生成、辅助操作、明确不可撤销的清除三档，布局宽度由宿主容器决定。 */
+@layer components {
+  .ui-web-generation-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 10px 16px;
+    border: 1px solid var(--app-border-strong);
+    border-radius: 12px;
+    color: var(--app-text);
+    background: var(--app-surface);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+  }
+
+  .ui-web-generation-action--primary {
+    border-color: transparent;
+    color: white;
+    background: linear-gradient(45deg, var(--app-accent), var(--app-accent-strong));
+  }
+
+  .ui-web-generation-action--primary:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 20px var(--app-accent-shadow);
+  }
+
+  .ui-web-generation-action--secondary:hover:not(:disabled) {
+    border-color: var(--app-accent);
+    background: var(--app-surface-strong);
+  }
+
+  /* 与现有卡库危险操作同一红色语义；不让清除入口抢占保存的主操作层级。 */
+  .ui-web-generation-action--destructive {
+    border-color: #fca5a5;
+    color: #b91c1c;
+  }
+
+  .ui-web-generation-action--destructive:hover:not(:disabled) {
+    background: #fef2f2;
+    border-color: #ef4444;
+  }
+
+  .ui-web-generation-action:focus-visible {
+    outline: 3px solid var(--app-accent);
+    outline-offset: 3px;
+  }
+
+  .ui-web-generation-action:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+  }
+
+  /* Details 沿用已有 Web 蓝色生成主题。 */
+  .blue-theme .ui-web-generation-action--primary {
+    background: linear-gradient(45deg, #3b82f6, #1d4ed8);
+  }
+
+  .blue-theme .ui-web-generation-action--primary:hover:not(:disabled) {
+    box-shadow: 0 10px 20px rgba(59, 130, 246, 0.35);
+  }
+
+  .blue-theme .ui-web-generation-action:focus-visible {
+    outline-color: #3b82f6;
+  }
+
+  :root[data-color-mode='dark'] .ui-web-generation-action--destructive {
+    border-color: #991b1b;
+    color: #fca5a5;
+  }
+
+  :root[data-color-mode='dark'] .ui-web-generation-action--destructive:hover:not(:disabled) {
+    background: #450a0a;
+    border-color: #ef4444;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-color-mode]) .ui-web-generation-action--destructive {
+      border-color: #991b1b;
+      color: #fca5a5;
+    }
+
+    :root:not([data-color-mode]) .ui-web-generation-action--destructive:hover:not(:disabled) {
+      background: #450a0a;
+      border-color: #ef4444;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ui-web-generation-action {
+      transition: none;
+    }
+
+    .ui-web-generation-action:hover:not(:disabled) {
+      transform: none;
+    }
+  }
+
+  :root[data-motion='reduce'] .ui-web-generation-action {
+    transition: none;
+  }
+
+  :root[data-motion='reduce'] .ui-web-generation-action:hover:not(:disabled) {
+    transform: none;
   }
 }
 
@@ -184,8 +506,18 @@
   box-shadow: 0 0 0 3px var(--app-focus-ring, rgba(255, 107, 107, 0.2));
 }
 
+/* 操作区布局和按钮随问卷组件共享，不依赖宿主 generate-button/actionClass。 */
+.ui-web-questionnaire-navigation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  gap: 8px;
+  margin-top: 16px;
+  margin-bottom: 20px;
+}
+
 .ui-web-questionnaire-step-button {
-  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 48px;
   width: 100%;
   padding: 15px;
   border: 0;
@@ -203,12 +535,33 @@
   box-shadow: 0 10px 20px var(--app-accent-shadow, rgba(255, 107, 107, 0.3));
 }
 
+.ui-web-questionnaire-step-button:focus-visible {
+  outline: 3px solid var(--app-accent, #ff6b6b);
+  outline-offset: 3px;
+}
+
+/* 保留成熟 Web /details 的蓝色生成操作主题。 */
+.blue-theme .ui-web-questionnaire-step-button {
+  background: linear-gradient(45deg, #3b82f6, #1d4ed8);
+}
+
+.blue-theme .ui-web-questionnaire-step-button:hover:not(:disabled) {
+  box-shadow: 0 10px 20px rgba(59, 130, 246, 0.35);
+}
+
+.blue-theme .ui-web-questionnaire-step-button:focus-visible {
+  outline-color: #3b82f6;
+}
+
 .ui-web-questionnaire-step-button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
   transform: none;
 }
 
+/* 减少动效统一读 `data-motion` 根标记（DESK-SET-007）；原生 media query
+   作安全网——init 脚本未跑/失败时系统减少动效仍生效（D5.1-S1-r1）。
+   偏好只有 system|reduce 两档，媒体规则永远不会覆盖用户显式选择。 */
 @media (prefers-reduced-motion: reduce) {
   .ui-web-questionnaire-answer-input,
   .ui-web-questionnaire-step-button {
@@ -218,6 +571,28 @@
   .ui-web-questionnaire-step-button:hover:not(:disabled) {
     transform: none;
   }
+}
+
+:root[data-motion='reduce'] .ui-web-questionnaire-answer-input,
+:root[data-motion='reduce'] .ui-web-questionnaire-step-button {
+  transition: none;
+}
+
+:root[data-motion='reduce'] .ui-web-questionnaire-step-button:hover:not(:disabled) {
+  transform: none;
+}
+
+/* 设置页控件的过渡动效（开关滑动、选项/按钮变色）统一跟随 `data-motion`
+   根标记（DESK-SET-007）；原生 media query 作 init 脚本缺失时的安全网，
+   与上方问卷控件同一降级口径。 */
+@media (prefers-reduced-motion: reduce) {
+  .ui-web-settings-motion {
+    transition: none;
+  }
+}
+
+:root[data-motion='reduce'] .ui-web-settings-motion {
+  transition: none;
 }
 
 :root[data-color-mode='dark'] .details-questionnaire-settings-panel,
@@ -288,6 +663,54 @@
   }
 }
 
+/*
+ * 主题无关刻度层（SPEC-visual-baseline-v1 VIS-TOK-003）。
+ *
+ * 刻度值从现有共享/宿主 CSS 的真实用量归纳：间距取 4px 网格档位，
+ * 圆角/字号取高频档，阴影为中性档位（主题化阴影仍归 --app-card-shadow
+ * 等语义 token），z 层在 --global-topbar-z-index 之上补 overlay/modal/toast 档。
+ * 新增手写样式应消费这些刻度；离刻度字面量由 design-tokens 契约按 baseline
+ * 只降不增管控。
+ */
+:root {
+  --app-space-1: 4px;
+  --app-space-2: 8px;
+  --app-space-3: 12px;
+  --app-space-4: 16px;
+  --app-space-5: 20px;
+  --app-space-6: 24px;
+  --app-space-8: 32px;
+  --app-space-10: 40px;
+  --app-radius-sm: 8px;
+  --app-radius-md: 12px;
+  --app-radius-lg: 16px;
+  --app-radius-xl: 20px;
+  --app-radius-pill: 9999px;
+  --app-text-xs: 12px;
+  --app-text-sm: 14px;
+  --app-text-base: 16px;
+  --app-text-lg: 18px;
+  --app-text-xl: 20px;
+  --app-text-2xl: 24px;
+  --app-shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.1);
+  --app-shadow-md: 0 10px 30px rgba(0, 0, 0, 0.1);
+  --app-shadow-lg: 0 25px 50px rgba(0, 0, 0, 0.2);
+  --app-z-overlay: 60;
+  --app-z-modal: 80;
+  --app-z-toast: 100;
+  /* 中性色主按钮在亮暗主题中均使用黑底白字。 */
+  --app-button-neutral-bg: #000000;
+  --app-button-neutral-hover-bg: #222222;
+  --app-button-neutral-text: #ffffff;
+  /* 错误面保留红/蓝渐变与白字；普通正文及 95% 帮助文字均由对比度契约守卫。
+   * 背景色独立于图片：不支持显式 sRGB 插值的旧 WebView 保留可读纯色底。 */
+  --app-error-text: #ffffff;
+  --app-error-bg: #c2414b;
+  --app-error-bg-gradient: linear-gradient(135deg in srgb, #c2414b, #ad3048);
+  --app-error-blue-bg: #2563eb;
+  --app-error-blue-bg-gradient: linear-gradient(135deg in srgb, #2563eb, #1d4ed8);
+}
+
 :root {
   color-scheme: light;
   --app-page-bg: linear-gradient(135deg, #ffffff 0%, #ffffff 25%, #ffe3f6 86%, #fecfef 100%);
@@ -310,6 +733,8 @@
   --app-border-strong: rgba(229, 231, 235, 0.8);
   --app-input-bg: rgba(255, 255, 255, 0.85);
   --app-input-border: #e0e0e0;
+  --app-switch-track: #94a3b8;
+  --app-switch-thumb: #ffffff;
   --creator-panel-bg: rgba(255, 255, 255, 0.94);
   --creator-panel-border: rgba(203, 213, 225, 0.9);
   --creator-subpanel-bg: rgba(248, 250, 252, 0.92);
@@ -354,6 +779,8 @@
     --app-border-strong: rgba(148, 163, 184, 0.45);
     --app-input-bg: rgba(15, 23, 42, 0.6);
     --app-input-border: rgba(148, 163, 184, 0.35);
+    --app-switch-track: rgba(148, 163, 184, 0.5);
+    --app-switch-thumb: #ffffff;
     --creator-panel-bg: rgba(15, 23, 42, 0.92);
     --creator-panel-border: rgba(148, 163, 184, 0.45);
     --creator-subpanel-bg: rgba(30, 41, 59, 0.86);
@@ -400,6 +827,8 @@
   --app-border-strong: rgba(148, 163, 184, 0.45);
   --app-input-bg: rgba(15, 23, 42, 0.6);
   --app-input-border: rgba(148, 163, 184, 0.35);
+  --app-switch-track: rgba(148, 163, 184, 0.5);
+  --app-switch-thumb: #ffffff;
   --creator-panel-bg: rgba(15, 23, 42, 0.92);
   --creator-panel-border: rgba(148, 163, 184, 0.45);
   --creator-subpanel-bg: rgba(30, 41, 59, 0.86);
@@ -417,4 +846,112 @@
   --app-result-card-bg: linear-gradient(135deg, #111827 0%, #1f2937 100%);
   --app-footer-link: #fda4af;
   --app-footer-link-hover: #fb7185;
+}
+
+/*
+ * 共源顶栏面板/下拉/入口样式。
+ *
+ * 自 `apps/web/styles/globals.css` 上移（D5.0d / DESK-ONLINE-008）：声明逐字保留，
+ * 亮暗两套取值与 `--global-topbar-height` / `--global-topbar-z-index` token 配套。
+ * Web 侧同名定义已删除，本文件是唯一权威——Desktop 顶栏直接消费同一份玻璃拟态外观。
+ */
+.global-topbar {
+  color: #111827;
+}
+
+.global-topbar-panel {
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: 28px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.58));
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  box-shadow:
+    0 0 22px rgba(236, 72, 153, 0.04),
+    0 14px 40px rgba(244, 114, 182, 0.06),
+    0 14px 34px rgba(244, 114, 182, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.global-topbar-logo-link {
+  color: #111827;
+}
+
+.global-topbar-logo-link:hover,
+.global-topbar-nav-trigger:hover,
+.global-topbar-mobile-button:hover {
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.global-topbar-nav-trigger {
+  color: #374151;
+}
+
+.global-topbar-dropdown {
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.95);
+}
+
+.global-topbar-dropdown-link {
+  color: #1f2937;
+}
+
+.global-topbar-dropdown-link:hover {
+  background: #fdf2f8;
+}
+
+.global-topbar-mobile-button {
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.7);
+  color: #1f2937;
+}
+
+:root[data-color-mode='dark'] .global-topbar {
+  color: #f8fafc;
+}
+
+:root[data-color-mode='dark'] .global-topbar-panel {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.76), rgba(2, 6, 23, 0.58));
+  box-shadow:
+    0 14px 34px rgba(244, 114, 182, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+:root[data-color-mode='dark'] .global-topbar-logo-link,
+:root[data-color-mode='dark'] .global-topbar-nav-trigger {
+  color: #f1f5f9;
+}
+
+:root[data-color-mode='dark'] .global-topbar-logo-link:hover,
+:root[data-color-mode='dark'] .global-topbar-nav-trigger:hover,
+:root[data-color-mode='dark'] .global-topbar-mobile-button:hover {
+  background: rgba(15, 23, 42, 0.82);
+}
+
+:root[data-color-mode='dark'] .global-topbar-dropdown {
+  border-color: rgba(71, 85, 105, 0.6);
+  background: rgba(2, 6, 23, 0.96);
+}
+
+:root[data-color-mode='dark'] .global-topbar-dropdown-link {
+  color: #f1f5f9;
+}
+
+:root[data-color-mode='dark'] .global-topbar-dropdown-link:hover {
+  background: rgba(30, 41, 59, 0.9);
+}
+
+:root[data-color-mode='dark'] .global-topbar-mobile-button {
+  border-color: rgba(71, 85, 105, 0.6);
+  background: rgba(15, 23, 42, 0.72);
+  color: #f1f5f9;
+}
+
+/* 仅显式接入的生成页主按钮去除遗留外边距，不改变其它页面的大按钮。 */
+@layer components {
+  .generate-button.ui-web-generation-submit {
+    margin-bottom: 0;
+  }
 }

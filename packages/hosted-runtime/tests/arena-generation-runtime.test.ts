@@ -60,6 +60,33 @@ const createDependencies = (
 });
 
 describe('Arena generation runtime', () => {
+  it('recovers the original misspelling before SSE emission and authoritative finalization', async () => {
+    const meta = { version: 1, report: { headline: '湖面', winner: 'A' },
+      impacts: [{ characterName: 'A', impact: '疲惫'.repeat(180) }] };
+    const raw = '<!-- MAHOSHOHO_ARENA_META ' + JSON.stringify(meta) + ' -->';
+    const dependencies = createDependencies({
+      buildPrompt: vi.fn(async () => ({ prompt: 'test', metadata: { expectsMeta: true, outputContract: 'stream-markdown' } })),
+      generate: vi.fn(async () => ({ body: stream('正文\n', raw.slice(0, 12), raw.slice(12)), telemetry: { finishReason: 'stop' } })),
+    });
+    const runtime = createArenaGenerationRuntime(dependencies);
+    const prepared = await runtime.prepare!({
+      request: new Request('https://example.test/api/arena/generate-stream'),
+      actorKey: 'user:42', generationRequestId: 'request-recovery', payload,
+    });
+    if (prepared instanceof Response || isArenaGenerationAuditableRejection(prepared)) throw new Error('prepare failed');
+    const events: unknown[] = [];
+    const terminal = await runtime.execute({
+      generationId: 'generation-recovery', generationRequestId: 'request-recovery', actorKey: 'user:42',
+      producerToken: 'producer', payloadHash: 'hash', payload: prepared.executionPayload,
+      signal: new AbortController().signal, emit: async event => { events.push(event); },
+      claimFinalization: async () => ({ kind: 'claimed' as const }),
+    });
+    expect(terminal.status).toBe('completed');
+    expect(events).toContainEqual({ type: 'meta', data: { parseOk: true, meta, raw, rawTruncated: false } });
+    expect(dependencies.finalize).toHaveBeenCalledWith(expect.objectContaining({
+      markdown: '正文\n', metadata: expect.objectContaining({ streamMeta: meta }),
+    }));
+  });
   it.each([false, true])('retains the guarded tail on upstream failure with replay unavailable=%s', async (replayUnavailable) => {
     let pulls = 0;
     const dependencies = createDependencies({
@@ -97,14 +124,17 @@ describe('Arena generation runtime', () => {
     expect(events).toContainEqual({ type: 'markdown', data: { chunk: 'short buffered partial' } });
   });
   it.each([
-    ['length', 'AI_OUTPUT_TRUNCATED'],
+    ['length', 'AI_OUTPUT_TRUNCATED', ''],
+    ['length', 'AI_OUTPUT_TRUNCATED', '<!-- MAHOSHOJO_ARENA_META {"impacts":['],
+    ['length', 'AI_OUTPUT_TRUNCATED', '<!-- MAHOSHOJO_ARENA_META {} -->'],
     ['content-filter', 'AI_OUTPUT_FILTERED'],
     ['unknown', 'AI_STREAM_INCOMPLETE'],
     ['error', 'AI_STREAM_INCOMPLETE'],
-  ])('does not mark nonempty %s output as completed', async (finishReason, code) => {
+  ])('does not mark nonempty %s output as completed', async (finishReason, code, tail = '') => {
     const dependencies = createDependencies({
+      buildPrompt: vi.fn(async () => ({ prompt: 'test', metadata: { expectsMeta: true, outputContract: 'stream-markdown' } })),
       generate: vi.fn(async () => ({
-        body: stream('# partial body'),
+        body: stream('# partial body', tail),
         telemetry: { finishReason, usage: { completionTokens: 20, reasoningTokens: 15 } },
       })),
     });
@@ -123,6 +153,13 @@ describe('Arena generation runtime', () => {
       claimFinalization: async () => ({ kind: 'claimed' as const }),
     });
     expect(terminal).toMatchObject({ status: 'failed', code });
+    const cutMeta = !!tail && !tail.endsWith('-->');
+    expect(terminal.publicError?.message.includes('元数据')).toBe(cutMeta);
+    expect(emitted).not.toContainEqual(expect.objectContaining({ type: 'meta' }));
+    expect(emitted).not.toContainEqual(expect.objectContaining({ type: 'ranking' }));
+    if (cutMeta) expect(dependencies.finalize).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ metadataTruncated: true }),
+    }));
     expect(dependencies.finalize).toHaveBeenCalledWith(expect.objectContaining({
       status: 'failed', errorCode: code, markdown: '# partial body',
     }));
@@ -1039,8 +1076,12 @@ describe('Arena generation runtime', () => {
   });
 
   it('maps a cancel-first durable claim race to cancelled instead of producer_lost', async () => {
+    const observeArenaGeneration = vi.fn();
     const finalize = vi.fn(async () => ({ resultRef: null, ranking: null }));
-    const dependencies = createDependencies({ finalize });
+    const dependencies = {
+      ...createDependencies({ finalize }),
+      observer: { observeArenaGeneration },
+    } as ArenaGenerationRuntimeDependencies;
     const runtime = createArenaGenerationRuntime(dependencies);
     const prepared = await runtime.prepare!({
       request: new Request('https://example.test/api/arena/generate-stream'),
@@ -1072,6 +1113,16 @@ describe('Arena generation runtime', () => {
     expect(finalize).toHaveBeenCalledWith(expect.objectContaining({
       status: 'cancelled',
       errorCode: 'CONTENT_POLICY_CANCELLED',
+    }));
+    expect(observeArenaGeneration).toHaveBeenCalledWith(expect.objectContaining({
+      event: 'phase',
+      phase: 'finalization',
+      outcome: 'success',
+    }));
+    expect(observeArenaGeneration).not.toHaveBeenCalledWith(expect.objectContaining({
+      event: 'phase',
+      phase: 'finalization',
+      outcome: 'failure',
     }));
   });
 });

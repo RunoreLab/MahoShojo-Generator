@@ -1,3 +1,4 @@
+import { ARENA_METADATA_TRUNCATED_MESSAGE, ARENA_OUTPUT_TRUNCATED_MESSAGE } from '@mahoshojo/domain/narrative-drafts';
 import { z } from 'zod/v3';
 
 export const MAX_CUSTOM_PROVIDER_OUTPUT_TOKENS = 1_000_000;
@@ -27,7 +28,7 @@ export type PublicAiErrorCode = typeof PUBLIC_AI_ERROR_CODES[number];
  * a code that reaches the client always explains itself.
  */
 const PUBLIC_AI_ERROR_MESSAGES: Readonly<Partial<Record<PublicAiErrorCode, string>>> = Object.freeze({
-  AI_OUTPUT_TRUNCATED: '生成达到输出上限，正文未完整完成。已保留收到的内容，请调整生成设置后手动重试。',
+  AI_OUTPUT_TRUNCATED: ARENA_OUTPUT_TRUNCATED_MESSAGE,
   AI_OUTPUT_FILTERED: '上游内容过滤终止了生成，当前内容不构成完整战报。',
   AI_STREAM_INCOMPLETE: '未收到可靠的正常结束信号，无法确认战报完整性。已保留收到的内容，不会自动重新生成。',
   ARENA_WEB_PACKAGE_OUTPUT_INVALID:
@@ -42,7 +43,8 @@ const PUBLIC_AI_ERROR_MESSAGES: Readonly<Partial<Record<PublicAiErrorCode, strin
     + '收到的内容已按纯文本保留，可在下方对照查看：若结构明显跑偏，通常说明该包的 generation.schema 约束不够，需要补全嵌套结构。',
 });
 
-export const getPublicAiErrorMessage = (code: unknown): string | null => (
+export const getPublicAiErrorMessage = (code: unknown, metadataTruncated = false): string | null => (
+  code === 'AI_OUTPUT_TRUNCATED' && metadataTruncated ? ARENA_METADATA_TRUNCATED_MESSAGE :
   typeof code === 'string' && Object.prototype.hasOwnProperty.call(PUBLIC_AI_ERROR_MESSAGES, code)
     ? PUBLIC_AI_ERROR_MESSAGES[code as PublicAiErrorCode] ?? null
     : null

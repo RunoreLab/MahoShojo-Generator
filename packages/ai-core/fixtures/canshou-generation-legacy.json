@@ -1,0 +1,75 @@
+{
+  "fixtureLore": "【夹具世界观】残兽吞噬记忆为生。",
+  "schema": {
+    "type": "ZodObject",
+    "shape": {
+      "name": {
+        "type": "ZodString"
+      },
+      "coreConcept": {
+        "type": "ZodString"
+      },
+      "coreEmotion": {
+        "type": "ZodString"
+      },
+      "evolutionStage": {
+        "type": "ZodString"
+      },
+      "appearance": {
+        "type": "ZodString"
+      },
+      "materialAndSkin": {
+        "type": "ZodString"
+      },
+      "featuresAndAppendages": {
+        "type": "ZodString"
+      },
+      "attackMethod": {
+        "type": "ZodString"
+      },
+      "specialAbility": {
+        "type": "ZodString"
+      },
+      "origin": {
+        "type": "ZodString"
+      },
+      "birthEnvironment": {
+        "type": "ZodString"
+      },
+      "researcherNotes": {
+        "type": "ZodString"
+      }
+    }
+  },
+  "cases": [
+    {
+      "input": {
+        "answers": [],
+        "language": "中文",
+        "loreText": ""
+      }
+    },
+    {
+      "input": {
+        "answers": [
+          {
+            "question": "残兽的捕食对象是什么？",
+            "answer": "深夜加班的人",
+            "questionId": "q1",
+            "questionnaireId": "canshou-default",
+            "questionnaireTitle": "残兽调查报告"
+          },
+          {
+            "question": "残兽的进化阶段？",
+            "answer": "蛹级",
+            "questionId": "q2",
+            "questionnaireId": "canshou-default"
+          }
+        ],
+        "language": "English",
+        "loreText": "【参考资料】巢穴周边常有低频嗡鸣。",
+        "creatorPromptText": "【缔造者指令】偏好隐秘型残兽。"
+      }
+    }
+  ]
+}

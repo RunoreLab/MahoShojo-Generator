@@ -2,15 +2,19 @@ import { describe, expect, test, vi } from 'vitest';
 
 import {
   ArenaGenerationFinalizationPendingError,
+  issueArenaGenerationRoomStartContext,
+  ROOM_GENERATION_LEGACY_START_VERSION,
   createArenaGenerationService,
   isArenaGenerationDispatchReady,
   MAX_ARENA_CREATE_BODY_BYTES,
   type ArenaGenerationExecutor,
   type ArenaGenerationRejectedTerminalRecorder,
+  type ArenaGenerationTerminalRecord,
   type ArenaGenerationTerminalStore,
   type GenerationReplayStore,
   type GenerationReplayStoreState,
   type GenerationStreamEvent,
+  type StrictMatchIdentity,
 } from '../src/arena-generation/service';
 import {
   parseGenerationSseBlock,
@@ -62,6 +66,8 @@ class MemoryReplayStore implements GenerationReplayStore {
       generationId: input.generationId,
       generationRequestId: input.generationRequestId,
       payloadHash: input.payloadHash,
+      ...(input.strictRandomMatch === true ? { strictRandomMatch: true } : {}),
+      ...('identityCheckPending' in input && input.identityCheckPending === true ? { identityCheckPending: true } : {}),
       producerToken: input.producerToken,
       status: 'reserved',
       lastEventId: null,
@@ -83,10 +89,22 @@ class MemoryReplayStore implements GenerationReplayStore {
     };
   }
 
+  async confirmIdentity(input: { generationId: string; producerToken: string; now: string }) {
+    const state = this.states.get(input.generationId);
+    if (!state || state.producerToken !== input.producerToken || state.status !== 'reserved'
+      || !('identityCheckPending' in state) || state.identityCheckPending !== true
+      || !state.leaseExpiresAt || Date.parse(state.leaseExpiresAt) <= Date.parse(input.now)) {
+      return { owned: false };
+    }
+    this.states.set(input.generationId, { ...state, identityCheckPending: false });
+    return { owned: true };
+  }
+
   async markRunning(input: Parameters<GenerationReplayStore['markRunning']>[0]) {
     if (this.markRunningUnavailable) throw new Error('redis unavailable');
     const state = this.states.get(input.generationId)!;
-    if (state.producerToken !== input.producerToken) {
+    if (state.producerToken !== input.producerToken
+      || ('identityCheckPending' in state && state.identityCheckPending === true)) {
       return { owned: false, cancelRequested: false };
     }
     if (this.cancelBeforeMarkRunning) {
@@ -294,6 +312,42 @@ const createRequest = (generationRequestId: string, value = 'same') => new Reque
   },
 );
 
+const createStrictRequest = (generationRequestId: string) => new Request(
+  'https://example.test/api/arena/generate-stream?format=sse',
+  {
+    method: 'POST',
+    headers: {
+      Accept: 'text/event-stream',
+      Authorization: 'Bearer test-actor',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ generationRequestId, value: 'same', strictRandomMatch: true }),
+  },
+);
+
+const strictRequestHash = 'hash:{"value":"same","strictRandomMatch":true}';
+const lostStrictIdentity = (overrides: Partial<StrictMatchIdentity> = {}): StrictMatchIdentity => ({
+  generationId: 'generation-1', userId: 42, generationRequestId: 'request-1',
+  payloadHash: strictRequestHash, status: 'locked', ...overrides,
+});
+
+const reserveStrictRunning = async (
+  store: MemoryReplayStore,
+  leaseExpiresAt = '2026-08-25T03:01:00.000Z',
+  generationId = 'generation-1',
+  generationRequestId = 'request-1',
+) => {
+  await store.reserve({
+    actorKey: 'user:42', generationRequestId, generationId,
+    payloadHash: 'payload-hash', producerToken: 'producer-token-1', strictRandomMatch: true,
+    now: '2026-08-25T03:00:00.000Z', leaseExpiresAt,
+  });
+  await store.markRunning({
+    generationId, producerToken: 'producer-token-1',
+    now: '2026-08-25T03:00:00.000Z', leaseExpiresAt,
+  });
+};
+
 const createService = (
   store: MemoryReplayStore,
   executor: ArenaGenerationExecutor,
@@ -307,6 +361,7 @@ const createService = (
     heartbeatIntervalMs?: number;
     leaseDurationMs?: number;
     now?: () => Date;
+    deriveGenerationId?: (_input: { actorKey: string; generationRequestId: string }) => Promise<string>;
     terminalStore?: ArenaGenerationTerminalStore;
     authenticated?: boolean;
     actorKey?: string;
@@ -317,12 +372,23 @@ const createService = (
   } = {},
 ) => createArenaGenerationService({
   store,
-  executor,
+  executor: {
+    ...executor,
+    ...(executor.finishStrictMatch && !executor.readStrictMatchIdentity ? {
+      readStrictMatchIdentity: async (generationId: string): Promise<StrictMatchIdentity | null> => {
+        const state = store.states.get(generationId);
+        if (!state?.strictRandomMatch || state.status === 'reserved') return null;
+        const userId = Number(state.actorKey.slice('user:'.length));
+        if (!Number.isSafeInteger(userId) || userId <= 0) return null;
+        return { generationId, userId, generationRequestId: state.generationRequestId, payloadHash: state.payloadHash, status: 'locked' };
+      },
+    } : {}),
+  },
   resolveActor: async () => options.authenticated === false ? null : ({
     actorKey: options.actorKey ?? 'user:42',
     responseHeaders: options.actorResponseHeaders,
   }),
-  deriveGenerationId: async () => 'generation-1',
+  deriveGenerationId: options.deriveGenerationId ?? (async () => 'generation-1'),
   now: options.now ?? (() => new Date('2026-08-25T04:00:00.000Z')),
   hashPayload: async (payload) => `hash:${JSON.stringify(payload)}`,
   heartbeatIntervalMs: options.heartbeatIntervalMs ?? 60_000,
@@ -349,6 +415,1063 @@ const createService = (
 });
 
 describe('Arena generation lifecycle service', () => {
+  describe('pre-cancel guard for strict matches', () => {
+    const setup = async (input: { identityError?: boolean; terminal?: 'not-found' | 'pending' | 'error'; noMatch?: boolean } = {}) => {
+      const { createMemoryGenerationReplayStore } = await import('../src/arena-generation/memory-replay-store');
+      const memory = createMemoryGenerationReplayStore();
+      const requestCancel = vi.fn(memory.requestCancel);
+      const confirmPreCancel = vi.fn(memory.confirmPreCancel!);
+      const store: GenerationReplayStore = { ...memory, requestCancel, confirmPreCancel };
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const readStrictMatchIdentity = vi.fn(async () => {
+        if (input.identityError) throw new Error('D1 unavailable');
+        return input.noMatch ? null : lostStrictIdentity();
+      });
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => null),
+        inspectOwnedFinalization: vi.fn(async () => {
+          if (input.terminal === 'error') throw new Error('D1 finalization unavailable');
+          return input.terminal === 'pending'
+            ? { kind: 'pending' as const, payloadHash: strictRequestHash }
+            : { kind: 'not-found' as const };
+        }),
+      };
+      const service = createArenaGenerationService({
+        store, executor: { execute, readStrictMatchIdentity }, terminalStore,
+        resolveActor: async () => ({ actorKey: 'user:42' }),
+        deriveGenerationId: async () => 'generation-1',
+        now: () => new Date('2026-08-25T04:00:00.000Z'),
+        hashPayload: async (payload) => `hash:${JSON.stringify(payload)}`,
+      });
+      const request = () => new Request('https://example.test/api/arena/generate-stream', {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ generationRequestId: 'request-1', reason: 'user' }),
+      });
+      return { memory, requestCancel, confirmPreCancel, execute, readStrictMatchIdentity, terminalStore, service, request };
+    };
+
+    test.each(['not-found', 'pending', 'error'] as const)(
+      'does not create a pre-cancel tombstone or claim a strict producer stopped when terminal is %s', async (terminal) => {
+        const testCase = await setup({ terminal });
+        const response = await testCase.service.cancelRequest(testCase.request());
+        expect(response.status).toBe(503);
+        const body = await response.json();
+        expect(body).toMatchObject({ code: 'STRICT_MATCH_ACTIVE', generationId: 'generation-1', cancelled: false });
+        expect(body).not.toHaveProperty('status');
+        expect(testCase.readStrictMatchIdentity).toHaveBeenCalledWith('generation-1');
+        expect(testCase.requestCancel).toHaveBeenCalledOnce();
+        expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+        expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+          identityCheckPending: true, status: 'reserved', terminal: null, cancelRequested: false,
+        });
+        expect(testCase.execute).not.toHaveBeenCalled();
+      },
+    );
+
+    test('does not create a pre-cancel tombstone when strict-match lookup fails', async () => {
+      const testCase = await setup({ identityError: true });
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ code: 'GENERATION_STATE_UNAVAILABLE' });
+      expect(testCase.requestCancel).toHaveBeenCalledOnce();
+      expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+      expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+        identityCheckPending: true, status: 'reserved', terminal: null, cancelRequested: false,
+      });
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+
+    test('still creates the ordinary pre-cancel tombstone when D1 confirms no strict match', async () => {
+      const testCase = await setup({ noMatch: true });
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({ generationId: 'generation-1', status: 'cancelled', cancelled: true });
+      expect(testCase.requestCancel).toHaveBeenCalledOnce();
+      expect(testCase.confirmPreCancel).toHaveBeenCalledOnce();
+      expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+        generationRequestId: 'request-1', status: 'cancelled', cancelRequested: true,
+      });
+    });
+  });
+
+  describe('two-phase pre-cancel verification', () => {
+    const setup = async () => {
+      const { createMemoryGenerationReplayStore } = await import('../src/arena-generation/memory-replay-store');
+      const clock = { now: new Date('2026-08-25T04:00:00.000Z') };
+      const memory = createMemoryGenerationReplayStore({ now: () => clock.now.getTime() });
+      const trace: string[] = [];
+      const identity = vi.fn<NonNullable<ArenaGenerationExecutor['readStrictMatchIdentity']>>(async () => null);
+      const terminal = vi.fn<NonNullable<ArenaGenerationTerminalStore['inspectOwnedFinalization']>>(async () => ({ kind: 'not-found' }));
+      const requestCancel = vi.fn<GenerationReplayStore['requestCancel']>(async (input) => {
+        trace.push('requestCancel');
+        return memory.requestCancel(input);
+      });
+      const confirmPreCancel = vi.fn<NonNullable<GenerationReplayStore['confirmPreCancel']>>(async (input) => {
+        trace.push('confirm');
+        return memory.confirmPreCancel!(input);
+      });
+      const execute = vi.fn<ArenaGenerationExecutor['execute']>(async () => ({ status: 'completed' }));
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => null),
+        inspectOwnedFinalization: async (input) => { trace.push('terminal'); return terminal(input); },
+      };
+      const store: GenerationReplayStore = { ...memory, requestCancel, confirmPreCancel };
+      const service = createArenaGenerationService({
+        store,
+        executor: {
+          execute, finishStrictMatch: vi.fn(async () => true), readActiveStrictMatch: vi.fn(async () => null),
+          readStrictMatchIdentity: async (generationId) => { trace.push('identity'); return identity(generationId); },
+        },
+        terminalStore,
+        resolveActor: async () => ({ actorKey: 'user:42' }),
+        deriveGenerationId: async () => 'generation-1',
+        now: () => clock.now,
+        hashPayload: async (payload) => `hash:${JSON.stringify(payload)}`,
+        leaseDurationMs: 1000,
+        replayPollMs: 1,
+      });
+      const request = () => new Request('https://example.test/api/arena/generate-stream', {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ generationRequestId: 'request-1', reason: 'user' }),
+      });
+      return { clock, memory, trace, identity, terminal, requestCancel, confirmPreCancel, execute, service, request };
+    };
+
+    test('keeps pending cancellation invisible until D1 recheck and CAS, then blocks late POST', async () => {
+      const testCase = await setup();
+      let unblock!: () => void;
+      let announce!: () => void;
+      const gate = new Promise<void>((resolve) => { unblock = resolve; });
+      const waiting = new Promise<void>((resolve) => { announce = resolve; });
+      testCase.identity.mockImplementationOnce(async () => { announce(); await gate; return null; });
+      const cancelPromise = testCase.service.cancelRequest(testCase.request());
+      await waiting;
+
+      expect(testCase.requestCancel).toHaveBeenCalledWith(expect.objectContaining({
+        preCancelRequestId: 'request-1', preCancelCheck: expect.objectContaining({ producerToken: expect.any(String), leaseExpiresAt: expect.any(String) }),
+      }));
+      expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+        identityCheckPending: true, status: 'reserved', terminal: null, cancelRequested: false,
+      });
+      const status = await testCase.service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(status.status).toBe(503);
+      const concurrentPost = await testCase.service.create(createRequest('request-1'));
+      expect(concurrentPost.status).toBe(503);
+      expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+
+      unblock();
+      const cancelled = await cancelPromise;
+      expect(cancelled.status).toBe(202);
+      expect(await cancelled.json()).toMatchObject({ generationId: 'generation-1', status: 'cancelled', cancelled: true });
+      expect(testCase.confirmPreCancel).toHaveBeenCalledOnce();
+      expect(testCase.trace)
+        .toEqual(['requestCancel', 'identity', 'terminal', 'terminal', 'terminal', 'confirm']);
+      const latePost = await testCase.service.create(createRequest('request-1'));
+      expect(latePost.status).toBe(200);
+      expect(await latePost.text()).toContain('"status":"cancelled"');
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+
+    test.each(['strict locked', 'old strict identity', 'match unavailable', 'terminal pending', 'terminal unavailable'])(
+      'does not confirm cancellation when %s is discovered after the pending write', async (failure) => {
+        const testCase = await setup();
+        if (failure === 'strict locked') testCase.identity.mockResolvedValueOnce(lostStrictIdentity());
+        if (failure === 'old strict identity') testCase.identity.mockResolvedValueOnce(lostStrictIdentity({ status: 'finished' }));
+        if (failure === 'match unavailable') testCase.identity.mockRejectedValueOnce(new Error('D1 unavailable'));
+        if (failure === 'terminal pending') testCase.terminal.mockResolvedValueOnce({ kind: 'pending', payloadHash: null });
+        if (failure === 'terminal unavailable') testCase.terminal.mockRejectedValueOnce(new Error('D1 unavailable'));
+
+        const response = await testCase.service.cancelRequest(testCase.request());
+        expect([409, 503]).toContain(response.status);
+        const body = await response.json();
+        expect(body.cancelled).not.toBe(true);
+        expect(body.status).not.toBe('finalizing');
+        expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+        expect(testCase.execute).not.toHaveBeenCalled();
+        expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+          identityCheckPending: true, status: 'reserved', terminal: null,
+        });
+      },
+    );
+
+    test.each(['wrong token', 'expired lease', 'unknown outcome'])(
+      'does not report accepted cancellation after %s confirmation', async (failure) => {
+        const testCase = await setup();
+        if (failure === 'wrong token') testCase.confirmPreCancel.mockImplementation(async (input) => testCase.memory.confirmPreCancel!({ ...input, producerToken: 'wrong-token' }));
+        if (failure === 'unknown outcome') testCase.confirmPreCancel.mockRejectedValue(new Error('Redis confirmation outcome unknown'));
+        if (failure === 'expired lease') testCase.terminal.mockImplementationOnce(async () => {
+          testCase.clock.now = new Date('2026-08-25T04:01:00.000Z');
+          return { kind: 'not-found' };
+        });
+
+        const response = await testCase.service.cancelRequest(testCase.request());
+        expect(response.status).toBe(503);
+        const body = await response.json();
+        expect(body.cancelled).not.toBe(true);
+        expect(testCase.confirmPreCancel).toHaveBeenCalledOnce();
+        expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+          identityCheckPending: true, status: 'reserved', terminal: null,
+        });
+        expect(testCase.execute).not.toHaveBeenCalled();
+      },
+    );
+
+    test('returns the actual completed status without confirming a new pre-cancel', async () => {
+      const testCase = await setup();
+      await testCase.memory.reserve({
+        actorKey: 'user:42', generationId: 'generation-1', generationRequestId: 'request-1',
+        payloadHash: strictRequestHash, strictRandomMatch: true, producerToken: 'producer-token',
+        now: '2026-08-25T04:00:00.000Z', leaseExpiresAt: '2026-08-25T04:01:00.000Z',
+      });
+      await testCase.memory.markTerminal({
+        generationId: 'generation-1', producerToken: 'producer-token',
+        terminal: { status: 'completed', resultRef: 'r2:finished' },
+        terminalEvent: { type: 'done', data: { ok: true, status: 'completed', resultRef: 'r2:finished' } },
+        clearTerminalSnapshot: true,
+        now: '2026-08-25T04:00:00.000Z',
+      });
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ generationId: 'generation-1', status: 'completed', cancelled: false });
+      expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+      expect(testCase.requestCancel).toHaveBeenCalledOnce();
+      expect(testCase.identity).not.toHaveBeenCalled();
+    });
+
+    test('returns a matching durable terminal when Redis has no prior state', async () => {
+      const testCase = await setup();
+      const terminal: ArenaGenerationTerminalRecord = {
+        generationId: 'generation-1', generationRequestId: 'request-1', status: 'completed',
+        updatedAt: '2026-08-25T03:00:00.000Z', resultRef: 'r2:finished', markdown: 'done', reasoning: '',
+        payloadHash: 'hash:{"value":"same"}', contentAvailable: true,
+      };
+      testCase.terminal.mockResolvedValue({ kind: 'terminal', terminal });
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ generationId: 'generation-1', status: 'completed', cancelled: false });
+      expect(testCase.confirmPreCancel).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+      expect(await testCase.memory.readState({ generationId: 'generation-1', actorKey: 'user:42' })).toMatchObject({
+        identityCheckPending: true, status: 'reserved', terminal: null,
+      });
+    });
+
+    test('only replays an exact durable result behind a pending pre-cancel fence', async () => {
+      const t = await setup();
+      t.identity.mockResolvedValue(lostStrictIdentity());
+      expect((await t.service.cancelRequest(t.request())).status).toBe(503);
+      const status = () => t.service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      const terminal: ArenaGenerationTerminalRecord = {
+        generationId: 'generation-1', generationRequestId: 'request-1', status: 'completed',
+        updatedAt: '2026-08-25T03:00:00.000Z', resultRef: 'r2:finished', markdown: 'done', reasoning: '',
+        payloadHash: strictRequestHash, contentAvailable: true,
+      };
+      t.terminal.mockResolvedValue({ kind: 'terminal', terminal });
+      t.identity.mockResolvedValue(lostStrictIdentity({ payloadHash: 'different' }));
+      expect((await status()).status).toBe(503);
+      expect((await t.service.create(createStrictRequest('request-1'))).status).toBe(503);
+      t.identity.mockResolvedValue(lostStrictIdentity());
+      expect((await status()).status).toBe(200);
+      expect((await t.service.create(createRequest('request-1'))).status).toBe(503);
+      const replay = await t.service.create(createStrictRequest('request-1'));
+      expect(replay.status).toBe(200);
+      expect(await replay.text()).toContain('completed');
+      expect(t.execute).not.toHaveBeenCalled();
+      expect(t.confirmPreCancel).not.toHaveBeenCalled();
+    });
+
+    test('still cancels an active ordinary producer when D1 is unavailable', async () => {
+      const testCase = await setup();
+      let finish!: (_value: Awaited<ReturnType<ArenaGenerationExecutor['execute']>>) => void;
+      let signal: AbortSignal | undefined;
+      const pending = new Promise<Awaited<ReturnType<ArenaGenerationExecutor['execute']>>>((resolve) => { finish = resolve; });
+      testCase.execute.mockImplementation(async (input) => { signal = input.signal; return pending; });
+      const stream = await testCase.service.create(createRequest('request-1'));
+      expect(stream.status).toBe(200);
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      testCase.identity.mockRejectedValue(new Error('D1 unavailable'));
+      const identityReads = testCase.identity.mock.calls.length;
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect(response.status).toBe(202);
+      expect(await response.json()).toMatchObject({ generationId: 'generation-1', status: 'cancelling', cancelled: true });
+      expect(testCase.identity).toHaveBeenCalledTimes(identityReads);
+      expect(signal?.aborted).toBe(true);
+      finish({ status: 'cancelled', code: 'USER_CANCELLED' });
+      await stream.body?.cancel();
+    });
+
+    test.each([true, false])('does not abort a live strict producer (D1 match visible=%s)', async (visible) => {
+      const testCase = await setup();
+      let finish!: (_value: Awaited<ReturnType<ArenaGenerationExecutor['execute']>>) => void;
+      let signal: AbortSignal | undefined;
+      const pending = new Promise<Awaited<ReturnType<ArenaGenerationExecutor['execute']>>>((resolve) => { finish = resolve; });
+      testCase.execute.mockImplementation(async (input) => { signal = input.signal; return pending; });
+      const stream = await testCase.service.create(createStrictRequest('request-1'));
+      expect(stream.status).toBe(200);
+      await vi.waitFor(() => expect(signal).toBeDefined());
+      testCase.identity.mockResolvedValue(visible ? lostStrictIdentity() : null);
+      const response = await testCase.service.cancelRequest(testCase.request());
+      expect([409, 503]).toContain(response.status);
+      const body = await response.json();
+      expect(body.status).not.toBe('finalizing');
+      expect(body.cancelled).not.toBe(true);
+      expect(signal?.aborted).toBe(false);
+      finish({ status: 'failed', code: 'GENERATION_FAILED' });
+      await stream.body?.cancel();
+    });
+  });
+
+  describe('strict reservation protection after Redis loss', () => {
+    const setup = (options: {
+      identity?: StrictMatchIdentity;
+      identityError?: boolean;
+      existingTerminal?: ArenaGenerationTerminalRecord;
+    } = {}) => {
+      const store = new MemoryReplayStore();
+      const trace: string[] = [];
+      let locked = true;
+      let terminal = options.existingTerminal ?? null;
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async ({ generationId, actorKey }) => (
+          actorKey === 'user:42' && terminal?.generationId === generationId ? terminal : null
+        )),
+        reconcileExpiredLease: vi.fn(async (input) => {
+          trace.push('reconcile');
+          terminal = {
+            generationId: input.generationId, generationRequestId: input.generationRequestId,
+            status: 'producer_lost', updatedAt: input.updatedAt, resultRef: null,
+            markdown: '', reasoning: '', payloadHash: input.payloadHash,
+          };
+          return terminal;
+        }),
+      };
+      const finishStrictMatch = vi.fn(async () => { trace.push('finish'); locked = false; return true; });
+      const execute = vi.fn(async () => { trace.push('execute'); return { status: 'completed' as const }; });
+      const readStrictMatchIdentity = vi.fn(async (generationId: string) => {
+        if (options.identityError) throw new Error('D1 unavailable');
+        return generationId === 'generation-1'
+          ? { ...(options.identity ?? lostStrictIdentity()), status: locked ? 'locked' as const : 'finished' as const }
+          : null;
+      });
+      const service = createService(store, {
+        execute, finishStrictMatch, readStrictMatchIdentity,
+        readActiveStrictMatch: vi.fn(async () => locked ? 'generation-1' : null),
+      }, {
+        terminalStore,
+        deriveGenerationId: async ({ generationRequestId }) => generationRequestId === 'request-1' ? 'generation-1' : 'generation-2',
+      });
+      return { store, service, trace, terminalStore, finishStrictMatch, execute, readStrictMatchIdentity };
+    };
+
+    test('does not allow a strict request to be retried as ordinary generation after both Redis keys disappear', async () => {
+      const testCase = setup();
+      const response = await testCase.service.create(createRequest('request-1'));
+      expect([409, 503]).toContain(response.status);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      expect(testCase.readStrictMatchIdentity).toHaveBeenCalledWith('generation-1');
+      expect(testCase.execute).not.toHaveBeenCalled();
+      expect(testCase.finishStrictMatch).not.toHaveBeenCalled();
+    });
+
+    test('keeps the original strict request pending when both Redis keys are missing', async () => {
+      const testCase = setup();
+      const response = await testCase.service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      expect(testCase.store.states.size).toBe(0);
+      expect(testCase.terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(testCase.finishStrictMatch).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+
+    test('keeps a new strict request pending while the old lock has no Redis lease', async () => {
+      const testCase = setup();
+      const response = await testCase.service.create(createStrictRequest('request-2'));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      expect(testCase.store.states.size).toBe(0);
+      expect(testCase.terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(testCase.finishStrictMatch).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['generation', { generationId: 'not-the-requested-generation' }],
+      ['owner', { userId: 99 }],
+      ['request', { generationRequestId: 'other-request' }],
+      ['payload', { payloadHash: 'different-hash' }],
+      ['missing request', { generationRequestId: null }],
+      ['missing hash', { payloadHash: null }],
+    ])('does not finish or dispatch when durable strict %s identity is invalid', async (_field, overrides) => {
+      const testCase = setup({ identity: lostStrictIdentity({ payloadHash: 'payload-hash', ...overrides }) });
+      await reserveStrictRunning(testCase.store);
+      const response = await testCase.service.create(createStrictRequest('request-2'));
+      expect(response.status).toBe(503);
+      expect(testCase.terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(testCase.store.markTerminalCalls).toBe(0);
+      expect(testCase.finishStrictMatch).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+
+    test('does not dispatch or finish when D1 identity lookup fails', async () => {
+      const testCase = setup({ identityError: true });
+      const response = await testCase.service.create(createRequest('request-1'));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      expect(testCase.terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(testCase.finishStrictMatch).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['unconfirmed release', 'false', 'ordinary'],
+      ['ambiguous release error', 'error', 'ordinary'],
+      ['strict marker with a different hash', 'false', 'strict-marker'],
+      ['strict hash without the marker', 'false', 'strict-hash'],
+    ])('does not reconcile a conflicting ordinary reservation after %s', async (_label, releaseMode, stateVariant) => {
+      const testCase = setup();
+      testCase.readStrictMatchIdentity.mockRejectedValueOnce(new Error('D1 temporarily unavailable'));
+      const release = vi.spyOn(testCase.store, 'releaseReservation').mockImplementation(async () => {
+        if (releaseMode === 'error') throw new Error('Redis release outcome unknown');
+        return { released: false };
+      });
+
+      // A previously locked strict request loses both Redis keys. A retry with
+      // ordinary content creates a reservation before the D1 lookup fails.
+      const response = await testCase.service.create(createRequest('request-1'));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      expect(release).toHaveBeenCalledOnce();
+      expect(testCase.execute).not.toHaveBeenCalled();
+      expect(testCase.store.states.get('generation-1')).toMatchObject({
+        actorKey: 'user:42', generationRequestId: 'request-1', status: 'reserved',
+        payloadHash: 'hash:{"value":"same"}', terminal: null,
+      });
+
+      // After the surviving reservation expires, D1 is reachable again. Neither
+      // the ordinary hash nor a partial strict identity may produce a terminal.
+      const state = testCase.store.states.get('generation-1')!;
+      state.leaseExpiresAt = '2026-08-25T03:59:59.000Z';
+      if (stateVariant === 'strict-marker') { state.identityCheckPending = false; state.strictRandomMatch = true; }
+      if (stateVariant === 'strict-hash') { state.identityCheckPending = false; state.payloadHash = strictRequestHash; }
+      const status = await testCase.service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(status.status).toBe(503);
+      expect(await status.json()).toMatchObject({ code: stateVariant === 'ordinary'
+        ? 'GENERATION_STATE_UNAVAILABLE' : 'GENERATION_TERMINAL_RECONCILIATION_PENDING' });
+      expect(testCase.readStrictMatchIdentity).toHaveBeenCalledTimes(stateVariant === 'ordinary' ? 1 : 2);
+      expect(testCase.terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(testCase.store.markTerminalCalls).toBe(0);
+      expect(testCase.store.states.get('generation-1')?.terminal).toBeNull();
+      expect(testCase.finishStrictMatch).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+
+    test('does not dispatch or finish when Redis cannot establish whether the old lease exists', async () => {
+      const testCase = setup();
+      vi.spyOn(testCase.store, 'readState').mockRejectedValue(new Error('Redis unavailable'));
+      const response = await testCase.service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      expect(testCase.terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(testCase.finishStrictMatch).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+
+    test('does not finish the old lock when its durable terminal hash differs from the match identity', async () => {
+      const testCase = setup({ existingTerminal: {
+        generationId: 'generation-1', generationRequestId: 'request-1', status: 'completed',
+        updatedAt: '2026-08-25T03:00:00.000Z', resultRef: null, markdown: '', reasoning: '',
+        payloadHash: 'different-hash', contentAvailable: true,
+      } });
+      const response = await testCase.service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(503);
+      expect(testCase.finishStrictMatch).not.toHaveBeenCalled();
+      expect(testCase.execute).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('reservation identity confirmation', () => {
+    test('does not reap a recreated same-ID same-hash strict reservation whose identity was never confirmed', async () => {
+      const store = new MemoryReplayStore();
+      await reserveStrictRunning(store, '2026-08-25T04:10:00.000Z');
+      store.states.get('generation-1')!.payloadHash = strictRequestHash;
+      store.requests.get('user:42:request-1')!.payloadHash = strictRequestHash;
+      const reserve = store.reserve.bind(store);
+      vi.spyOn(store, 'reserve').mockImplementationOnce(async (input) => {
+        // The original producer was read as active, then both Redis keys vanished.
+        store.states.delete(input.generationId);
+        store.requests.clear();
+        return reserve(input);
+      });
+      const release = vi.spyOn(store, 'releaseReservation').mockResolvedValue({ released: false });
+      const confirm = vi.spyOn(store, 'confirmIdentity');
+      const finishStrictMatch = vi.fn(async () => true);
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => null),
+        reconcileExpiredLease: vi.fn(async () => { throw new Error('must not reconcile unconfirmed identity'); }),
+      };
+      const service = createService(store, {
+        execute, finishStrictMatch, readStrictMatchIdentity: vi.fn(async () => lostStrictIdentity()),
+        readActiveStrictMatch: vi.fn(async () => 'generation-1'),
+      }, { terminalStore });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      expect(release).toHaveBeenCalledOnce();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(store.states.get('generation-1')).toMatchObject({
+        identityCheckPending: true, strictRandomMatch: true, payloadHash: strictRequestHash,
+        generationRequestId: 'request-1', status: 'reserved', terminal: null,
+      });
+
+      store.states.get('generation-1')!.leaseExpiresAt = '2026-08-25T03:59:59.000Z';
+      const status = await service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(status.status).toBe(503);
+      expect(terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(store.markTerminalCalls).toBe(0);
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    test('confirms the reserved identity atomically before dispatch', async () => {
+      const store = new MemoryReplayStore();
+      const trace: string[] = [];
+      let pendingBeforeConfirm: boolean | undefined;
+      let pendingAtDispatch: boolean | undefined;
+      const confirmOriginal = store.confirmIdentity.bind(store);
+      const confirm = vi.spyOn(store, 'confirmIdentity').mockImplementation(async (input) => {
+        trace.push('confirm');
+        pendingBeforeConfirm = store.states.get(input.generationId)?.identityCheckPending;
+        return confirmOriginal(input);
+      });
+      const execute = vi.fn(async () => {
+        trace.push('execute');
+        pendingAtDispatch = store.states.get('generation-1')?.identityCheckPending;
+        return { status: 'completed' as const };
+      });
+      const service = createService(store, {
+        execute,
+        finishStrictMatch: vi.fn(async () => true),
+        readActiveStrictMatch: vi.fn(async () => null),
+        readStrictMatchIdentity: vi.fn(async () => { trace.push('identity'); return null; }),
+      }, { terminalStore: { readOwnedTerminal: vi.fn(async () => { trace.push('terminal-not-found'); return null; }) } });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(execute).toHaveBeenCalledOnce();
+      expect(pendingBeforeConfirm).toBe(true);
+      expect(pendingAtDispatch).toBe(false);
+      expect(trace.slice(0, 4)).toEqual(['identity', 'terminal-not-found', 'confirm', 'execute']);
+    });
+
+    test.each([
+      ['terminal pending', 'pending', 'false'],
+      ['terminal pending with ambiguous release', 'pending', 'error'],
+      ['terminal lookup error', 'error', 'false'],
+      ['terminal lookup error with ambiguous release', 'error', 'error'],
+    ])('keeps the admission fenced after %s and unsuccessful reservation release', async (_label, lookup, releaseMode) => {
+      const store = new MemoryReplayStore();
+      const confirm = vi.spyOn(store, 'confirmIdentity');
+      const release = vi.spyOn(store, 'releaseReservation').mockImplementation(async () => {
+        if (releaseMode === 'error') throw new Error('Redis release outcome unknown');
+        return { released: false };
+      });
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const finishStrictMatch = vi.fn(async () => true);
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => null),
+        inspectOwnedFinalization: vi.fn(async () => {
+          if (lookup === 'error') throw new Error('D1 terminal lookup unavailable');
+          return { kind: 'pending' as const, payloadHash: strictRequestHash };
+        }),
+        reconcileExpiredLease: vi.fn(async () => { throw new Error('must not reconcile unconfirmed identity'); }),
+      };
+      const service = createService(store, {
+        execute, finishStrictMatch, readActiveStrictMatch: vi.fn(async () => null),
+        readStrictMatchIdentity: vi.fn(async () => null),
+      }, { terminalStore });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      expect(release).toHaveBeenCalledOnce();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+      expect(store.states.get('generation-1')).toMatchObject({ identityCheckPending: true, status: 'reserved', terminal: null });
+
+      store.states.get('generation-1')!.leaseExpiresAt = '2026-08-25T03:59:59.000Z';
+      const status = await service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(status.status).toBe(503);
+      expect(terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(store.markTerminalCalls).toBe(0);
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    test.each([true, false])('replays a confirmed durable terminal without confirming or dispatching (release=%s)', async (releaseSucceeds) => {
+      const store = new MemoryReplayStore();
+      const confirm = vi.spyOn(store, 'confirmIdentity');
+      const originalRelease = store.releaseReservation.bind(store);
+      const release = vi.spyOn(store, 'releaseReservation').mockImplementation(async (input) => (
+        releaseSucceeds ? originalRelease(input) : { released: false }
+      ));
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const finishStrictMatch = vi.fn(async () => true);
+      const terminal: ArenaGenerationTerminalRecord = {
+        generationId: 'generation-1', generationRequestId: 'request-1', status: 'completed',
+        updatedAt: '2026-08-25T03:00:00.000Z', resultRef: 'r2:finished',
+        markdown: '原有已完成战报', reasoning: '', payloadHash: strictRequestHash, contentAvailable: true,
+      };
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => terminal),
+        inspectOwnedFinalization: vi.fn(async () => ({ kind: 'terminal' as const, terminal })),
+        reconcileExpiredLease: vi.fn(async () => { throw new Error('must not reconcile durable terminal'); }),
+      };
+      const service = createService(store, {
+        execute, finishStrictMatch, readActiveStrictMatch: vi.fn(async () => null),
+        readStrictMatchIdentity: vi.fn(async () => lostStrictIdentity({ status: 'finished' })),
+      }, { terminalStore });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(200);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      const body = await response.text();
+      expect(body).toContain('原有已完成战报');
+      expect(body).toContain('event: done');
+      expect(release).toHaveBeenCalledOnce();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+      expect(terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(store.markTerminalCalls).toBe(0);
+      if (releaseSucceeds) expect(store.states.has('generation-1')).toBe(false);
+      else expect(store.states.get('generation-1')).toMatchObject({ identityCheckPending: true, status: 'reserved' });
+    });
+
+    test.each(['fenced', 'unknown outcome', 'expired lease'])(
+      'does not dispatch or reconcile after %s identity confirmation', async (failure) => {
+        const store = new MemoryReplayStore();
+        let currentTime = new Date('2026-08-25T04:00:00.000Z');
+        const confirm = vi.spyOn(store, 'confirmIdentity');
+        if (failure === 'unknown outcome') confirm.mockRejectedValue(new Error('Redis confirmation outcome unknown'));
+        const execute = vi.fn(async () => ({ status: 'completed' as const }));
+        const finishStrictMatch = vi.fn(async () => true);
+        const terminalStore: ArenaGenerationTerminalStore = {
+          readOwnedTerminal: vi.fn(async () => null),
+          reconcileExpiredLease: vi.fn(async () => { throw new Error('must not reconcile unconfirmed identity'); }),
+        };
+        const service = createService(store, {
+          execute, finishStrictMatch, readActiveStrictMatch: vi.fn(async () => null),
+          readStrictMatchIdentity: vi.fn(async () => {
+            if (failure === 'fenced') store.states.get('generation-1')!.producerToken = 'other-producer';
+            if (failure === 'expired lease') currentTime = new Date('2026-08-25T04:01:00.000Z');
+            return null;
+          }),
+        }, { terminalStore, leaseDurationMs: 10, now: () => currentTime });
+
+        const response = await service.create(createStrictRequest('request-1'));
+        expect(response.status).toBe(503);
+        expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+        expect(confirm).toHaveBeenCalledOnce();
+        if (failure === 'expired lease') expect(confirm.mock.calls[0]![0].now).toBe('2026-08-25T04:01:00.000Z');
+        expect(store.states.get('generation-1')).toMatchObject({ identityCheckPending: true, status: 'reserved', terminal: null });
+        expect(execute).not.toHaveBeenCalled();
+        currentTime = new Date('2026-08-25T04:02:00.000Z');
+        const status = await service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+        expect(status.status).toBe(503);
+        expect(terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+        expect(store.markTerminalCalls).toBe(0);
+        expect(finishStrictMatch).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  describe('strict match lock follows trusted terminal evidence', () => {
+    test('finishes the lock only after a successful producer has committed a terminal', async () => {
+      const store = new MemoryReplayStore();
+      let durableTerminal: ArenaGenerationTerminalRecord | null = null;
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => durableTerminal),
+      };
+      const observedStatuses: string[] = [];
+      const finishStrictMatch = vi.fn(async () => {
+        observedStatuses.push(store.states.get('generation-1')?.status ?? 'missing');
+        return true;
+      });
+      const execute = vi.fn(async (input: Parameters<ArenaGenerationExecutor['execute']>[0]) => {
+        await input.claimFinalization({ status: 'completed' });
+        durableTerminal = {
+          generationId: input.generationId, generationRequestId: input.generationRequestId,
+          status: 'completed', updatedAt: '2026-08-25T04:00:00.000Z', resultRef: null,
+          markdown: '', reasoning: '', payloadHash: input.payloadHash, contentAvailable: true,
+        };
+        return { status: 'completed' as const };
+      });
+      const service = createService(store, { execute, finishStrictMatch, readActiveStrictMatch: async () => null }, { terminalStore });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(200);
+      await response.text();
+      await vi.waitFor(() => expect(finishStrictMatch).toHaveBeenCalledWith('generation-1', { userId: 42, generationRequestId: 'request-1', payloadHash: strictRequestHash }));
+      expect(observedStatuses).toEqual(['completed']);
+      expect(execute).toHaveBeenCalledOnce();
+    });
+
+    test('does not finish the lock when durable finalization is still pending', async () => {
+      const store = new MemoryReplayStore();
+      const finishStrictMatch = vi.fn(async () => true);
+      const execute = vi.fn(async (input: Parameters<ArenaGenerationExecutor['execute']>[0]) => {
+        await input.claimFinalization({ status: 'completed' });
+        throw new ArenaGenerationFinalizationPendingError(new Error('D1 unavailable'));
+      });
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => null),
+        inspectOwnedFinalization: vi.fn()
+          .mockResolvedValueOnce({ kind: 'not-found' as const })
+          .mockResolvedValue({ kind: 'pending' as const, payloadHash: null }),
+      };
+      const service = createService(store, { execute, finishStrictMatch, readActiveStrictMatch: async () => null }, { terminalStore });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      await vi.waitFor(() => {
+        expect(store.events.get('generation-1')).toContainEqual(expect.objectContaining({
+          type: 'telemetry', data: { errorClass: 'ArenaGenerationFinalizationPendingError' },
+        }));
+      });
+      await response.body?.cancel();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(store.states.get('generation-1')).toMatchObject({ status: 'finalizing', terminal: null });
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+    });
+
+    test('does not finish the lock when markRunning has fenced the original producer', async () => {
+      const store = new MemoryReplayStore();
+      vi.spyOn(store, 'markRunning').mockImplementation(async (input) => {
+        const state = store.states.get(input.generationId)!;
+        store.states.set(input.generationId, { ...state, producerToken: 'new-owner-token' });
+        return { owned: false, cancelRequested: false };
+      });
+      const finishStrictMatch = vi.fn(async () => true);
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const service = createService(store, { execute, finishStrictMatch, readActiveStrictMatch: async () => null }, {
+        terminalStore: { readOwnedTerminal: vi.fn(async () => null) },
+      });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(503);
+      expect(execute).not.toHaveBeenCalled();
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+    });
+
+    test('does not finish a pre-dispatch match if reservation release lost ownership', async () => {
+      const store = new MemoryReplayStore();
+      const releaseReservation = vi.spyOn(store, 'releaseReservation').mockResolvedValue({ released: false });
+      const finishStrictMatch = vi.fn(async () => true);
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const service = createService(store, {
+        materializationVersion: 'test-materialization-v1',
+        preflight: vi.fn(async ({ payload }) => ({ semanticPayload: payload, materializationPayload: payload })),
+        materialize: vi.fn(async () => Response.json({ code: 'SAFETY_REJECTED' }, { status: 409 })),
+        execute,
+        finishStrictMatch,
+        readActiveStrictMatch: async () => null,
+      }, { terminalStore: { readOwnedTerminal: vi.fn(async () => null) } });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(409);
+      expect(execute).not.toHaveBeenCalled();
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      expect(releaseReservation).not.toHaveBeenCalled();
+      expect(store.states.get('generation-1')).toMatchObject({ status: 'reserved', terminal: null });
+    });
+
+    test('keeps a pre-dispatch match locked until lease recovery commits a trusted terminal', async () => {
+      const store = new MemoryReplayStore();
+      let currentTime = new Date('2026-08-25T04:00:00.000Z');
+      let durableTerminal: ArenaGenerationTerminalRecord | null = null;
+      const finishStrictMatch = vi.fn(async () => true);
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => durableTerminal),
+        reconcileExpiredLease: vi.fn(async (input) => {
+          durableTerminal = {
+            generationId: input.generationId, generationRequestId: input.generationRequestId,
+            status: 'producer_lost', updatedAt: input.updatedAt, resultRef: null,
+            markdown: '', reasoning: '', payloadHash: input.payloadHash,
+          };
+          return durableTerminal;
+        }),
+      };
+      const service = createService(store, {
+        materializationVersion: 'test-materialization-v1',
+        preflight: vi.fn(async ({ payload }) => ({ semanticPayload: payload, materializationPayload: payload })),
+        materialize: vi.fn(async () => Response.json({ code: 'SAFETY_REJECTED' }, { status: 409 })),
+        execute,
+        finishStrictMatch,
+        readActiveStrictMatch: async () => null,
+      }, { terminalStore, leaseDurationMs: 10, now: () => currentTime });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(409);
+      expect(execute).not.toHaveBeenCalled();
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      expect(store.states.get('generation-1')).toMatchObject({ status: 'reserved', terminal: null });
+      currentTime = new Date('2026-08-25T04:01:00.000Z');
+      const status = await service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(status.status).toBe(200);
+      expect(store.states.get('generation-1')).toMatchObject({ status: 'producer_lost', terminal: { status: 'producer_lost' } });
+      expect(finishStrictMatch).toHaveBeenCalledWith('generation-1', {
+        userId: 42, generationRequestId: 'request-1', payloadHash: store.states.get('generation-1')?.payloadHash,
+      });
+    });
+
+    test('reaps an expired owner-bound producer and retries a failed lock finish on later owner status', async () => {
+      const store = new MemoryReplayStore();
+      await reserveStrictRunning(store);
+      let durableTerminal: ArenaGenerationTerminalRecord | null = null;
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async ({ actorKey }) => actorKey === 'user:42' ? durableTerminal : null),
+        reconcileExpiredLease: vi.fn(async (input) => {
+          durableTerminal = {
+            generationId: input.generationId, generationRequestId: input.generationRequestId,
+            status: 'producer_lost', updatedAt: input.updatedAt, resultRef: null,
+            markdown: '', reasoning: '', payloadHash: input.payloadHash,
+          };
+          return durableTerminal;
+        }),
+      };
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const finishStrictMatch = vi.fn()
+        .mockRejectedValueOnce(new Error('D1 temporarily unavailable'))
+        .mockResolvedValue(true);
+      const executor = { execute, finishStrictMatch };
+      const outsider = createService(store, executor, { terminalStore, actorKey: 'user:99' });
+      const owner = createService(store, executor, { terminalStore });
+
+      const foreignStatus = await outsider.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(foreignStatus.status).toBe(404);
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      const first = await owner.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect([200, 503]).toContain(first.status);
+      expect(terminalStore.reconcileExpiredLease).toHaveBeenCalledOnce();
+      expect(store.states.get('generation-1')).toMatchObject({ status: 'producer_lost', terminal: { status: 'producer_lost' } });
+      expect(finishStrictMatch).toHaveBeenCalledWith('generation-1', { userId: 42, generationRequestId: 'request-1', payloadHash: 'payload-hash' });
+      const attempts = finishStrictMatch.mock.calls.length;
+
+      const retry = await owner.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(retry.status).toBe(200);
+      expect(finishStrictMatch.mock.calls.length).toBeGreaterThan(attempts);
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    test('keeps an expired completed intent locked while durable finalization remains pending', async () => {
+      const store = new MemoryReplayStore();
+      await reserveStrictRunning(store);
+      await store.claimFinalization({
+        generationId: 'generation-1', producerToken: 'producer-token-1',
+        now: '2026-08-25T03:00:00.000Z', leaseExpiresAt: '2026-08-25T03:01:00.000Z',
+        terminal: { status: 'completed' },
+      });
+      const finishStrictMatch = vi.fn(async () => true);
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => null),
+        inspectOwnedFinalization: vi.fn(async () => ({ kind: 'pending' as const, payloadHash: 'payload-hash' })),
+        reconcileExpiredLease: vi.fn(async () => { throw new Error('must not reap completed intent'); }),
+      };
+      const service = createService(store, { execute: vi.fn(async () => ({ status: 'completed' as const })), finishStrictMatch }, { terminalStore });
+
+      const response = await service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(response.status).toBe(503);
+      expect(terminalStore.reconcileExpiredLease).not.toHaveBeenCalled();
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      expect(store.states.get('generation-1')).toMatchObject({ status: 'finalizing', terminal: null });
+    });
+
+    test('does not finish the lock when an expired producer terminal cannot be committed', async () => {
+      const store = new MemoryReplayStore();
+      await reserveStrictRunning(store);
+      vi.spyOn(store, 'markTerminal').mockRejectedValue(new Error('Redis terminal unavailable'));
+      const finishStrictMatch = vi.fn(async () => true);
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => null),
+        reconcileExpiredLease: vi.fn(async (input) => ({
+          generationId: input.generationId, generationRequestId: input.generationRequestId,
+          status: 'producer_lost' as const, updatedAt: input.updatedAt, resultRef: null,
+          markdown: '', reasoning: '', payloadHash: input.payloadHash,
+        })),
+      };
+      const service = createService(store, { execute: vi.fn(async () => ({ status: 'completed' as const })), finishStrictMatch }, { terminalStore });
+
+      const response = await service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(response.status).toBe(503);
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+    });
+
+    test('does not finish an expired lock from a durable terminal with mismatched request identity', async () => {
+      const store = new MemoryReplayStore();
+      await reserveStrictRunning(store);
+      const finishStrictMatch = vi.fn(async () => true);
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async () => null),
+        reconcileExpiredLease: vi.fn(async (input) => ({
+          generationId: input.generationId, generationRequestId: 'request-from-another-generation',
+          status: 'producer_lost' as const, updatedAt: input.updatedAt, resultRef: null,
+          markdown: '', reasoning: '', payloadHash: input.payloadHash,
+        })),
+      };
+      const service = createService(store, { execute: vi.fn(async () => ({ status: 'completed' as const })), finishStrictMatch }, { terminalStore });
+
+      const response = await service.status(new Request('https://example.test/status'), { generationId: 'generation-1' });
+      expect(response.status).toBe(503);
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      expect(store.states.get('generation-1')?.terminal).toBeNull();
+    });
+
+    test('rejects a new strict create while an earlier lock has a live producer', async () => {
+      const store = new MemoryReplayStore();
+      await reserveStrictRunning(store, '2026-08-25T04:10:00.000Z', 'previous-generation', 'previous-request');
+      const finishStrictMatch = vi.fn(async () => true);
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const service = createService(store, {
+        execute, finishStrictMatch, readActiveStrictMatch: vi.fn(async () => 'previous-generation'),
+      }, { terminalStore: { readOwnedTerminal: vi.fn(async () => null) } });
+
+      const response = await service.create(createStrictRequest('request-new'));
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'STRICT_MATCH_ACTIVE' });
+      expect(execute).not.toHaveBeenCalled();
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      expect(store.states.get('previous-generation')).toMatchObject({ status: 'running', terminal: null });
+    });
+
+    test('reconciles an expired earlier lock before dispatching a new strict generation', async () => {
+      const store = new MemoryReplayStore();
+      await reserveStrictRunning(store, '2026-08-25T03:01:00.000Z', 'previous-generation', 'previous-request');
+      const terminals = new Map<string, ArenaGenerationTerminalRecord>();
+      const terminalStore: ArenaGenerationTerminalStore = {
+        readOwnedTerminal: vi.fn(async ({ generationId }) => terminals.get(generationId) ?? null),
+        reconcileExpiredLease: vi.fn(async (input) => {
+          const terminal: ArenaGenerationTerminalRecord = {
+            generationId: input.generationId, generationRequestId: input.generationRequestId,
+            status: 'producer_lost', updatedAt: input.updatedAt, resultRef: null,
+            markdown: '', reasoning: '', payloadHash: input.payloadHash,
+          };
+          terminals.set(input.generationId, terminal);
+          return terminal;
+        }),
+      };
+      const lifecycle: string[] = [];
+      const finishStrictMatch = vi.fn(async (generationId: string) => {
+        lifecycle.push(`finish:${generationId}:${store.states.get(generationId)?.status}`);
+        return true;
+      });
+      const execute = vi.fn(async (input: Parameters<ArenaGenerationExecutor['execute']>[0]) => {
+        lifecycle.push(`execute:${input.generationId}`);
+        await input.claimFinalization({ status: 'completed' });
+        terminals.set(input.generationId, {
+          generationId: input.generationId, generationRequestId: input.generationRequestId,
+          status: 'completed', updatedAt: '2026-08-25T04:00:00.000Z', resultRef: null,
+          markdown: '', reasoning: '', payloadHash: input.payloadHash, contentAvailable: true,
+        });
+        return { status: 'completed' as const };
+      });
+      const service = createService(store, {
+        execute, finishStrictMatch, readActiveStrictMatch: vi.fn(async () => 'previous-generation'),
+      }, { terminalStore });
+
+      const response = await service.create(createStrictRequest('request-new'));
+      expect(response.status).toBe(200);
+      await response.text();
+      expect(terminalStore.reconcileExpiredLease).toHaveBeenCalledOnce();
+      expect(finishStrictMatch).toHaveBeenCalledWith('previous-generation', { userId: 42, generationRequestId: 'previous-request', payloadHash: 'payload-hash' });
+      expect(lifecycle.indexOf('finish:previous-generation:producer_lost')).toBeGreaterThanOrEqual(0);
+      expect(lifecycle.indexOf('finish:previous-generation:producer_lost')).toBeLessThan(lifecycle.indexOf('execute:generation-1'));
+      expect(execute).toHaveBeenCalledOnce();
+    });
+
+    test('fails strict create closed when active lock ownership or storage is uncertain', async () => {
+      const store = new MemoryReplayStore();
+      await reserveStrictRunning(store, '2026-08-25T04:10:00.000Z', 'previous-generation', 'previous-request');
+      const finishStrictMatch = vi.fn(async () => true);
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const terminalStore: ArenaGenerationTerminalStore = { readOwnedTerminal: vi.fn(async () => null) };
+      const wrongOwner = createService(store, {
+        execute, finishStrictMatch, readActiveStrictMatch: vi.fn(async () => 'previous-generation'),
+      }, { terminalStore, actorKey: 'user:99' });
+      const unavailable = createService(store, {
+        execute, finishStrictMatch, readActiveStrictMatch: vi.fn(async () => { throw new Error('D1 unavailable'); }),
+      }, { terminalStore });
+
+      for (const service of [wrongOwner, unavailable]) {
+        const response = await service.create(createStrictRequest('request-new'));
+        expect(response.status).toBe(503);
+      }
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    test.each(['D1 active-lock read', 'Redis state read', 'expired-lease reconciliation'])(
+      'does not claim a running strict request was undispatched when %s fails', async (failure) => {
+        const store = new MemoryReplayStore();
+        await reserveStrictRunning(store, failure === 'expired-lease reconciliation'
+          ? '2026-08-25T03:01:00.000Z' : '2026-08-25T04:10:00.000Z');
+        if (failure === 'Redis state read') vi.spyOn(store, 'readState').mockRejectedValue(new Error('Redis unavailable'));
+        const finishStrictMatch = vi.fn(async () => true);
+        const execute = vi.fn(async () => ({ status: 'completed' as const }));
+        const terminalStore: ArenaGenerationTerminalStore = {
+          readOwnedTerminal: vi.fn(async () => null),
+          reconcileExpiredLease: vi.fn(async () => { throw new Error('D1 reconciliation unavailable'); }),
+        };
+        const service = createService(store, {
+          execute, finishStrictMatch,
+          readActiveStrictMatch: vi.fn(async () => {
+            if (failure === 'D1 active-lock read') throw new Error('D1 unavailable');
+            return 'generation-1';
+          }),
+        }, { terminalStore });
+
+        const response = await service.create(createStrictRequest('request-1'));
+        expect(response.status).toBe(503);
+        expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+        expect(finishStrictMatch).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each([true, false])('does not redispatch a recreated live strict reservation when release=%s', async (releaseSucceeds) => {
+      const store = new MemoryReplayStore();
+      await reserveStrictRunning(store, '2026-08-25T04:10:00.000Z');
+      const reserve = store.reserve.bind(store);
+      vi.spyOn(store, 'reserve').mockImplementationOnce(async (input) => {
+        // Simulate expiration after the prior state was read and before reserve.
+        store.states.delete(input.generationId);
+        store.requests.clear();
+        return reserve(input);
+      });
+      const release = store.releaseReservation.bind(store);
+      const releaseReservation = vi.spyOn(store, 'releaseReservation').mockImplementation(async (input) => (
+        releaseSucceeds ? release(input) : { released: false }
+      ));
+      const finishStrictMatch = vi.fn(async () => true);
+      const execute = vi.fn(async () => ({ status: 'completed' as const }));
+      const service = createService(store, {
+        execute, finishStrictMatch, readActiveStrictMatch: vi.fn(async () => 'generation-1'),
+      }, { terminalStore: { readOwnedTerminal: vi.fn(async () => null) } });
+
+      const response = await service.create(createStrictRequest('request-1'));
+      expect(response.status).toBe(503);
+      expect(response.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+      expect(await response.json()).toMatchObject({ code: 'STRICT_MATCH_RECOVERY_PENDING' });
+      expect(releaseReservation).toHaveBeenCalledOnce();
+      expect(finishStrictMatch).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    });
+  });
+
   test('preserves package artifact for live, retained and durable snapshot replay without redispatch', async () => {
     const webPackage = {
       packageRef: { id: 'test.fixture', version: '1.0.0', digest: `sha256:${'a'.repeat(64)}` },
@@ -425,7 +1548,7 @@ describe('Arena generation lifecycle service', () => {
     expect(prepare).toHaveBeenCalledTimes(1);
   });
 
-  test('resolves payload-dependent operation actor after the single body parse', async () => {
+  test('rejects signed PVP actors without process-local Room context before preflight', async () => {
     const resolveCreateActor = vi.fn(async ({ generationRequestId, payload }) => {
       expect(generationRequestId).toBe('request-operation-actor');
       expect(payload).toEqual({ roomId: 'room-1' });
@@ -460,9 +1583,9 @@ describe('Arena generation lifecycle service', () => {
     ));
 
     expect(response).toBeInstanceOf(Response);
-    expect((response as Response).status).toBe(409);
+    expect((response as Response).status).toBe(403);
     expect(resolveCreateActor).toHaveBeenCalledTimes(1);
-    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).not.toHaveBeenCalled();
   });
 
   test('相邻 materialization version 保持 authenticated authority 读写兼容', async () => {
@@ -2175,11 +3298,8 @@ describe('Arena generation lifecycle service', () => {
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ code: 'GENERATION_OWNERSHIP_UNAVAILABLE' });
     expect(execute).not.toHaveBeenCalled();
-    expect(store.states.get('generation-1')?.terminal?.status).toBe('producer_lost');
-    expect(store.states.get('generation-1')?.snapshot).toMatchObject({
-      status: 'producer_lost',
-      lastEventId: '1-0',
-    });
+    expect(store.states.get('generation-1')?.terminal).toMatchObject({ status: 'producer_lost', replayUncertain: true });
+    expect(store.states.get('generation-1')?.snapshot).toBeNull();
     expect(store.events.get('generation-1')).toEqual([
       expect.objectContaining({
         id: '1-0',
@@ -2291,7 +3411,16 @@ describe('Arena generation lifecycle service', () => {
       now: () => new Date('2026-08-25T04:00:00.000Z'),
       hashPayload: async (payload) => `hash:${JSON.stringify(payload)}`,
     });
-    const stream = await service.create(createRequest('request-trusted-cancel'));
+    const stream = await service.createParsedSubscription(createRequest('request-trusted-cancel'), {
+      generationRequestId: 'request-trusted-cancel', payload: {}, bodyBytes: 0,
+      trustedRoomContext: issueArenaGenerationRoomStartContext({ admission: {
+        version: ROOM_GENERATION_LEGACY_START_VERSION, roomId: 'room-1', roomEpoch: 'epoch-1',
+        hostUserId: 'host-1', hostAccountUserId: 101, generationId: 'generation-1', generationRequestId: 'request-trusted-cancel',
+        attempt: 1, configRevision: 0, snapshotDigest: `sha256:${'a'.repeat(64)}`, generationPayloadDigest: null,
+        mode: 'classic', startedAt: '2026-08-25T04:00:00.000Z',
+      } }),
+    });
+    if (stream instanceof Response) throw new Error(`Unexpected response ${stream.status}`);
     const resolverCallsBeforeCancel = resolveActor.mock.calls.length;
 
     await expect(service.cancelOwned({
@@ -2312,7 +3441,8 @@ describe('Arena generation lifecycle service', () => {
     })).resolves.toEqual({ kind: 'accepted', cancelReason: 'user' });
 
     await aborted;
-    await readResponseText(stream);
+    const reader = stream.events.getReader();
+    while (!(await reader.read()).done) { /* Drain the terminal replay. */ }
     expect(abortCount).toBe(1);
     expect(resolveActor).toHaveBeenCalledTimes(resolverCallsBeforeCancel);
   });
@@ -3129,12 +4259,8 @@ describe('Arena generation lifecycle service', () => {
     expect(durable).toMatchObject({
       status: 'producer_lost',
       leaseExpiresAt: null,
-      terminal: { status: 'producer_lost' },
-      snapshot: {
-        status: 'producer_lost',
-        markdown: '',
-        reasoning: '',
-      },
+      terminal: { status: 'producer_lost', replayUncertain: true },
+      snapshot: null,
     });
     expect(events.events).toEqual([
       expect.objectContaining({
@@ -3146,7 +4272,11 @@ describe('Arena generation lifecycle service', () => {
       }),
     ]);
     expect(durable?.lastEventId).toBe(events.events[0]?.id);
-    expect(durable?.snapshot?.lastEventId).toBe(events.events[0]?.id);
+    const resumed = await service.resume(new Request('https://example.test/resume'), { generationId: 'generation-1' });
+    expect(resumed.status).toBe(200);
+    const replay = await resumed.text();
+    expect(replay).toContain('producer_lost');
+    expect(replay).not.toContain('event: snapshot');
   });
 
   test('expired producer lease stays unavailable when durable terminal commit fails', async () => {
@@ -3492,14 +4622,9 @@ describe('Arena generation lifecycle service', () => {
     expect(store.states.get('generation-1')?.terminal).toMatchObject({
       status: 'completed',
       resultRef: 'r2:terminal',
+      replayUncertain: true,
     });
-    expect(store.states.get('generation-1')?.snapshot).toMatchObject({
-      status: 'completed',
-      markdown: 'durable completed report',
-      reasoning: '',
-      telemetry: null,
-      terminalResultRef: 'r2:terminal',
-    });
+    expect(store.states.get('generation-1')?.snapshot).toBeNull();
     expect(store.events.get('generation-1')).toHaveLength(301);
     expect(store.events.get('generation-1')?.at(-1)).toEqual(expect.objectContaining({
       id: '301-0',
@@ -3559,13 +4684,9 @@ describe('Arena generation lifecycle service', () => {
     });
     expect(store.states.get('generation-1')).toMatchObject({
       status: 'cancelled',
-      terminal: { status: 'cancelled', code: 'USER_CANCELLED' },
+      terminal: { status: 'cancelled', code: 'USER_CANCELLED', replayUncertain: true },
       leaseExpiresAt: null,
-      snapshot: {
-        status: 'cancelled',
-        markdown: '',
-        reasoning: '',
-      },
+      snapshot: null,
     });
     expect(store.events.get('generation-1')?.at(-1)).toEqual(expect.objectContaining({
       type: 'done',
@@ -3759,14 +4880,14 @@ describe('Arena generation lifecycle service', () => {
     expect(replay).not.toMatch(/message|余额不足|provider/u);
   });
 
-  test('durable truncated terminal replays partial text, usage and a fixed explanation without redispatch', async () => {
+  test.each([false, true])('durable truncated terminal replays partial text and usage without redispatch, metadata cut=%s', async (metadataTruncated) => {
     const execute = vi.fn(async () => ({ status: 'completed' as const }));
     const terminalStore: ArenaGenerationTerminalStore = {
       readOwnedTerminal: vi.fn(async () => ({
         generationId: 'generation-1', generationRequestId: 'request-1',
         status: 'failed' as const, updatedAt: '2026-09-28T00:00:00Z',
         resultRef: 'r2:partial', markdown: 'partial body', reasoning: '',
-        errorCode: 'AI_OUTPUT_TRUNCATED', payloadHash: 'hash', contentAvailable: true,
+        errorCode: 'AI_OUTPUT_TRUNCATED', metadataTruncated, payloadHash: 'hash', contentAvailable: true,
         telemetry: { usage: { completionTokens: 20, reasoningTokens: 15, textTokens: 5 } },
       })),
     };
@@ -3777,6 +4898,7 @@ describe('Arena generation lifecycle service', () => {
     expect(replay).toContain('partial body');
     expect(replay).toContain('"textTokens":5');
     expect(replay).toContain('生成达到输出上限');
+    expect(replay.includes('元数据未写完')).toBe(metadataTruncated);
     expect(replay).toContain('event: error');
     expect(replay).not.toContain('event: done');
     expect(execute).not.toHaveBeenCalled();
@@ -4198,7 +5320,7 @@ describe('Arena generation lifecycle service', () => {
     const originalReadState = store.readState.bind(store);
     vi.spyOn(store, 'readState')
       .mockImplementationOnce(originalReadState)
-      .mockResolvedValueOnce(null);
+      .mockResolvedValue(null);
     const service = createService(store, {
       execute: vi.fn(async () => ({ status: 'completed' as const })),
     }, {
@@ -4280,5 +5402,85 @@ describe('Arena generation lifecycle service', () => {
 
     expect(replay).toContain('id: 9-1000000000000000000000000000000\nevent: snapshot');
     expect(replay).toContain('id: 9-1000000000000000000000000000001\nevent: done');
+  });
+
+  test('marks pre-reserve 5xx responses as not dispatched while omitting header on reserve failure', async () => {
+    const store = new MemoryReplayStore();
+    const service = createService(store, {
+      prepare: vi.fn(async () => new Response(JSON.stringify({
+        code: 'ARENA_SEASON_AUTHORITY_UNAVAILABLE',
+        error: 'Arena season authority unavailable',
+      }), { status: 503, headers: { 'Content-Type': 'application/json' } })),
+      execute: vi.fn(async () => ({ status: 'completed' as const })),
+    });
+    const preDispatchResponse = await service.create(createRequest('request-pre-dispatch-503'));
+    expect(preDispatchResponse.status).toBe(503);
+    expect(preDispatchResponse.headers.get('X-Mahoshojo-Generation-Dispatched')).toBe('false');
+
+    const unavailableStore = new MemoryReplayStore();
+    unavailableStore.reserveUnavailable = true;
+    const reserveFailService = createService(unavailableStore, {
+      execute: vi.fn(async () => ({ status: 'completed' as const })),
+    });
+    const reserveFailResponse = await reserveFailService.create(createRequest('request-reserve-fail-503'));
+    expect(reserveFailResponse.status).toBe(503);
+    expect(reserveFailResponse.headers.get('X-Mahoshojo-Generation-Dispatched')).toBeNull();
+  });
+
+  test('pre-cancel tombstone returns 202 before POST arrives and prevents late Provider execution', async () => {
+    const { createMemoryGenerationReplayStore } = await import('../src/arena-generation/memory-replay-store');
+    const store = createMemoryGenerationReplayStore();
+    const execute = vi.fn(async () => ({ status: 'completed' as const }));
+    const service = createArenaGenerationService({
+      store,
+      executor: { execute },
+      resolveActor: async () => ({ actorKey: 'user:42' }),
+      deriveGenerationId: async () => 'generation-tombstone-1',
+      now: () => new Date('2026-08-25T04:00:00.000Z'),
+      hashPayload: async (payload) => `hash:${JSON.stringify(payload)}`,
+      replayPollMs: 1,
+    });
+
+    const firstCancel = await service.cancelRequest(new Request('https://example.test/api/arena/generate-stream', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ generationRequestId: 'request-tombstone-1', reason: 'user' }),
+    }));
+    expect(firstCancel.status).toBe(202);
+    await expect(firstCancel.json()).resolves.toMatchObject({
+      generationId: 'generation-tombstone-1',
+      status: 'cancelling',
+      cancelled: true,
+    });
+
+    const secondCancel = await service.cancelRequest(new Request('https://example.test/api/arena/generate-stream', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ generationRequestId: 'request-tombstone-1', reason: 'user' }),
+    }));
+    expect(secondCancel.status).toBe(200);
+    await expect(secondCancel.json()).resolves.toMatchObject({
+      generationId: 'generation-tombstone-1',
+      status: 'cancelled',
+      cancelled: true,
+    });
+
+    const lateCreate = await service.create(createRequest('request-tombstone-1'));
+    expect(lateCreate.status).toBe(200);
+    const body = await lateCreate.text();
+    expect(body).toContain('"status":"cancelled"');
+    expect(body).toContain('"code":"USER_CANCELLED"');
+    expect(execute).not.toHaveBeenCalled();
+
+    const lookup = await service.lookup(
+      new Request('https://example.test/api/arena/generation-requests/request-tombstone-1'),
+      { generationRequestId: 'request-tombstone-1' },
+    );
+    expect(lookup.status).toBe(200);
+    await expect(lookup.json()).resolves.toMatchObject({
+      generationId: 'generation-tombstone-1',
+      status: 'cancelled',
+      resumable: false,
+    });
   });
 });

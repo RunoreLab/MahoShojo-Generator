@@ -2,7 +2,10 @@
   "name": "mahoshojo-generator",
   "version": "0.10.0",
   "private": true,
-  "packageManager": "pnpm@11.3.0",
+  "packageManager": "pnpm@12.31.0",
+  "engines": {
+    "node": ">=26.15.1 <27"
+  },
   "scripts": {
     "dev": "pnpm --filter @mahoshojo/web run dev",
     "dev:pretty": "pnpm --filter @mahoshojo/web run dev:pretty",
@@ -34,6 +37,7 @@
     "dev:d1-gateway": "pnpm --filter @mahoshojo/d1-gateway run dev",
     "deploy:d1-gateway": "pnpm --filter @mahoshojo/d1-gateway run deploy",
     "check:workspace:boundaries": "node scripts/check-workspace-boundaries.mjs",
+    "check:control-styles": "node scripts/check-control-styles.mjs",
     "check:admin-boundary": "vitest run --config vitest.config.ts tests/admin-security-boundary.test.ts && node scripts/check-admin-security-boundary.mjs",
     "check:arena-room-origins": "node scripts/check-arena-room-origin-policy.mjs",
     "generate:arena-room-presets": "node scripts/generate-arena-room-preset-registry.mjs",
@@ -45,7 +49,7 @@
     "workspace:test": "pnpm --workspace-concurrency=1 --filter \"./packages/*\" --filter \"./apps/*\" --if-present run test",
     "workspace:lint": "pnpm --filter \"./packages/*\" --filter \"./apps/*\" --if-present run lint",
     "workspace:build": "pnpm --workspace-concurrency=1 --filter \"./packages/*\" --filter \"./apps/*\" --if-present run build",
-    "workspace:checks": "pnpm run check:workspace:boundaries && pnpm run check:admin-boundary && pnpm run check:arena-room-origins && pnpm run check:arena-room-presets && pnpm run check:web-package-presets && pnpm run check:encyclopedia-content && pnpm run workspace:test && pnpm run workspace:lint",
+    "workspace:checks": "pnpm run workspace:invariants && pnpm run workspace:test && pnpm run workspace:lint",
     "workspace:verify": "pnpm run workspace:checks && pnpm run workspace:build",
     "ci:verify:checks": "pnpm run workspace:checks && pnpm run test:repo && pnpm run lint:repo",
     "ci:verify": "pnpm run workspace:verify && pnpm run test:repo && pnpm run lint:repo",
@@ -57,17 +61,27 @@
     "build:desktop": "pnpm --filter @mahoshojo/desktop run build:tauri",
     "test:desktop": "pnpm --filter @mahoshojo/desktop run test",
     "lint:desktop": "pnpm --filter @mahoshojo/desktop run lint",
-    "check:desktop:rust": "pnpm --filter @mahoshojo/desktop run check:rust"
+    "check:desktop:rust": "pnpm --filter @mahoshojo/desktop run check:rust",
+    "test:without-generated-public": "node scripts/test-without-generated-public.mjs",
+    "generate:desktop-provider-catalog": "node scripts/generate-desktop-provider-catalog.mjs",
+    "check:desktop-provider-catalog": "node scripts/generate-desktop-provider-catalog.mjs --check",
+    "generate:desktop-web-execution-policies": "node scripts/generate-desktop-web-execution-policies.mjs",
+    "check:desktop-web-execution-policies": "node scripts/generate-desktop-web-execution-policies.mjs --check",
+    "sync:desktop-version": "node scripts/sync-desktop-version.mjs",
+    "check:desktop-version": "node scripts/sync-desktop-version.mjs --check",
+    "review:visual": "node scripts/review-visual.mjs",
+    "workspace:invariants": "pnpm run check:desktop-version && pnpm run check:desktop-provider-catalog && pnpm run check:desktop-web-execution-policies && pnpm run check:workspace:boundaries && pnpm run check:admin-boundary && pnpm run check:arena-room-origins && pnpm run check:arena-room-presets && pnpm run check:web-package-presets && pnpm run check:encyclopedia-content && pnpm run check:control-styles",
+    "ci:test:other": "pnpm --workspace-concurrency=1 --filter \"./packages/*\" --filter \"./apps/*\" --filter \"!@mahoshojo/desktop\" --filter \"!@mahoshojo/web\" --if-present run test"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "@typescript-eslint/parser": "^8.50.0",
-    "comment-json": "4.2.5",
-    "drizzle-kit": "^0.31.9",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
+    "@types/node": "^26.6.12",
+    "@typescript-eslint/parser": "^8.77.0",
+    "comment-json": "4.6.2",
+    "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.7",
-    "yaml": "2.9.0"
+    "vitest": "^5.1.2",
+    "yaml": "2.9.1"
   }
 }

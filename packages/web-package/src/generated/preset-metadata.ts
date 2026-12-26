@@ -10,5 +10,45 @@ export const PRESET_METADATA: readonly Readonly<{ packageRef: WebPackageRef; tit
     "title": "竞技场新闻",
     "description": "提供新闻样式、素材和互动组件，由 AI 自由创作完整新闻站；可阅读报道、发表评论和体验模拟广告。",
     "downloadUrl": "web-package:builtin/mahoshojo.arena-news@1.0.0"
+  },
+  {
+    "packageRef": {
+      "id": "creator.I_moly",
+      "version": "1.0.4",
+      "digest": "sha256:25d5df1eb88229526c2ed80dad0876bada5c8440f247f656f68276029e45b647"
+    },
+    "title": "恋爱测评",
+    "description": "I_moly 创作：分析角色的相处需求与六维难度，体验动态匹配评分、尊重角色意愿的假设后日谈与绘图提示词。",
+    "downloadUrl": "web-package:builtin/creator.I_moly@1.0.4"
+  },
+  {
+    "packageRef": {
+      "id": "continuance.cx-archive-package",
+      "version": "1.3.3",
+      "digest": "sha256:3705aa32c51dab66df4b1ab3646afca98363cffd02ec0e3d286307c9c6806985"
+    },
+    "title": "存续院收容档案",
+    "description": "冉霖创作：用宣纸档案呈现异常观察、访谈、录像与时间轴，体验权限黑条、虚构认知检查和模块化附录。",
+    "downloadUrl": "web-package:builtin/continuance.cx-archive-package@1.3.3"
+  },
+  {
+    "packageRef": {
+      "id": "creator.I_moly.riichi-replay",
+      "version": "1.0.0",
+      "digest": "sha256:6a7a90fca1dc2e4bab16870588a87546898c0fa03f1ea703d4c95a9e68b734fe"
+    },
+    "title": "魔法少女日麻回放",
+    "description": "邀你的角色凑一桌日麻，回看这一局的摸牌、出牌和桌边闲聊。I_moly 创作。",
+    "downloadUrl": "web-package:builtin/creator.I_moly.riichi-replay@1.0.0"
+  },
+  {
+    "packageRef": {
+      "id": "hei-jin-dawn.zero-protocol",
+      "version": "2.34.1",
+      "digest": "sha256:f21f2566b63a193633a81bac01f34752382dd08686b5945c6c97b5b251a47276"
+    },
+    "title": "黑烬黎明：零号协议",
+    "description": "疫情蔓延，各城接连告急。带领行动组调配人手和物资，决定先支援哪座城。清纯小偶像创作。手机请横屏。",
+    "downloadUrl": "web-package:builtin/hei-jin-dawn.zero-protocol@2.34.1"
   }
 ];

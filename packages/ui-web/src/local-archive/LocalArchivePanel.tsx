@@ -1,3 +1,5 @@
+import { Button } from '../card-library/Button';
+
 import {
   toArchivePreflightView,
   type ArchiveExportProgress,
@@ -69,7 +71,7 @@ export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) 
   // 用户会去检查自己的库，而不是去查存储初始化为什么失败。
   if (model.storageError !== null) {
     return (
-      <Panel title="本地库归档">
+      <Panel title="卡片与 Web 包归档">
         <ErrorNote testId="archive-storage-error" message={`本地库存储不可用：${model.storageError}`} />
         <p className="mt-2 text-sm text-(--app-text-muted)">
           导入与导出都需要读取本机存储。当前无法访问存储，因此没有可导出的内容。
@@ -83,21 +85,22 @@ export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) 
 
   return (
     <div className="flex flex-col gap-4" data-testid="local-archive-panel">
-      <Panel title="导出整库">
+      <Panel title="卡片与 Web 包归档">
         <p className="text-sm text-(--app-text-muted)">
           把本机的数据卡与 Web 包打包成一个归档文件。单个归档上限 {formatBytes(limits.maxArchiveBytes)}。
+          独立图片不在此归档中，请使用图片库的单图导出。
           <br />
           归档<strong>不包含</strong> AI Provider 凭据、账号信息或服务器凭据；换设备后需要重新配置这些。
         </p>
-        <button
+        <Button
           type="button"
           data-testid="archive-export-start"
           disabled={busy}
           onClick={actions.startExport}
-          className="mt-3 min-h-11 rounded-lg border border-(--app-border-strong) bg-(--app-surface-strong) px-4 py-2 text-sm font-medium hover:bg-(--app-surface-90) disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-3 min-h-11 px-4"
         >
-          {model.exporting ? '正在导出…' : '导出整库'}
-        </button>
+          {model.exporting ? '正在导出…' : '导出卡片与 Web 包归档'}
+        </Button>
         {model.exportProgress !== null && <ExportProgress progress={model.exportProgress} />}
         {model.exportError !== null && (
           <ErrorNote testId="archive-export-error" message={model.exportError} />
@@ -114,15 +117,15 @@ export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) 
         <p className="text-sm text-(--app-text-muted)">
           选择一个此前导出的归档文件。会先完整预检并显示摘要与冲突条数，确认后才写入。
         </p>
-        <button
+        <Button
           type="button"
           data-testid="archive-import-pick"
           disabled={busy}
           onClick={actions.pickImportFile}
-          className="mt-3 min-h-11 rounded-lg border border-(--app-border-strong) bg-(--app-surface-strong) px-4 py-2 text-sm font-medium hover:bg-(--app-surface-90) disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-3 min-h-11 px-4"
         >
           {model.inspecting ? '正在预检…' : '选择归档文件'}
-        </button>
+        </Button>
         {model.importError !== null && (
           <ErrorNote testId="archive-import-error" message={model.importError} />
         )}
@@ -154,24 +157,25 @@ export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) 
               已存在的记录不会被覆盖（existing-wins）。导入不会创建 AI Provider，也不会发起网络请求。
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button
+              <Button
                 type="button"
                 data-testid="archive-import-confirm"
                 disabled={busy}
                 onClick={actions.confirmImport}
-                className="min-h-11 rounded-lg bg-(--app-accent) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+                variant="primary"
+                className="min-h-11 px-4"
               >
                 {model.applying ? '正在导入…' : '确认导入'}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 data-testid="archive-import-cancel"
                 disabled={busy}
                 onClick={actions.cancelImport}
-                className="min-h-11 rounded-lg border border-(--app-border-strong) px-4 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-11 px-4"
               >
                 取消
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -198,15 +202,15 @@ export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) 
                 ))}
               </ul>
             )}
-            <button
+            <Button
               type="button"
               data-testid="archive-reset"
               disabled={busy}
               onClick={actions.reset}
-              className="mt-3 min-h-11 rounded-lg border border-(--app-border-strong) px-4 py-2 text-sm"
+              className="mt-3 min-h-11 px-4"
             >
               继续导入另一个归档
-            </button>
+            </Button>
           </div>
         )}
       </Panel>

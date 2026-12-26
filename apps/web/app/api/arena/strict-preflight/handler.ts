@@ -1,3 +1,4 @@
+import { DesktopStrictPreflightRequestSchema, STRICT_PREFLIGHT_MAX_BYTES, STRICT_PREFLIGHT_VERSION } from '@mahoshojo/contracts/arena-strict-preflight';
 import { getRequestUrl } from '@/lib/request-url';
 import type { NextRequest } from 'next/server';
 
@@ -83,11 +84,11 @@ const parseArenaEntityFromCombatant = (value: unknown): ArenaEntity | null => {
   return { entityType: 'data_card', entityId: dataCardId };
 };
 
-const validateStrictPublicDataCards = async (db: AppDrizzleDb, entities: ArenaEntity[]): Promise<
-  { ok: true } | { ok: false; reason: 'strict-not-public' | 'strict-not-approved' | 'strict-not-character' | 'strict-card-missing' }
+const validateStrictPublicDataCards = async (db: AppDrizzleDb, entities: ArenaEntity[], ownerUserId: number | null): Promise<
+  { ok: true } | { ok: false; reason: 'strict-not-public' | 'strict-not-approved' | 'strict-not-character' | 'strict-card-missing' | 'strict-no-owned-combatant' }
 > => {
   const ids = entities.filter((e) => e.entityType === 'data_card').map((e) => e.entityId).filter(Boolean);
-  if (ids.length <= 0) return { ok: true };
+  if (ids.length <= 0) return { ok: false, reason: 'strict-no-owned-combatant' };
   try {
     const rows = await getDataCardMetaCardsByIds(db, ids);
     const byId = new Map<string, (typeof rows)[number]>();
@@ -103,6 +104,10 @@ const validateStrictPublicDataCards = async (db: AppDrizzleDb, entities: ArenaEn
       if (row.type !== 'character') return { ok: false, reason: 'strict-not-character' };
       if (!row.isPublic) return { ok: false, reason: 'strict-not-public' };
       if (row.reviewStatus !== 'approved') return { ok: false, reason: 'strict-not-approved' };
+    }
+
+    if (ownerUserId == null || !ids.some((id) => byId.get(id)?.userId === ownerUserId)) {
+      return { ok: false, reason: 'strict-no-owned-combatant' };
     }
 
     return { ok: true };
@@ -121,7 +126,29 @@ async function handler(req: NextRequest) {
   }
 
   try {
-    const body = (await req.json()) as any;
+    const incoming = (await req.json()) as any;
+    // Legacy Web remains unchanged. Guarded Desktop callers require both an
+    // asserted owner and an explicit server receipt, so old deployments fail closed.
+    const guarded = incoming && typeof incoming === 'object' && Object.prototype.hasOwnProperty.call(incoming, 'expectedUserId');
+    let body = incoming;
+    let expectedUserId: number | null = null;
+    if (guarded) {
+      const { expectedUserId: expected, ...input } = incoming;
+      const parsed = DesktopStrictPreflightRequestSchema.safeParse({ expectedUserId: expected, body: input });
+      if (!parsed.success) return new Response(JSON.stringify({ success: false, error: '严格排位预检参数无效' } satisfies ApiErrorResponse), {
+        status: 400, headers: { 'Content-Type': 'application/json' },
+      });
+      const wire = { ...parsed.data.body, expectedUserId: parsed.data.expectedUserId };
+      if (new TextEncoder().encode(JSON.stringify(wire)).byteLength > STRICT_PREFLIGHT_MAX_BYTES) return new Response(JSON.stringify({ success: false, error: '严格排位预检输入超过传输上限' } satisfies ApiErrorResponse), {
+        status: 413, headers: { 'Content-Type': 'application/json' },
+      });
+      expectedUserId = parsed.data.expectedUserId; body = parsed.data.body;
+    }
+    const user = await createRequestAuthUserResolver(req).getUser();
+    if (guarded && (!user?.id || user.id !== expectedUserId)) return new Response(JSON.stringify({ success: false,
+      error: user?.id ? '预检账号已变化，请重新确认' : '请先登录后再检查严格排位' } satisfies ApiErrorResponse), {
+      status: user?.id ? 409 : 401, headers: { 'Content-Type': 'application/json' },
+    });
     const db = getDrizzleDbFromRuntime();
 
     const battleMode = trimString(body?.battleMode ?? body?.mode);
@@ -154,8 +181,6 @@ async function handler(req: NextRequest) {
     const customProvider = body?.customProvider && typeof body.customProvider === 'object' ? body.customProvider : null;
     const customModelId = trimString(customProvider?.modelId);
 
-    const user = await createRequestAuthUserResolver(req).getUser();
-
     const reasons: string[] = [];
     let range: ApiSuccessResponse['range'] = null;
     let pairUsage: Awaited<ReturnType<typeof getStrictPairUsage>> = null;
@@ -163,7 +188,8 @@ async function handler(req: NextRequest) {
     if (battleMode !== seasonStrictRules.mode) {
       reasons.push(seasonStrictRules.mode === 'classic' ? 'mode-not-classic' : 'mode-not-season');
     }
-    if (!Array.isArray(combatants) || combatants.length !== 2) reasons.push('combatant-count-not-2');
+    const randomMatchPreflight = Array.isArray(combatants) && combatants.length === 1;
+    if (!Array.isArray(combatants) || (combatants.length !== 2 && !randomMatchPreflight)) reasons.push('combatant-count-not-2');
     if (trimString(language) !== 'zh-CN') reasons.push('language-not-zh-cn');
 
     const actualStoryGuidance = normalizeStrictStoryGuidance(userGuidance);
@@ -212,11 +238,19 @@ async function handler(req: NextRequest) {
       reasons.push('has-character-guidance');
     }
 
-    if (Array.isArray(combatants) && combatants.length === 2 && combatants.some((c) => !isRankableCombatant(c))) {
+    if (Array.isArray(combatants) && (combatants.length === 2 || randomMatchPreflight) && combatants.some((c) => !isRankableCombatant(c))) {
       reasons.push('combatants-unrankable');
     }
 
-    if (reasons.length === 0 && Array.isArray(combatants) && combatants.length === 2) {
+    if (reasons.length === 0 && Array.isArray(combatants) && randomMatchPreflight) {
+      const player = parseArenaEntityFromCombatant(combatants[0]);
+      if (!player) reasons.push('combatants-unrankable');
+      else if (!db) reasons.push('strict-check-failed');
+      else {
+        const playerCheck = await validateStrictPublicDataCards(db, [player], user?.id ?? null);
+        if (!playerCheck.ok) reasons.push(playerCheck.reason);
+      }
+    } else if (reasons.length === 0 && Array.isArray(combatants) && combatants.length === 2) {
       const entities = (combatants as unknown[]).map(parseArenaEntityFromCombatant);
       if (entities.some((e) => e == null)) {
         reasons.push('combatants-unrankable');
@@ -224,7 +258,7 @@ async function handler(req: NextRequest) {
         reasons.push('strict-check-failed');
       } else {
         const [a, b] = entities as [ArenaEntity, ArenaEntity];
-        const strictCardOk = await validateStrictPublicDataCards(db, [a, b]);
+        const strictCardOk = await validateStrictPublicDataCards(db, [a, b], user?.id ?? null);
         if (!strictCardOk.ok) {
           reasons.push(strictCardOk.reason);
         } else {
@@ -267,12 +301,22 @@ async function handler(req: NextRequest) {
 
     const shouldConsiderDailyLimit = reasons.length === 0 && typeof user?.id === 'number';
     const dailyUsage = shouldConsiderDailyLimit ? await getStrictDailyUsage(user.id) : null;
+    if (randomMatchPreflight && shouldConsiderDailyLimit && !dailyUsage) reasons.push('strict-check-failed');
     if ((dailyUsage?.exceeded ?? false) === true) {
       reasons.push('daily-limit');
     }
 
+    // Desktop 0.2.0 and cached older Web clients prepare a self-selected pair.
+    // Their reason formatter displays unknown strings verbatim, so return a
+    // readable message in the existing v1 receipt rather than a new code that
+    // those clients cannot translate. They must not be told this pair can score.
+    if (Array.isArray(combatants) && combatants.length === 2) {
+      reasons.push('严格排位已改为随机匹配，请更新桌面客户端或刷新网页后使用。');
+    }
+
     const response: ApiSuccessResponse = {
       success: true,
+      ...(guarded ? { preflightVersion: STRICT_PREFLIGHT_VERSION, viewerUserId: user!.id } : {}),
       willCount: reasons.length === 0,
       reasons,
       range,

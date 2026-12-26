@@ -1,6 +1,6 @@
 {
   "name": "@mahoshojo/desktop",
-  "version": "0.0.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,32 +14,39 @@
     "dev:tauri": "tauri dev",
     "build:tauri": "tauri build",
     "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
-    "generate:content": "node ../../scripts/generate-encyclopedia-content.mjs --target desktop"
+    "generate:content": "node ../../scripts/generate-encyclopedia-content.mjs --target desktop && pnpm run generate:notices",
+    "generate:notices": "node ../../scripts/generate-desktop-notices.mjs",
+    "generate:notices:rust": "node ../../scripts/generate-desktop-notices.mjs --rust"
   },
   "dependencies": {
-    "@mahoshojo/domain": "workspace:*",
     "@mahoshojo/ai-core": "workspace:*",
     "@mahoshojo/ai-direct": "workspace:*",
     "@mahoshojo/contracts": "workspace:*",
+    "@mahoshojo/domain": "workspace:*",
+    "@mahoshojo/hosted-api": "workspace:*",
     "@mahoshojo/local-library": "workspace:*",
+    "@mahoshojo/multiplayer-core": "workspace:*",
     "@mahoshojo/ui-web": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
-    "@tanstack/react-router": "1.170.41",
-    "@tauri-apps/api": "^2.12.0",
-    "react": "^19.2.1",
-    "react-dom": "^19.2.1"
+    "@tanstack/react-router": "1.172.1",
+    "@tauri-apps/api": "^2.13.0",
+    "lucide-react": "1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
-    "@tauri-apps/cli": "^2.12.0",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "@typescript-eslint/eslint-plugin": "^8.50.0",
-    "@typescript-eslint/parser": "^8.50.0",
-    "eslint": "^9",
-    "tailwindcss": "^4",
+    "@mahoshojo/hosted-runtime": "workspace:*",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5",
-    "vite": "^8.0.16",
-    "vitest": "^4.1.7"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   }
 }

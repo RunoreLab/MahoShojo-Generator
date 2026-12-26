@@ -8,6 +8,7 @@ export { maskApiKeyForDisplay } from './mask-api-key';
 export {
   AI_PROVIDER_SYNC_EVENT,
   type AiChannelAvailabilityEntry,
+  type AiProviderSelectAction,
   type AiProviderSelectOption,
   type AiProviderStoragePort,
   type AiProviderSyncDetail,
@@ -54,6 +55,11 @@ export {
 } from './ai-provider-selector-view';
 
 export {
+  AiProviderSelectorForm,
+  type AiProviderSelectorFormProps,
+} from './selector-form';
+
+export {
   AiExecutionLocationField,
   resolveAiExecutionLocation,
   type AiExecutionLocation,
@@ -67,3 +73,5 @@ export {
   AI_DIRECT_UNSUPPORTED_REASON_TEXT,
   describeAiDirectUnsupportedReason,
 } from './direct-support';
+
+export { AiProviderModelIdInput } from './model-id-input';

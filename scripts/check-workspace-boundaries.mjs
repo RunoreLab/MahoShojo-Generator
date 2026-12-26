@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import parser from '@typescript-eslint/parser';
@@ -158,6 +159,14 @@ const CORE_GENERATED_PUBLIC_PATHS = Object.freeze({
   web: new Set(['flowers.json', 'questionnaires/presets/magical-girl-default.json']),
   desktop: new Set(['questionnaires/presets/magical-girl-default.json']),
 });
+
+/**
+ * 生成器以 exclusive 模式整目录维护的 public 子树，以及非 manifest 的生成根文件。
+ * 与 `generatedPublicPaths`（import 边界用的文件级清单）不同，这里要覆盖到目录本身——
+ * Git 护栏按路径前缀判定。
+ */
+export const GENERATED_PUBLIC_DIRECTORIES = Object.freeze(['encyclopedia', 'questionnaires/presets', 'presets', 'scenario-presets']);
+export const GENERATED_PUBLIC_ROOT_FILES = Object.freeze(['languages.json', 'announcements.json']);
 
 /**
  * @typedef {'apps' | 'packages'} WorkspaceKind
@@ -682,7 +691,7 @@ function isContractsSourceFile(unit, sourceFile) {
   return true;
 }
 
-function generatedPublicPaths(rootDirectory) {
+export function generatedPublicPaths(rootDirectory) {
   const pathsByApp = new Map(Object.entries(CORE_GENERATED_PUBLIC_PATHS).map(([app, paths]) => [app, new Set(paths)]));
   const syncManifest = readManifest(path.join(rootDirectory, 'content', 'sync-manifest.json'));
   const sharedBrand = Array.isArray(syncManifest?.brand?.shared) ? syncManifest.brand.shared : [];
@@ -693,6 +702,120 @@ function generatedPublicPaths(rootDirectory) {
   }
   for (const name of webBrand) pathsByApp.get('web')?.add(name);
   return pathsByApp;
+}
+
+/**
+ * MONO-006 的 fs 侧：生成物在干净检出上不存在，`readFileSync`、`new URL`、`path.join`
+ * 之类的文件读取必须和静态 import 一样改走 `content/` 权威源。
+ *
+ * 规则拦截**字符串字面量**形态、指向生成物清单的 public 路径，覆盖真实写法：
+ * - `apps/<app>/public/<生成物>`（仓库根相对）；
+ * - `public/<生成物>`、`./public/<生成物>`（app 工作目录相对，如 `resolve(process.cwd(), …)`）。
+ *
+ * 刻意不拦截：
+ * - `../public/…`、`@/public/…`：import specifier 形态，由 GENERATED-PUBLIC-IMPORT 管；
+ * - `/questionnaires/…` 等无前缀路径：是运行时 URL 而非 fs 路径；
+ * - `path.join('apps', 'web', 'public', …)` 分段拼装：生成器自身需要这种写法，
+ *   动态逃逸面由 scripts/test-without-generated-public.mjs 的屏蔽运行兜底。
+ */
+const PUBLIC_FS_PATH_PATTERN = /^(?:apps\/(web|desktop)\/)?(?:\.\/)?public\/(.+)$/;
+const QUOTED_LITERAL_PATTERN = /(['"`])((?:(?!\1)[^\\\n]|\\.)*)\1/g;
+
+/**
+ * @param {Map<string, Set<string>>} pathsByApp
+ * @returns {(appName: string | undefined, relativePath: string) => boolean}
+ */
+function generatedFsPathMatcher(pathsByApp) {
+  const scopes = new Map(
+    [...pathsByApp].map(([app, names]) => [app, new Set([...GENERATED_PUBLIC_ROOT_FILES, ...names])]),
+  );
+  return (appName, relativePath) => {
+    const fileSets = appName ? [scopes.get(appName)] : [...scopes.values()];
+    return fileSets.some((set) => set?.has(relativePath))
+      || GENERATED_PUBLIC_DIRECTORIES.some((dir) => relativePath === dir || relativePath.startsWith(`${dir}/`));
+  };
+}
+
+/**
+ * 在剥除注释后的源码里扫字面量形态、命中生成物清单的 public fs 路径。
+ * 块注释替换时保留换行，避免命中行的行号漂移。
+ *
+ * @param {string} source
+ * @param {(appName: string | undefined, relativePath: string) => boolean} matchesGenerated
+ * @returns {Array<{ path: string, line: number }>}
+ */
+function findGeneratedPublicFsReads(source, matchesGenerated) {
+  const uncommented = source
+    .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
+    .replace(/(^|[^:'"\/])\/\/[^\n]*/g, '$1');
+  const hits = [];
+  for (const match of uncommented.matchAll(QUOTED_LITERAL_PATTERN)) {
+    const fsPath = PUBLIC_FS_PATH_PATTERN.exec(match[2]);
+    if (!fsPath || !matchesGenerated(fsPath[1], fsPath[2])) continue;
+    hits.push({ path: match[2], line: uncommented.slice(0, match.index).split('\n').length });
+  }
+  return hits;
+}
+
+/**
+ * 生成物必须满足两条 Git 不变量：被 .gitignore 覆盖、且未留在索引里。
+ *
+ * `content/` 是权威源，`apps/<a>/public/` 副本由内容生成器在 dev/build 时重写。
+ * tracked 副本允许「改了 content/ 但旧副本仍被提交、或直接改副本」的双源漂移；
+ * 而 gitignore 对**已经 tracked** 的文件不生效——所以两条要分别用
+ * `git check-ignore`（规则覆盖）与 `git ls-files`（索引残留）验证。
+ *
+ * 检查的根目录必须是 git worktree 根：fixture/临时根（`git rev-parse --show-toplevel`
+ * 返回的是外层仓库或不成立）整组跳过，避免把宿主仓库的状态误记到 fixture 上。
+ *
+ * @param {string} rootDirectory
+ * @param {Map<string, Set<string>>} pathsByApp
+ * @returns {BoundaryViolation[]}
+ */
+function checkGeneratedPublicGitState(rootDirectory, pathsByApp) {
+  let gitRoot;
+  try {
+    gitRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: rootDirectory,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return [];
+  }
+  if (!gitRoot || path.resolve(gitRoot) !== rootDirectory) return [];
+
+  const violations = [];
+  const git = (args) => spawnSync('git', args, { cwd: rootDirectory, encoding: 'utf8' });
+  for (const [app, names] of pathsByApp) {
+    const entries = [
+      ...GENERATED_PUBLIC_DIRECTORIES.map((directory) => ({ path: directory, directory: true })),
+      ...GENERATED_PUBLIC_ROOT_FILES.map((file) => ({ path: file, directory: false })),
+      ...[...names].map((file) => ({ path: file, directory: false })),
+    ];
+    for (const entry of entries) {
+      const relativeTarget = `apps/${app}/public/${entry.path}`;
+      const ignoreProbe = entry.directory ? `${relativeTarget}/` : relativeTarget;
+      if (git(['check-ignore', '-q', '--', ignoreProbe]).status !== 0) {
+        violations.push({
+          rule: 'MONO-006-GENERATED-PUBLIC-IGNORE',
+          file: relativeTarget,
+          module: '<gitignore>',
+          message: 'generated public path lacks a .gitignore rule; generated copies must be ignored and recreated by the content generator',
+        });
+        continue;
+      }
+      if (git(['ls-files', '--', relativeTarget]).stdout.trim().length > 0) {
+        violations.push({
+          rule: 'MONO-006-GENERATED-PUBLIC-TRACKED',
+          file: relativeTarget,
+          module: '<git-index>',
+          message: 'generated public copy is still git-tracked; remove it from the index (the canonical source lives under content/)',
+        });
+      }
+    }
+  }
+  return violations;
 }
 
 function resolveLocalImportTarget(rootDirectory, sourceFile, moduleSpecifier, apps) {
@@ -722,7 +845,20 @@ function generatorOwnedPublicImport(rootDirectory, sourceFile, moduleSpecifier, 
   if (relativeTarget.split('/')[0] !== 'apps' || publicDirectory !== 'public') return null;
 
   const publicPath = publicPathParts.join('/');
-  if (publicPath === 'encyclopedia' || publicPath.startsWith('encyclopedia/')) return publicPath;
+  // 生成器持有的内容分三层，import 拦截必须覆盖全部三层而不只是文件级清单：
+  // GENERATED_PUBLIC_ROOT_FILES（languages.json/announcements.json 等共享根 JSON）、
+  // GENERATED_PUBLIC_DIRECTORIES（encyclopedia/、questionnaires/presets/ 等整目录）、
+  // 以及 pathsByApp 里按 app 登记的散文件（flowers.json、品牌资源）。只查文件级会漏掉
+  // `public/questionnaires/presets/canshou-default.json` 这类"后迁入 content/ 的预设"——
+  // 生成物在测试/lint 流程里并不存在，import 它会在干净检出上解析失败。
+  if (GENERATED_PUBLIC_ROOT_FILES.includes(publicPath)) return publicPath;
+  if (
+    GENERATED_PUBLIC_DIRECTORIES.some(
+      (directory) => publicPath === directory || publicPath.startsWith(`${directory}/`),
+    )
+  ) {
+    return publicPath;
+  }
   return pathsByApp.get(appName)?.has(publicPath) ? publicPath : null;
 }
 
@@ -750,7 +886,7 @@ export function checkWorkspaceBoundaries(rootDirectory = process.cwd()) {
   const units = [...apps, ...packages];
   const rootAliases = readManifest(path.join(normalizedRoot, 'tsconfig.json'))?.compilerOptions?.paths;
   const generatedPublicPathMap = generatedPublicPaths(normalizedRoot);
-  const violations = [];
+  const violations = checkGeneratedPublicGitState(normalizedRoot, generatedPublicPathMap);
   for (const unit of units) {
     if (!unit.manifest || !unit.packageJsonPath) continue;
     const scripts = unit.manifest.scripts;
@@ -778,7 +914,8 @@ export function checkWorkspaceBoundaries(rootDirectory = process.cwd()) {
     }
   }
 
-  for (const sourceFile of collectRootToolingSourceFiles(normalizedRoot)) {
+  const rootToolingSourceFiles = collectRootToolingSourceFiles(normalizedRoot);
+  for (const sourceFile of rootToolingSourceFiles) {
     let imports;
     try {
       ({ imports } = collectSourceDependencies(readFileSync(sourceFile, 'utf8'), sourceFile));
@@ -1029,6 +1166,26 @@ export function checkWorkspaceBoundaries(rootDirectory = process.cwd()) {
           );
         }
       }
+    }
+  }
+
+  // fs 侧生成物读取：静态 import 规则管不到 readFileSync 这类调用，对测试/工具里
+  // 的字面量 public 路径做统一扫描（单元源码与根工具文件同一集合）。
+  const matchesGeneratedFsPath = generatedFsPathMatcher(generatedPublicPathMap);
+  const fsScannedFiles = new Set(rootToolingSourceFiles);
+  for (const unit of units) {
+    for (const sourceFile of unit.sourceFiles) fsScannedFiles.add(sourceFile);
+  }
+  for (const sourceFile of fsScannedFiles) {
+    for (const hit of findGeneratedPublicFsReads(readFileSync(sourceFile, 'utf8'), matchesGeneratedFsPath)) {
+      addViolation(
+        violations,
+        'MONO-006-GENERATED-PUBLIC-READ',
+        sourceFile,
+        hit.path,
+        'generator-owned public copies do not exist on a clean checkout; read the authority under content/ instead',
+        hit.line,
+      );
     }
   }
 

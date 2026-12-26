@@ -10,8 +10,8 @@
     "dev": "node scripts/generate-route-manifest.mjs && tsx watch src/index.ts",
     "start": "node dist/index.mjs",
     "test": "vitest run --config vitest.config.ts",
-    "lint": "eslint src tests scripts/room-verifier-safety.ts scripts/room-verifier-membership.ts scripts/room-generation-verifier-materializer.ts scripts/verify-room-redis.ts scripts/verify-room-generation-redis.ts scripts/verify-room-generation-process-recovery.ts scripts/verify-room-hardening-faults.ts scripts/verify-room-hardening-load.ts --config eslint.config.mjs",
-    "build": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.room-verifier.json",
+    "lint": "eslint src tests scripts/room-verifier-safety.ts scripts/room-verifier-membership.ts scripts/room-generation-verifier-materializer.ts scripts/verify-room-redis.ts scripts/verify-room-generation-redis.ts scripts/verify-room-generation-process-recovery.ts scripts/verify-room-hardening-faults.ts scripts/verify-room-hardening-load.ts scripts/desktop-room-acceptance-mock.ts scripts/desktop-room-acceptance-generation.ts scripts/desktop-room-acceptance-start.ts scripts/benchmark-generation-replay-local.ts scripts/verify-generation-replay-local.ts scripts/verify-room-starting-cancel-local.ts --config eslint.config.mjs",
+    "build": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.room-verifier.json && tsc --noEmit -p tsconfig.room-acceptance.json",
     "build:bundle": "node scripts/generate-route-manifest.mjs && node scripts/build.mjs",
     "routes": "node scripts/generate-route-manifest.mjs",
     "verify:runtime": "node scripts/verify-runtime.mjs",
@@ -22,10 +22,14 @@
     "verify:room-hardening-faults": "tsx scripts/verify-room-hardening-faults.ts",
     "verify:room-hardening-load": "node --import tsx scripts/verify-room-hardening-load.ts",
     "verify:hosted-dr:redis": "tsx scripts/verify-hosted-dr-redis.ts",
-    "deploy:prepare": "node scripts/generate-route-manifest.mjs && node scripts/build.mjs"
+    "deploy:prepare": "node scripts/generate-route-manifest.mjs && node scripts/build.mjs",
+    "acceptance:desktop-room": "tsx scripts/desktop-room-acceptance-mock.ts",
+    "benchmark:replay-local": "node --import tsx scripts/benchmark-generation-replay-local.ts",
+    "verify:replay-local": "node --import tsx scripts/verify-generation-replay-local.ts",
+    "verify:room-starting-cancel-local": "node --import tsx scripts/verify-room-starting-cancel-local.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^2.1.1",
+    "@hono/node-server": "^2.2.0",
     "@mahoshojo/contracts": "workspace:*",
     "@mahoshojo/domain": "workspace:*",
     "@mahoshojo/hosted-api": "workspace:*",
@@ -33,18 +37,18 @@
     "@mahoshojo/multiplayer-core": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
     "dotenv": "^17.4.2",
-    "hono": "^4.13.3",
-    "redis": "^6.2.1",
-    "ws": "^8.21.3"
+    "hono": "^5.0.5",
+    "redis": "^6.4.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
-    "@types/node": "^20",
+    "@types/node": "^26.6.12",
     "@types/ws": "^8.18.1",
-    "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
-    "tsx": "^4.21.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "tsx": "^4.23.16",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^5.1.2"
   }
 }

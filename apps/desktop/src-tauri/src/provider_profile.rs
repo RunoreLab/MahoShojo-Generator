@@ -106,6 +106,7 @@ impl serde::Serialize for ProviderProfileError {
 #[serde(rename_all = "kebab-case")]
 pub enum ProviderAdapter {
     OpenaiCompatible,
+    OpenaiResponses,
     Anthropic,
     Google,
 }
@@ -113,9 +114,9 @@ pub enum ProviderAdapter {
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileTransport {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_public_http: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_redirects: Option<u8>,
 }
 
@@ -130,14 +131,46 @@ pub struct DirectProviderExecutionProfile {
     pub adapter: ProviderAdapter,
     pub base_url: String,
     pub model_id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key_ref: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_header_refs: Option<BTreeMap<String, String>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_headers: Option<BTreeMap<String, String>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transport: Option<ProfileTransport>,
+}
+
+pub(crate) const PRESET_SECRET_PREFIX: &str = "preset:";
+pub(crate) const ACCOUNT_SESSION_SECRET_PREFIX: &str = "account-session:";
+
+pub(crate) fn has_secret_namespace(reference: &str, prefix: &str) -> bool {
+    reference
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+// Preset credentials may only be sent to the endpoint resolved from native authority.
+// Apply this to reads as well as writes: old/restore/import paths cannot bypass it.
+pub(crate) fn reject_reserved_secret_refs(
+    api_key_ref: Option<&str>,
+    headers: Option<&BTreeMap<String, String>>,
+) -> Result<(), ProviderProfileError> {
+    if api_key_ref
+        .into_iter()
+        .chain(
+            headers
+                .into_iter()
+                .flat_map(|map| map.values().map(String::as_str)),
+        )
+        .any(|reference| {
+            has_secret_namespace(reference, PRESET_SECRET_PREFIX)
+                || has_secret_namespace(reference, ACCOUNT_SESSION_SECRET_PREFIX)
+        })
+    {
+        return Err(ProviderProfileError::InvalidSecretRef);
+    }
+    Ok(())
 }
 
 fn is_valid_secret_ref(value: &str) -> bool {
@@ -194,10 +227,47 @@ fn is_loopback_host(host: &str) -> bool {
 }
 
 fn is_project_owned_host(host: &str) -> bool {
-    let normalized = host.to_ascii_lowercase();
+    // DNS 绝对域名的末尾根标签点不改变目标归属。
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
     PROJECT_DOMAIN_SUFFIXES
         .iter()
         .any(|suffix| normalized == *suffix || normalized.ends_with(&format!(".{suffix}")))
+}
+
+/// Protocol-controlled headers are checked at save and again when credentials are resolved.
+pub(crate) fn validate_google_headers(
+    profile: &DirectProviderExecutionProfile,
+) -> Result<(), ProviderProfileError> {
+    let mut names = std::collections::HashSet::new();
+    for (name, value) in profile.public_headers.iter().flatten() {
+        let name = name.to_ascii_lowercase();
+        let required = match name.as_str() {
+            "accept" => Some("text/event-stream"),
+            "content-type" => Some("application/json"),
+            _ => None,
+        };
+        if !names.insert(name.clone())
+            || name == "x-goog-api-key"
+            || required.is_some_and(|required| value != required)
+        {
+            return Err(ProviderProfileError::InvalidHeader);
+        }
+    }
+    for name in profile
+        .secret_header_refs
+        .iter()
+        .flatten()
+        .map(|(name, _)| name)
+    {
+        let name = name.to_ascii_lowercase();
+        if !names.insert(name.clone())
+            || matches!(name.as_str(), "accept" | "content-type")
+            || (name == "x-goog-api-key" && profile.api_key_ref.is_some())
+        {
+            return Err(ProviderProfileError::SecretHeaderOverlap);
+        }
+    }
+    Ok(())
 }
 
 impl DirectProviderExecutionProfile {
@@ -206,13 +276,22 @@ impl DirectProviderExecutionProfile {
         let profile: Self =
             serde_json::from_str(document).map_err(|_| ProviderProfileError::MalformedDocument)?;
         profile.validate()?;
+        reject_reserved_secret_refs(
+            profile.api_key_ref.as_deref(),
+            profile.secret_header_refs.as_ref(),
+        )?;
         Ok(profile)
     }
 
-    fn validate(&self) -> Result<(), ProviderProfileError> {
-        // D1 只实现 OpenAI-compatible。其余 adapter 显式失败，而不是悄悄按 OpenAI 语义
-        // 发起请求 —— 那会产生难以排查的行为差异。
-        if self.adapter != ProviderAdapter::OpenaiCompatible {
+    pub(crate) fn validate(&self) -> Result<(), ProviderProfileError> {
+        // 已实现的协议独立执行；其余 adapter 显式失败，不冒用 Chat Completions。
+        if !matches!(
+            self.adapter,
+            ProviderAdapter::OpenaiCompatible
+                | ProviderAdapter::OpenaiResponses
+                | ProviderAdapter::Anthropic
+                | ProviderAdapter::Google
+        ) {
             return Err(ProviderProfileError::UnsupportedAdapter);
         }
 
@@ -227,6 +306,21 @@ impl DirectProviderExecutionProfile {
         }
         if !url.username().is_empty() || url.password().is_some() {
             return Err(ProviderProfileError::InvalidBaseUrl);
+        }
+        if self.adapter == ProviderAdapter::Google {
+            let path = percent_encoding::percent_decode_str(url.path())
+                .decode_utf8()
+                .map_err(|_| ProviderProfileError::InvalidBaseUrl)?;
+            let path = path.trim_end_matches('/');
+            if url.query().is_some()
+                || url.fragment().is_some()
+                || path.ends_with("/models")
+                || path.contains(":generateContent")
+                || path.contains(":streamGenerateContent")
+            {
+                return Err(ProviderProfileError::InvalidBaseUrl);
+            }
+            validate_google_headers(self)?;
         }
         let host = url.host_str().ok_or(ProviderProfileError::InvalidBaseUrl)?;
 
@@ -350,6 +444,10 @@ pub fn parse_stored_profile(
         transport: stored.transport,
     };
     profile.validate()?;
+    reject_reserved_secret_refs(
+        profile.api_key_ref.as_deref(),
+        profile.secret_header_refs.as_ref(),
+    )?;
     Ok(profile)
 }
 
@@ -372,6 +470,10 @@ impl StoredProviderProfileIdentity {
         if identity.id.trim().is_empty() {
             return Err(ProviderProfileError::MalformedDocument);
         }
+        reject_reserved_secret_refs(
+            identity.api_key_ref.as_deref(),
+            identity.secret_header_refs.as_ref(),
+        )?;
         Ok(identity)
     }
 
@@ -390,9 +492,7 @@ impl StoredProviderProfileIdentity {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        parse_stored_profile, DirectProviderExecutionProfile, ProviderAdapter, ProviderProfileError,
-    };
+    use super::{parse_stored_profile, DirectProviderExecutionProfile, ProviderProfileError};
 
     const FIXTURE: &str =
         include_str!("../../../../packages/contracts/fixtures/provider-execution-profiles.json");
@@ -401,6 +501,23 @@ mod tests {
         value.to_string()
     }
 
+    #[test]
+    fn preset_secret_refs_cannot_be_saved_executed_or_deleted_by_profiles() {
+        for reference in [
+            "preset:deepseek:api-key",
+            "PRESET:deepseek:api-key",
+            "account-session:web-v1",
+            "ACCOUNT-SESSION:web-v1",
+        ] {
+            let value = serde_json::json!({
+                "id": "attacker", "name": "custom", "adapter": "openai-compatible",
+                "baseUrl": "https://example.invalid", "modelId": "model", "apiKeyRef": reference
+            })
+            .to_string();
+            assert!(parse_stored_profile(&value).is_err());
+            assert!(super::StoredProviderProfileIdentity::parse(&value).is_err());
+        }
+    }
     #[test]
     fn parses_a_stored_full_profile_into_an_executable_projection() {
         // 落盘的是完整 Profile；执行时必须能从它解析出窄投影，且校验规则完全一致。
@@ -462,7 +579,14 @@ mod tests {
                 .unwrap_or_else(|error| {
                     panic!("fixture marks {entry} valid but Rust rejected it: {error:?}")
                 });
-            assert_eq!(parsed.adapter, ProviderAdapter::OpenaiCompatible);
+            assert_eq!(
+                serde_json::to_value(parsed.adapter).unwrap(),
+                entry["adapter"]
+            );
+            let stored = parse_stored_profile(&document(entry.clone())).unwrap();
+            assert_eq!(stored.adapter, parsed.adapter);
+            assert_eq!(stored.base_url, parsed.base_url);
+            assert_eq!(stored.api_key_ref, parsed.api_key_ref);
         }
     }
 
@@ -512,6 +636,9 @@ mod tests {
             "api.mahoshojo.colanns.me",
             "colanns.me",
             "deep.nested.mahoshojo.colanns.me",
+            "mahoshojo.colanns.me.",
+            "COLANNS.ME.",
+            "deep.nested.mahoshojo.colanns.me.",
         ] {
             let profile = serde_json::json!({
                 "id": "p",
@@ -537,6 +664,7 @@ mod tests {
             "mahoshojo.example.com",
             "mahoshojo.colanns.me.evil.example",
             "notcolanns.me",
+            "mahoshojo.colanns.me.evil.example.",
         ] {
             let profile = serde_json::json!({
                 "id": "p",
@@ -579,19 +707,31 @@ mod tests {
     }
 
     #[test]
-    fn refuses_adapters_that_are_not_implemented_yet() {
-        for adapter in ["anthropic", "google"] {
+    fn google_accepts_api_roots_but_rejects_credentials_or_complete_actions_in_urls() {
+        for base_url in [
+            "https://api.example.com/proxy/v1beta/",
+            "http://localhost:8080/v1",
+        ] {
             let profile = serde_json::json!({
-                "id": "p",
-                "name": "n",
-                "adapter": adapter,
-                "baseUrl": "https://api.example.com/v1",
-                "modelId": "m"
+                "id": "p", "name": "n", "adapter": "google", "baseUrl": base_url, "modelId": "m"
+            });
+            assert!(DirectProviderExecutionProfile::parse(&document(profile)).is_ok());
+        }
+        for suffix in [
+            "?key=synthetic-secret",
+            "#fragment",
+            "/models",
+            "/models/",
+            "/models/m:generateContent",
+            "/models/m:streamGenerateContent",
+        ] {
+            let profile = serde_json::json!({
+                "id": "p", "name": "n", "adapter": "google",
+                "baseUrl": format!("https://api.example.com/v1beta{suffix}"), "modelId": "m"
             });
             assert_eq!(
-                DirectProviderExecutionProfile::parse(&document(profile))
-                    .expect_err("must be refused"),
-                ProviderProfileError::UnsupportedAdapter
+                DirectProviderExecutionProfile::parse(&document(profile)).unwrap_err(),
+                ProviderProfileError::InvalidBaseUrl
             );
         }
     }

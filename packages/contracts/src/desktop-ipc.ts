@@ -1,8 +1,24 @@
 import { z } from './zod';
+import { LocalImageIdSchema } from './local-image-assets';
 
+import { AnnouncementListSchema } from './announcements';
+import { OnlineDataCardTypeSchema } from './data-cards';
+import {
+  DESKTOP_PUBLIC_CACHE_MAX_BUDGET_BYTES,
+  DESKTOP_PUBLIC_CACHE_MIN_BUDGET_BYTES,
+  isDesktopZoomPercent,
+} from './desktop-config';
 import { MAX_SECRET_REF_LENGTH, SECRET_REF_PATTERN, SecretRefSchema, isSecretRef } from './secret-ref';
 import { WebPackageMediaTypeSchema, WebPackagePathSchema } from './web-package';
 import { utf8ByteLimitedStringSchema } from './wire-size';
+
+/** 固定主窗口的显示操作，不接受 window/webview label 或其他目标。 */
+export const DesktopMainWindowZoomRequestSchema = z.object({
+  zoomPercent: z.number().int().refine(isDesktopZoomPercent),
+}).strict();
+export type DesktopMainWindowZoomRequest = z.infer<typeof DesktopMainWindowZoomRequestSchema>;
+export const DesktopMainWindowZoomResponseSchema = DesktopMainWindowZoomRequestSchema;
+export type DesktopMainWindowZoomResponse = z.infer<typeof DesktopMainWindowZoomResponseSchema>;
 
 /** Native backup 的标识只能选择本机备份，不能充当路径。新增契约不改变 portable archive。 */
 export const DesktopBackupIdSchema = z.string().max(128).regex(
@@ -236,6 +252,16 @@ export const DesktopListLocalCardsResponseSchema = z
 export type DesktopListLocalCardsResponse = z.infer<typeof DesktopListLocalCardsResponseSchema>;
 
 /**
+ * 维护窗口冲突的统一错误码字面量。
+ *
+ * 它在多个 schema（store / backup / restore）里是同一个枚举值；native 的
+ * `MaintenanceRejection::MaintenanceBusy` 与各渲染层桥接的「可重试」判定共用这一个
+ * 字面量——需要与错误 code 比较时用常量而不是再写一遍裸字符串（schema 枚举列表
+ * 保持字面量写法，契约文本必须直接可读）。
+ */
+export const DESKTOP_MAINTENANCE_BUSY_CODE = 'maintenance-busy';
+
+/**
  * 本地库失败的公开投影。
  *
  * 与 secret 的错误投影同规则：`message` 是固定文案，**MUST NOT** 回显用户数据或 SQLite /
@@ -452,6 +478,12 @@ export type DesktopListWebPackagesResponse = z.infer<typeof DesktopListWebPackag
 
 /** 审计的一个发现。`kind` 是桶，`digest` / `packageId` 是定位信息。 */
 export const DesktopLocalLibraryAuditFindingSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('image-record-without-reference'), imageId: LocalImageIdSchema }).strict(),
+  // Invalid rows can contain even an empty ID; diagnostics must remain readable in that case.
+  z.object({ kind: z.literal('image-record-invalid'), imageId: z.string() }).strict(),
+  z.object({ kind: z.literal('image-reference-file-missing'), imageId: LocalImageIdSchema, digest: DesktopLocalCardDigestSchema }).strict(),
+  z.object({ kind: z.literal('image-reference-bytes-mismatch'), imageId: LocalImageIdSchema, digest: DesktopLocalCardDigestSchema,
+    expectedByteLength: z.number().int().nonnegative(), actualByteLength: z.number().int().nonnegative(), lengthMatches: z.boolean() }).strict(),
   z
     .object({
       kind: z.literal('reference-file-missing'),
@@ -512,6 +544,10 @@ export type DesktopLocalLibraryAuditFinding = z.infer<
 
 /** 审计的桶标识。UI 按它分组统计。 */
 export const DESKTOP_LOCAL_LIBRARY_AUDIT_KINDS = [
+  'image-record-without-reference',
+  'image-record-invalid',
+  'image-reference-file-missing',
+  'image-reference-bytes-mismatch',
   'reference-file-missing',
   'reference-bytes-mismatch',
   'unreferenced-metadata',
@@ -531,6 +567,10 @@ export type DesktopLocalLibraryAuditKind = (typeof DESKTOP_LOCAL_LIBRARY_AUDIT_K
  * "包打不开"）。单独把它算作损坏会让同一件事被报告两次。
  */
 export const DESKTOP_LOCAL_LIBRARY_AUDIT_DAMAGE_KINDS = [
+  'image-record-without-reference',
+  'image-record-invalid',
+  'image-reference-file-missing',
+  'image-reference-bytes-mismatch',
   'reference-file-missing',
   'reference-bytes-mismatch',
   'record-without-reference',
@@ -547,6 +587,7 @@ export const DesktopLocalLibraryAuditReportSchema = z
     referencedBlobCount: z.number().int().nonnegative(),
     blobMetadataCount: z.number().int().nonnegative(),
     webPackageCount: z.number().int().nonnegative(),
+    imageAssetCount: z.number().int().nonnegative(),
   })
   .strict();
 export type DesktopLocalLibraryAuditReport = z.infer<
@@ -800,8 +841,14 @@ export const DesktopWebPackageInstanceFileSchema = z
   .strict();
 export type DesktopWebPackageInstanceFile = z.infer<typeof DesktopWebPackageInstanceFileSchema>;
 
+/** 只选择既定 Web 执行策略；不得由 renderer 提供 CSP 或任意联网权限。 */
+export const DesktopWebContentKindSchema = z.enum(['free-html', 'web-package']);
+export type DesktopWebContentKind = z.infer<typeof DesktopWebContentKindSchema>;
+
 export const DesktopBeginWebPackageInstanceRequestSchema = z
   .object({
+    /** begin 时冻结；缺省由 native 按 web-package 解释，保留旧请求的 wire 形状。 */
+    contentKind: DesktopWebContentKindSchema.optional(),
     /** 渲染入口。必须是文件表中的一个 `text/html` 文件。 */
     entry: WebPackagePathSchema,
     /** 窗口标题（通常取 `manifest.name`）。由渲染层提供，native 只按长度截断式校验。 */
@@ -855,6 +902,7 @@ export type DesktopAppendWebPackageResourceResponse = z.infer<
   typeof DesktopAppendWebPackageResourceResponseSchema
 >;
 
+/** 只打开已登记实例；不得覆盖 begin 时冻结的 contentKind 或执行策略。 */
 export const DesktopOpenWebPackageInstanceRequestSchema = z
   .object({ instanceId: DesktopWebPackageInstanceIdSchema })
   .strict();
@@ -869,6 +917,18 @@ export const DesktopOpenWebPackageInstanceResponseSchema = z
 export type DesktopOpenWebPackageInstanceResponse = z.infer<
   typeof DesktopOpenWebPackageInstanceResponseSchema
 >;
+
+/** Trusted main UI only; never accepts a window label, navigation URL or script. */
+export const DesktopControlWebPackageInstanceRequestSchema = z.discriminatedUnion('action', [
+  z.object({ instanceId: DesktopWebPackageInstanceIdSchema, action: z.enum(['status', 'focus', 'reload', 'close']) }).strict(),
+  z.object({ instanceId: DesktopWebPackageInstanceIdSchema, action: z.literal('set-fullscreen'), fullscreen: z.boolean() }).strict(),
+]);
+export type DesktopControlWebPackageInstanceRequest = z.infer<typeof DesktopControlWebPackageInstanceRequestSchema>;
+export const DesktopControlWebPackageInstanceResponseSchema = z.discriminatedUnion('status', [
+  z.object({ instanceId: DesktopWebPackageInstanceIdSchema, status: z.literal('open'), fullscreen: z.boolean() }).strict(),
+  z.object({ instanceId: DesktopWebPackageInstanceIdSchema, status: z.literal('closed') }).strict(),
+]);
+export type DesktopControlWebPackageInstanceResponse = z.infer<typeof DesktopControlWebPackageInstanceResponseSchema>;
 
 /**
  * webpkg 会话失败的公开投影。与 `export-*` 同规则：`webpkg-instance-stale` 意味着
@@ -901,3 +961,422 @@ export const DesktopWebPackageInstanceErrorSchema = z
 export type DesktopWebPackageInstanceError = z.infer<
   typeof DesktopWebPackageInstanceErrorSchema
 >;
+
+/* ── 受控外链（D5.1-P1，DESK-PARITY-003 / DESK-ONLINE-014）────────────── */
+
+/**
+ * `open_external_url` 的请求。renderer 只能给一个 URL 字符串——固定产品链接与
+ * Markdown/公告内容链接走同一条窄命令；「按标识映射固定链接」在 native 校验层
+ * 同样成立（destination 校验是 URL 解析，不是 renderer 自报）。
+ *
+ * native 侧是最终裁决者：scheme 只允许 http/https，拒绝 `file:`、`javascript:`、
+ * 任意自定义协议、含凭据（userinfo）的 URL。renderer 的确认弹窗是产品语义，
+ * native 校验是安全语义，两者不互相替代。
+ */
+export const MAX_DESKTOP_EXTERNAL_URL_LENGTH = 2048;
+export const DesktopOpenExternalUrlRequestSchema = z
+  .object({ url: z.string().min(1).max(MAX_DESKTOP_EXTERNAL_URL_LENGTH) })
+  .strict();
+export type DesktopOpenExternalUrlRequest = z.infer<
+  typeof DesktopOpenExternalUrlRequestSchema
+>;
+
+/** 云账号页面由 Native 从当前服务 origin 构造；renderer 不传 URL 或账号参数。 */
+export const DesktopCloudAccountPageSchema = z.enum(['account-security', 'password-recovery']);
+export type DesktopCloudAccountPage = z.infer<typeof DesktopCloudAccountPageSchema>;
+export const DesktopOpenCloudAccountPageRequestSchema = z
+  .object({ page: DesktopCloudAccountPageSchema })
+  .strict();
+export type DesktopOpenCloudAccountPageRequest = z.infer<typeof DesktopOpenCloudAccountPageRequestSchema>;
+
+/** 消息中的固定 Web 流程；ID 仅是查询值，不接受 URL、origin 或会话参数。 */
+// UTF-16 粗上限不保证可打开：Native 构造当前 origin 后，完整 URL 的 UTF-8 2048 字节预算是最终门。
+const DesktopMessageReferenceIdSchema = z.string().trim().min(1).max(MAX_DESKTOP_EXTERNAL_URL_LENGTH)
+  .regex(/^[^\p{Cc}]+$/u);
+export const DesktopOpenCloudMessagePageRequestSchema = z.union([
+  z.object({ page: z.literal('investigation') }).strict(),
+  z.object({ page: z.literal('report-appeals') }).strict(),
+  z.object({ page: z.literal('report-appeals'), appealId: DesktopMessageReferenceIdSchema }).strict(),
+  z.object({ page: z.literal('report-appeals'), reportCaseId: DesktopMessageReferenceIdSchema }).strict(),
+]);
+export type DesktopOpenCloudMessagePageRequest = z.infer<typeof DesktopOpenCloudMessagePageRequestSchema>;
+
+export const DesktopExternalLinkErrorCodeSchema = z.enum([
+  'invalid-url',
+  'open-failed',
+]);
+export type DesktopExternalLinkErrorCode = z.infer<
+  typeof DesktopExternalLinkErrorCodeSchema
+>;
+
+export const DesktopExternalLinkErrorSchema = z
+  .object({
+    code: DesktopExternalLinkErrorCodeSchema,
+    message: z.string().min(1).max(512),
+  })
+  .strict();
+export type DesktopExternalLinkError = z.infer<typeof DesktopExternalLinkErrorSchema>;
+
+/* ── 公告快照与受控刷新（D5.1-P1，DESK-PARITY-003）──────────────────── */
+
+/**
+ * native 缓存的公告快照。
+ *
+ * `fetchedAt` 是**快照时间**——native 成功拿到远端响应那一刻的 RFC3339 时刻，
+ * 而不是公告自身的发布日期。渲染层用它向用户标注「这份内容是什么时候取到的」，
+ * 缓存与远端响应用同一个字段，形状不变。
+ */
+export const DesktopAnnouncementsSnapshotSchema = z
+  .object({
+    fetchedAt: z.string().datetime({ offset: true }),
+    announcements: AnnouncementListSchema,
+  })
+  .strict();
+export type DesktopAnnouncementsSnapshot = z.infer<
+  typeof DesktopAnnouncementsSnapshotSchema
+>;
+
+/**
+ * `announcements_refresh` 的响应。
+ *
+ * - `updated`：远端返回了新内容，native 已原子替换本地快照后回显；
+ * - `not-modified`：条件请求命中 304，native 回显既有快照（fetchedAt 不变）。
+ *
+ * 失败不在这份类型里表达——网络失败、校验失败与缓存写失败都以
+ * `DesktopAnnouncementsError` 走 IPC 异常通道，渲染层据此保留旧快照。
+ */
+export const DesktopAnnouncementsRefreshResultSchema = z
+  .object({
+    status: z.enum(['updated', 'not-modified']),
+    snapshot: DesktopAnnouncementsSnapshotSchema,
+  })
+  .strict();
+export type DesktopAnnouncementsRefreshResult = z.infer<
+  typeof DesktopAnnouncementsRefreshResultSchema
+>;
+
+export const DesktopAnnouncementsErrorCodeSchema = z.enum([
+  'network-error',
+  'invalid-response',
+  'storage-unavailable',
+  'internal-error',
+]);
+export type DesktopAnnouncementsErrorCode = z.infer<
+  typeof DesktopAnnouncementsErrorCodeSchema
+>;
+
+export const DesktopAnnouncementsErrorSchema = z
+  .object({
+    code: DesktopAnnouncementsErrorCodeSchema,
+    message: z.string().min(1).max(512),
+  })
+  .strict();
+export type DesktopAnnouncementsError = z.infer<
+  typeof DesktopAnnouncementsErrorSchema
+>;
+
+/* ── 人工配置 config.json（D5.1-S2，DESK-SET-004..006）─────────────── */
+
+/**
+ * `config.json` 读写的 IPC 信封。域语义（字段登记、默认值、非法值降级与
+ * 诊断）在 `./desktop-config`——native 只管字节有界、路径固定、revision
+ * 复核与原子替换，不复制那份领域实现。
+ */
+
+/**
+ * 内容级变更标识：native 对落盘字节计算 `sha256:<hex>`。UI 保存携带读取时
+ * 的 revision，native 串行写入并在替换前复核——外部改动返回
+ * `config-conflict`，不静默覆盖（DESK-SET-005）。
+ */
+export const DesktopConfigRevisionSchema = z
+  .string()
+  .regex(/^sha256:[0-9a-f]{64}$/u);
+export type DesktopConfigRevision = z.infer<typeof DesktopConfigRevisionSchema>;
+
+/** 读取上限：文件只有少量展示偏好，超过即按异常文件处理。 */
+export const MAX_DESKTOP_CONFIG_FILE_BYTES = 64 * 1024;
+
+/**
+ * `desktop_config_read` 的文件状态。
+ *
+ * - `missing`：没有文件，用内置默认，不强制落盘；
+ * - `ok`：合法 UTF-8 JSON 文本，附 revision 与原文；
+ * - `oversized`/`invalid-utf8`：文件存在但不是可用基底——revision 仍给出，
+ *   让显式「恢复默认」能携带真实 expectedRevision 而不凭空覆盖原文。
+ */
+export const DesktopConfigFileStateSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('missing') }).strict(),
+  z
+    .object({
+      status: z.literal('ok'),
+      revision: DesktopConfigRevisionSchema,
+      content: utf8ByteLimitedStringSchema(MAX_DESKTOP_CONFIG_FILE_BYTES),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal('oversized'),
+      revision: DesktopConfigRevisionSchema,
+      bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal('invalid-utf8'),
+      revision: DesktopConfigRevisionSchema,
+    })
+    .strict(),
+]);
+export type DesktopConfigFileState = z.infer<typeof DesktopConfigFileStateSchema>;
+
+export const DesktopConfigReadResultSchema = z
+  .object({
+    /** `config.json` 与所在目录的绝对路径——只由 native 回显，设置页展示用。 */
+    path: z.string().min(1),
+    directory: z.string().min(1),
+    /** `.bak` 上次有效文件是否存在（恢复路径，DESK-SET-005）。 */
+    backupPresent: z.boolean(),
+    /**
+     * `.invalid` 隔离位是否存在。主文件缺失时凭它区分「从未创建」与
+     * 「隔离恢复后落位失败、字节仍在隔离位」——后者不是普通的 missing
+     * （DESK-SET-005）。
+     */
+    invalidPresent: z.boolean(),
+    file: DesktopConfigFileStateSchema,
+  })
+  .strict();
+export type DesktopConfigReadResult = z.infer<typeof DesktopConfigReadResultSchema>;
+
+/**
+ * `desktop_config_write` 的请求。`expectedRevision: null` 表示「文件必须
+ * 仍不存在」——读到 missing 后的首次写入只允许创建，期间手工建出的文件
+ * 会触发冲突而不是被覆盖。
+ */
+export const DesktopConfigWriteRequestSchema = z
+  .object({
+    expectedRevision: DesktopConfigRevisionSchema.nullable(),
+    content: utf8ByteLimitedStringSchema(MAX_DESKTOP_CONFIG_FILE_BYTES),
+  })
+  .strict();
+export type DesktopConfigWriteRequest = z.infer<typeof DesktopConfigWriteRequestSchema>;
+
+export const DesktopConfigWriteResultSchema = z
+  .object({
+    revision: DesktopConfigRevisionSchema,
+  })
+  .strict();
+export type DesktopConfigWriteResult = z.infer<typeof DesktopConfigWriteResultSchema>;
+
+export const DesktopConfigErrorCodeSchema = z.enum([
+  'storage-unavailable',
+  'config-conflict',
+  'invalid-content',
+  'open-failed',
+  'internal-error',
+]);
+export type DesktopConfigErrorCode = z.infer<typeof DesktopConfigErrorCodeSchema>;
+
+export const DesktopConfigErrorSchema = z
+  .object({
+    code: DesktopConfigErrorCodeSchema,
+    message: z.string().min(1).max(512),
+  })
+  .strict();
+export type DesktopConfigError = z.infer<typeof DesktopConfigErrorSchema>;
+
+/* ── 公开库持久缓存（D5.1-K1，DESK-CACHE-004/006/008）────────────── */
+
+/**
+ * `public_read_cache_apply_policy` 的策略推送。
+ *
+ * renderer 把 `config.json` 归一后的**生效**策略推给 native——文件级降级
+ * （`publicCacheDegraded`、fatal、读失败）已在这一步收口为「暂停捕获 +
+ * 暂停淘汰」，native 不读配置文件、也不再做第二次域判定。
+ * `maxBytes: 'unlimited'` 只能由显式字符串表达（`0`/负数/未知值在
+ * schema 层就是非法推送，不会被当成「无限」放行）。
+ */
+export const DesktopPublicCachePolicySchema = z
+  .object({
+    captureEnabled: z.boolean(),
+    maxBytes: z.union([
+      z
+        .number()
+        .int()
+        .min(DESKTOP_PUBLIC_CACHE_MIN_BUDGET_BYTES)
+        .max(DESKTOP_PUBLIC_CACHE_MAX_BUDGET_BYTES),
+      z.literal('unlimited'),
+    ]),
+    whenFull: z.enum(['pause', 'evict-least-recently-used']),
+  })
+  .strict();
+export type DesktopPublicCachePolicy = z.infer<typeof DesktopPublicCachePolicySchema>;
+
+/**
+ * `public_read_cache_stats` 的缓存状态。
+ *
+ * - `empty`：缓存文件尚未建立（还没有任何公开读取产生捕获）；
+ * - `ready`：库可读写；
+ * - `unavailable`：打开/读写失败，缓存降级停用但不影响正式本地库；
+ * - `unsupported-schema`：磁盘上是更高 schema 版本（来自更新版本的应用），
+ *   本次进程不写入也不删除，防止降级读写损坏。
+ */
+export const DesktopPublicCacheStatusSchema = z.enum([
+  'empty',
+  'ready',
+  'unavailable',
+  'unsupported-schema',
+]);
+export type DesktopPublicCacheStatus = z.infer<typeof DesktopPublicCacheStatusSchema>;
+
+export const DesktopPublicCacheStatsSchema = z
+  .object({
+    status: DesktopPublicCacheStatusSchema,
+    /** 缓存 SQLite 的绝对路径——只由 native 回显，设置页展示用。 */
+    path: z.string().min(1),
+    usageBytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    /** 可见条目（`availability = 'known'`）总数；不含撤回标记。 */
+    entryCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    /** 持有公开摘要的条目数。 */
+    summaryCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    /** 持有完整正文的条目数（离线可打开正文的数量口径）。 */
+    bodyCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    /** 已确认撤回的占位条目数（只保留失效信息，不占用预算口径的正文）。 */
+    withdrawnCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    /** native 当前实际运行的策略——推送失败/未推送时与文件值可能不同，如实回显。 */
+    appliedPolicy: DesktopPublicCachePolicySchema,
+  })
+  .strict();
+export type DesktopPublicCacheStats = z.infer<typeof DesktopPublicCacheStatsSchema>;
+
+export const DesktopPublicCacheClearResultSchema = z
+  .object({
+    removedEntries: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    freedBytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+export type DesktopPublicCacheClearResult = z.infer<typeof DesktopPublicCacheClearResultSchema>;
+
+/* ── 公开库持久缓存读取（D5.1-K2，DESK-CACHE-004/005）────────────── */
+
+/**
+ * `public_read_cache_query` 的摘要查询请求。
+ *
+ * 字段刻意对齐公开 summary 查询的可筛选面（`public-data-cards.query`），但作用域
+ * 是本机已捕获集合而不是线上库：renderer 不得把结果说成「线上还有/没有」。
+ *
+ * - `nativeOnly` 刻意缺席：摘要投影不携带 isNative（来自 meta 侧表），诚实口径
+ *   是禁用该筛选并说明，而不是猜零或真（DESK-CACHE-004）。
+ * - `nativeAllowedOnly` 可用：白名单投影含 `nativeAllowed`，但只代表抓取时的
+ *   筛选元数据，不是当前资格证明（Strict/权威玩法仍须线上重新物化）。
+ * - 数值筛选沿用 Web 的字符串参数形态，native 解析失败按 invalid-request 拒绝。
+ */
+export const DesktopPublicCacheQueryRequestSchema = z
+  .object({
+    type: OnlineDataCardTypeSchema.optional(),
+    limit: z.number().int().min(1).max(100),
+    offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    sortBy: z.enum(['likes', 'usage', 'favorites', 'created_at']),
+    search: z.string().trim().min(1).max(200).optional(),
+    tagIds: z.array(z.string().trim().min(1).max(200)).min(1).max(32).optional(),
+    tagMatch: z.enum(['any', 'all']).optional(),
+    author: z.string().trim().min(1).max(200).optional(),
+    minLikes: z.string().trim().min(1).max(32).optional(),
+    maxLikes: z.string().trim().min(1).max(32).optional(),
+    minUsage: z.string().trim().min(1).max(32).optional(),
+    maxUsage: z.string().trim().min(1).max(32).optional(),
+    minFavorites: z.string().trim().min(1).max(32).optional(),
+    maxFavorites: z.string().trim().min(1).max(32).optional(),
+    roleType: z.enum(['magical-girl', 'canshou', 'general']).optional(),
+    recommendedOnly: z.boolean().optional(),
+    nativeAllowedOnly: z.boolean().optional(),
+  })
+  .strict();
+export type DesktopPublicCacheQueryRequest = z.infer<typeof DesktopPublicCacheQueryRequestSchema>;
+
+/**
+ * `public_read_cache_query` 的单条命中。
+ * `card` 是抓取时的受控摘要投影（公开白名单字段），不是正式本地库记录；
+ * `hasBody` 为 true 时才可用 `public_read_cache_card` 取到正文。
+ */
+export const DesktopPublicCacheEntrySchema = z
+  .object({
+    card: z.record(z.string(), z.unknown()),
+    hasBody: z.boolean(),
+    /** 该摘要最近一次被线上成功确认的 UTC 时间；无正文/摘要时按可得的抓取时刻。 */
+    lastSuccessAt: z.string().trim().min(1).nullable(),
+    summaryUpdatedAt: z.string().trim().min(1).nullable(),
+    bodyUpdatedAt: z.string().trim().min(1).nullable(),
+  })
+  .strict();
+export type DesktopPublicCacheEntry = z.infer<typeof DesktopPublicCacheEntrySchema>;
+
+export const DesktopPublicCacheQueryResultSchema = z
+  .object({
+    status: DesktopPublicCacheStatusSchema,
+    entries: z.array(DesktopPublicCacheEntrySchema).max(100),
+    /** 匹配本机缓存的行数——不是线上 total（DESK-CACHE-004）。 */
+    total: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    /** 匹配行中持有完整正文快照的数量。 */
+    bodyCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+export type DesktopPublicCacheQueryResult = z.infer<typeof DesktopPublicCacheQueryResultSchema>;
+
+export const DesktopPublicCacheCardRequestSchema = z
+  .object({
+    cardId: z.string().trim().min(1).max(200),
+  })
+  .strict();
+export type DesktopPublicCacheCardRequest = z.infer<typeof DesktopPublicCacheCardRequestSchema>;
+
+/**
+ * `public_read_cache_card` 的正文命中。
+ * `card` 是抓取时该卡的公开完整投影（含 `data` 正文 JSON 字符串）。
+ */
+export const DesktopPublicCacheCardEntrySchema = z
+  .object({
+    card: z.record(z.string(), z.unknown()),
+    bodyUpdatedAt: z.string().trim().min(1).nullable(),
+    lastSuccessAt: z.string().trim().min(1).nullable(),
+  })
+  .strict();
+export type DesktopPublicCacheCardEntry = z.infer<typeof DesktopPublicCacheCardEntrySchema>;
+
+export const DesktopPublicCacheCardAvailabilitySchema = z.enum([
+  /** 缓存内存在完整正文快照。 */
+  'full',
+  /** 只有摘要，正文需联网获取。 */
+  'summary-only',
+  /** 本机缓存无此卡。 */
+  'absent',
+  /** 该卡已被确认撤回；不得再作为公开库替代品展示。 */
+  'withdrawn',
+]);
+export type DesktopPublicCacheCardAvailability = z.infer<
+  typeof DesktopPublicCacheCardAvailabilitySchema
+>;
+
+export const DesktopPublicCacheCardResultSchema = z
+  .object({
+    status: DesktopPublicCacheStatusSchema,
+    availability: DesktopPublicCacheCardAvailabilitySchema,
+    /** 仅 `availability: 'full'` 时携带正文。 */
+    entry: DesktopPublicCacheCardEntrySchema.nullable(),
+  })
+  .strict();
+export type DesktopPublicCacheCardResult = z.infer<typeof DesktopPublicCacheCardResultSchema>;
+
+export const DesktopPublicCacheErrorCodeSchema = z.enum([
+  'invalid-request',
+  'storage-unavailable',
+  'internal-error',
+]);
+export type DesktopPublicCacheErrorCode = z.infer<typeof DesktopPublicCacheErrorCodeSchema>;
+
+export const DesktopPublicCacheErrorSchema = z
+  .object({
+    code: DesktopPublicCacheErrorCodeSchema,
+    message: z.string().min(1).max(512),
+  })
+  .strict();
+export type DesktopPublicCacheError = z.infer<typeof DesktopPublicCacheErrorSchema>;

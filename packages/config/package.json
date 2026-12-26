@@ -16,11 +16,11 @@
     "build": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
+    "@types/node": "^26.6.12",
+    "@typescript-eslint/parser": "^8.77.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^5.1.2"
   }
 }

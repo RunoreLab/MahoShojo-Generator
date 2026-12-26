@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>魔法少女日麻回放 · 对局回放</title>
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body>
+  <div class="stage" id="stage">
+    <!-- 麻将桌主体（点击空白桌面呼出/收起底部半透明播放控制栏） -->
+    <main class="table-felt" id="tableFelt" aria-label="麻将回放桌面">
+      <!-- 左上角：宝牌、立直棒、本场棒、场次信息 -->
+      <aside class="hud-dora" aria-label="宝牌与场况">
+        <div class="hud-dora__tiles" id="hudDoraTiles"></div>
+        <div class="hud-dora__sticks">
+          <span class="stick-item" title="场上立直棒">
+            <span class="stick-icon stick-icon--riichi"></span>
+            × <b id="hudRiichi">0</b>
+          </span>
+          <span class="stick-item" title="本场棒">
+            <span class="stick-icon stick-icon--honba"></span>
+            × <b id="hudHonba">0</b>
+          </span>
+        </div>
+        <div class="hud-dora__sub" id="hudRoomLabel">魔法少女日麻回放 · 四人东</div>
+        <div class="hud-dora__badges" id="hudBadges"></div>
+      </aside>
+
+      <!-- 右上角：二级菜单与结算按钮 -->
+      <div class="hud-topright">
+        <button type="button" class="icon-btn" id="btnSummaryOpen" title="本局结算与记录" aria-label="本局结算与记录">奖</button>
+        <button type="button" class="icon-btn" id="btnSettingsToggle" title="设置菜单" aria-label="打开设置菜单" aria-expanded="false">⚙</button>
+
+        <div class="settings-menu" id="settingsMenu" hidden>
+          <div class="settings-menu__head">
+            <span>对局设置</span>
+            <button type="button" class="mini-close" id="btnSettingsClose" aria-label="关闭设置">✕</button>
+          </div>
+          <label class="menu-row">
+            <span>主视角</span>
+            <select id="selectPerspective" aria-label="切换下方主视角玩家"></select>
+          </label>
+          <div class="menu-row">
+            <span>他人手牌</span>
+            <button type="button" class="menu-toggle" id="btnRevealHands" aria-pressed="false">暗牌（隐藏）</button>
+          </div>
+          <div class="menu-row">
+            <span>实况言行</span>
+            <button type="button" class="menu-toggle" id="btnMuteLive" aria-pressed="false">开启</button>
+          </div>
+          <div class="menu-row">
+            <span>左右席位</span>
+            <button type="button" class="menu-toggle" id="btnSeatOrder" aria-pressed="false">左为下家</button>
+          </div>
+          <div class="menu-actions">
+            <button type="button" class="menu-btn" id="btnOpenSummaryFromMenu">本局结算</button>
+            <button type="button" class="menu-btn" id="btnOpenRules">规则与说明</button>
+            <button type="button" class="menu-btn menu-btn--accent" id="btnLoadDemo" hidden>载入演示回放</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 四家头像/名牌 -->
+      <div class="nameplate nameplate--top" id="plateTop"></div>
+      <div class="nameplate nameplate--left" id="plateLeft"></div>
+      <div class="nameplate nameplate--right" id="plateRight"></div>
+      <div class="nameplate nameplate--bottom" id="plateBottom"></div>
+
+      <!-- 桌面中央：4向出牌区（中心牌河） + 中央计分盘 -->
+      <section class="table-center" aria-label="中央牌河与计分盘">
+        <div class="river-wrap river-wrap--top"><div class="river-grid river-grid--top" id="riverTop"></div></div>
+        <div class="river-wrap river-wrap--left"><div class="river-grid river-grid--left" id="riverLeft"></div></div>
+
+        <div class="center-hub" id="centerHub">
+          <div class="hub-edge hub-edge--top" id="hubEdgeTop"></div>
+          <div class="hub-edge hub-edge--left" id="hubEdgeLeft"></div>
+          <div class="hub-core">
+            <div class="hub-core__round" id="hubRound">东1局</div>
+            <div class="hub-core__rem">余 <b id="hubRemaining">--</b></div>
+          </div>
+          <div class="hub-edge hub-edge--right" id="hubEdgeRight"></div>
+          <div class="hub-edge hub-edge--bottom" id="hubEdgeBottom"></div>
+        </div>
+
+        <div class="river-wrap river-wrap--right"><div class="river-grid river-grid--right" id="riverRight"></div></div>
+        <div class="river-wrap river-wrap--bottom"><div class="river-grid river-grid--bottom" id="riverBottom"></div></div>
+      </section>
+
+      <!-- 四家手牌与吃碰杠副露区 -->
+      <section class="seat-zone seat-zone--top" id="seatTop" aria-label="对家手牌与副露"></section>
+      <section class="seat-zone seat-zone--left" id="seatLeft" aria-label="左侧玩家手牌与副露"></section>
+      <section class="seat-zone seat-zone--right" id="seatRight" aria-label="右侧玩家手牌与副露"></section>
+      <section class="seat-zone seat-zone--bottom" id="seatBottom" aria-label="下方主视角手牌与副露"></section>
+
+      <!-- 动作/鸣牌/立直中央横幅 -->
+      <div class="action-banner" id="actionBanner" hidden></div>
+
+      <!-- 下方字幕：当前语言和行为（附带发起者） -->
+      <div class="subtitle-bar" id="subtitleBar" hidden aria-live="polite"></div>
+
+      <!-- 左下角观战人数提示 -->
+      <div class="hud-spectators" id="hudSpectators" hidden></div>
+    </main>
+
+    <!-- 左侧拉出按钮与抽屉：历史行为语言 -->
+    <button type="button" class="edge-tab edge-tab--left" id="tabSpeech" aria-expanded="false">
+      <span>行为语言</span>
+    </button>
+    <aside class="drawer drawer--left" id="drawerSpeech" hidden aria-label="历史行为语言">
+      <div class="drawer__head">
+        <h2>历史行为语言</h2>
+        <button type="button" class="mini-close" data-close-drawer="drawerSpeech" aria-label="关闭">✕</button>
+      </div>
+      <ol class="drawer__list" id="speechLogList"></ol>
+    </aside>
+
+    <!-- 右侧拉出按钮与抽屉：历史出牌操作 -->
+    <button type="button" class="edge-tab edge-tab--right" id="tabMoves" aria-expanded="false">
+      <span>出牌操作</span>
+    </button>
+    <aside class="drawer drawer--right" id="drawerMoves" hidden aria-label="历史出牌操作">
+      <div class="drawer__head">
+        <h2>历史出牌操作</h2>
+        <button type="button" class="mini-close" data-close-drawer="drawerMoves" aria-label="关闭">✕</button>
+      </div>
+      <ol class="drawer__list" id="moveLogList"></ol>
+    </aside>
+
+    <!-- 点击屏幕从下方冒出的半透明播放控制栏（一段时间不操作自动隐藏） -->
+    <section class="playback-hud" id="playbackHud" aria-label="回放控制">
+      <div class="playback-hud__progress">
+        <input type="range" id="progressRange" min="0" max="0" value="0" aria-label="回放进度">
+        <span class="playback-hud__counter" id="progressText">0 / 0 · 第0巡</span>
+      </div>
+      <div class="playback-hud__actions">
+        <div class="playback-hud__btns">
+          <button type="button" class="hud-btn hud-btn--primary" id="btnPlay">▶ 播放</button>
+          <button type="button" class="hud-btn" id="btnPrev" title="上一步">⏮</button>
+          <button type="button" class="hud-btn" id="btnNext" title="下一步">⏭</button>
+          <button type="button" class="hud-btn" id="btnRestart" title="重播">↺</button>
+        </div>
+        <label class="hud-speed">
+          <span>倍速</span>
+          <select id="selectSpeed" aria-label="回放倍速">
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+            <option value="2">2x</option>
+            <option value="4">4x</option>
+            <option value="instant">极速</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <!-- 局末结算与规则说明弹窗 -->
+    <div class="modal-backdrop" id="modalBackdrop" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <div class="modal__head">
+          <h2 id="modalTitle">本局结算</h2>
+          <button type="button" class="mini-close" id="btnModalClose" aria-label="关闭弹窗">✕</button>
+        </div>
+        <div class="modal__body" id="modalBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="scripts/tiles.js"></script>
+  <script src="scripts/app.js"></script>
+</body>
+</html>

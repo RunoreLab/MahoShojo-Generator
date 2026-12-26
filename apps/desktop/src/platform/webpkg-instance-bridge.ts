@@ -18,6 +18,7 @@ import {
   buildWebPackageInstanceUrl,
   type WebPackageResourceSnapshot,
 } from '@mahoshojo/web-package';
+import { normalizeArenaWebOutput } from '@mahoshojo/ai-core/arena-generation';
 
 import type { RawInvokeFn, StructuredInvokeFn } from './local-archive-bridge';
 
@@ -115,35 +116,90 @@ export interface OpenedWebPackageInstance {
  * begin 必须在 append 之前完成——native 只按"先声明、后按声明验收"接收字节，不存在
  * "先送文件再补登记"的路径。open 只在所有文件回执通过后发起：声明表与已收表在 native 侧
  * 逐条对齐，桥层用回执复核它，而不是乐观地假设送达。
+ * 可选 isCurrent 在派发前及每次 await 后验证宿主 owner；过期抛本地 AbortError。
+ * 已派发的 open 不能撤销，晚回执只被丢弃；未 open 的 collecting 仍由原 TTL 清理。
  */
 export const openWebPackageInstanceInIsolatedWebview = async (
   invoke: StructuredInvokeFn,
   rawInvoke: RawInvokeFn,
   snapshot: WebPackageResourceSnapshot,
   title: string,
+  isCurrent: () => boolean = () => true,
+): Promise<OpenedWebPackageInstance> => openResourcesInIsolatedWebview(
+  invoke, rawInvoke, snapshot, title, 'web-package', isCurrent,
+);
+
+/**
+ * 自由 HTML 的窄入口：仅提取完整文档，固定单文件与政策类型，不伪造 Web Package 身份。
+ * 完整 HTML 只是 framing，不是安全认证；authoritative final 与逐次确认由宿主负责。
+ * 不接受来自文档的资源表、contentKind、窗口 label 或 URL。
+ */
+export const openFreeHtmlInIsolatedWebview = async (
+  invoke: StructuredInvokeFn,
+  rawInvoke: RawInvokeFn,
+  source: string,
+  title: string,
+  isCurrent: () => boolean = () => true,
 ): Promise<OpenedWebPackageInstance> => {
-  const declaredFiles = [...snapshot.files.entries()].map(([path, file]) => ({
+  const { document } = normalizeArenaWebOutput(source);
+  if (!document) {
+    throw new DesktopWebPackageInstanceError(
+      BEGIN_WEB_PACKAGE_INSTANCE_COMMAND, 'webpkg-invalid', '未识别完整 HTML 文档，不能创建隔离运行实例。',
+    );
+  }
+  const files = new Map([['index.html', { mediaType: 'text/html', bytes: new TextEncoder().encode(document) }]]);
+  return openResourcesInIsolatedWebview(invoke, rawInvoke, { entry: 'index.html', files }, title, 'free-html', isCurrent);
+};
+
+type IsolatedWebResources = Readonly<{
+  entry: string;
+  files: ReadonlyMap<string, Readonly<{ mediaType: string; bytes: Uint8Array }>>;
+}>;
+
+/** 类型只由上面两个可信适配入口选择；不导出接受任意政策的通用运行口。 */
+const openResourcesInIsolatedWebview = async (
+  invoke: StructuredInvokeFn,
+  rawInvoke: RawInvokeFn,
+  resources: IsolatedWebResources,
+  title: string,
+  contentKind: 'web-package' | 'free-html',
+  isCurrent: () => boolean,
+): Promise<OpenedWebPackageInstance> => {
+  // 本地 owner 失效只停止尚未派发的步骤；不扩 Native 错误码，也不冒充撤销已发的 open。
+  let openDispatched = false;
+  const assertCurrent = (): void => {
+    if (!isCurrent()) {
+      throw new DOMException(openDispatched
+        ? '打开操作已过期；窗口可能已建立，请单独关闭。'
+        : '打开操作已过期，已停止后续步骤；未打开的暂存实例按原 TTL 回收。', 'AbortError');
+    }
+  };
+  assertCurrent();
+  const declaredFiles = [...resources.files.entries()].map(([path, file]) => ({
     path,
     mediaType: file.mediaType,
     byteLength: file.bytes.byteLength,
   }));
   const request = DesktopBeginWebPackageInstanceRequestSchema.parse({
-    entry: snapshot.entry,
+    contentKind,
+    entry: resources.entry,
     title,
     files: declaredFiles,
   });
 
   let instanceId: DesktopWebPackageInstanceId;
   try {
-    const begun = DesktopBeginWebPackageInstanceResponseSchema.parse(
-      await invoke(BEGIN_WEB_PACKAGE_INSTANCE_COMMAND, { request }),
-    );
+    assertCurrent();
+    const response = await invoke(BEGIN_WEB_PACKAGE_INSTANCE_COMMAND, { request });
+    assertCurrent();
+    const begun = DesktopBeginWebPackageInstanceResponseSchema.parse(response);
     instanceId = DesktopWebPackageInstanceIdSchema.parse(begun.instanceId);
   } catch (cause) {
+    assertCurrent();
     throw cause instanceof DesktopWebPackageInstanceError ? cause : toWebpkgError(BEGIN_WEB_PACKAGE_INSTANCE_COMMAND, cause);
   }
 
-  for (const [path, file] of snapshot.files) {
+  for (const [path, file] of resources.files) {
     // `x-webpkg-path` 的编码与资源 URL 同一条规则——借 `buildWebPackageInstanceUrl` 取
     // 逐段编码结果而不是就地重写一份 encodeURIComponent 逻辑：两侧各写一份编码器，
     // 漂移的症状是"文件已声明、路径合法、resolver 永远 404"，离根因很远。
@@ -159,16 +215,18 @@ export const openWebPackageInstanceInIsolatedWebview = async (
       const chunk = file.bytes.subarray(offset, end);
       let received;
       try {
-        received = DesktopAppendWebPackageResourceResponseSchema.parse(
-          await rawInvoke(APPEND_WEB_PACKAGE_RESOURCE_COMMAND, chunk, {
-            headers: {
-              [DESKTOP_WEBPKG_INSTANCE_ID_HEADER]: instanceId,
-              [DESKTOP_WEBPKG_RESOURCE_PATH_HEADER]: encodedPath,
-              [DESKTOP_WEBPKG_RESOURCE_OFFSET_HEADER]: String(offset),
-            },
-          }),
-        );
+        assertCurrent();
+        const response = await rawInvoke(APPEND_WEB_PACKAGE_RESOURCE_COMMAND, chunk, {
+          headers: {
+            [DESKTOP_WEBPKG_INSTANCE_ID_HEADER]: instanceId,
+            [DESKTOP_WEBPKG_RESOURCE_PATH_HEADER]: encodedPath,
+            [DESKTOP_WEBPKG_RESOURCE_OFFSET_HEADER]: String(offset),
+          },
+        });
+        assertCurrent();
+        received = DesktopAppendWebPackageResourceResponseSchema.parse(response);
       } catch (cause) {
+        assertCurrent();
         throw cause instanceof DesktopWebPackageInstanceError ? cause : toWebpkgError(APPEND_WEB_PACKAGE_RESOURCE_COMMAND, cause);
       }
       // 回执必须等于本文件已送达的累计字节数：native 按声明长度验收，桥按回执复核，
@@ -185,13 +243,15 @@ export const openWebPackageInstanceInIsolatedWebview = async (
   }
 
   try {
-    const opened = DesktopOpenWebPackageInstanceResponseSchema.parse(
-      await invoke(OPEN_WEB_PACKAGE_INSTANCE_COMMAND, {
-        request: DesktopOpenWebPackageInstanceRequestSchema.parse({ instanceId }),
-      }),
-    );
+    assertCurrent();
+    const openRequest = DesktopOpenWebPackageInstanceRequestSchema.parse({ instanceId });
+    openDispatched = true;
+    const response = await invoke(OPEN_WEB_PACKAGE_INSTANCE_COMMAND, { request: openRequest });
+    assertCurrent();
+    const opened = DesktopOpenWebPackageInstanceResponseSchema.parse(response);
     return { instanceId, webviewLabel: opened.label };
   } catch (cause) {
+    assertCurrent();
     throw cause instanceof DesktopWebPackageInstanceError ? cause : toWebpkgError(OPEN_WEB_PACKAGE_INSTANCE_COMMAND, cause);
   }
 };

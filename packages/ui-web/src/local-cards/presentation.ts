@@ -13,6 +13,7 @@ const EXECUTION_LABELS: Readonly<Record<NonNullable<LocalCardRecordV1['provenanc
   downloaded: '从线上复制',
   'direct-local': '本机模型生成',
   'direct-remote': '远程模型生成',
+  hosted: '服务器生成',
   imported: '导入',
   edited: '编辑',
 };
@@ -27,7 +28,7 @@ export const describeLocalCardProvenance = (record: LocalCardRecordV1): string =
   const { provenance } = record;
   const signature = provenance.kind === 'unsigned'
     ? '无签名'
-    : provenance.kind === 'official-signed'
+    : provenance.kind === 'official-signed' || provenance.kind === 'signature-unverified'
       ? '含签名字段（本机未验证）'
       : '签名无效';
   return provenance.execution === undefined ? signature : `${signature} · ${EXECUTION_LABELS[provenance.execution]}`;

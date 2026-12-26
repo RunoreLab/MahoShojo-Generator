@@ -17,6 +17,14 @@ const allowedTransactionFiles = new Set([
   // 仅允许浏览器端 IndexedDB 存储模块使用 transaction。
   'lib/magic-tea-party/storage.ts',
   'lib/ai-session/battle-story/storage.ts',
+  // 连续故事完成章的三 store 原子提交，同样只使用浏览器 IndexedDB。
+  'lib/ai-session/battle-story/commit-storage.ts',
+  // 故事全图快照、分支、重写与截尾原子保存，仅通过 openAiSessionDb 获取浏览器 IDBDatabase。
+  'lib/ai-session/battle-story/source-storage.ts',
+  'lib/ai-session/battle-story/branch-commit-storage.ts',
+  'lib/ai-session/battle-story/tail-rewrite-commit-storage.ts',
+  'lib/ai-session/battle-story/middle-rewrite-commit-storage.ts',
+  'lib/ai-session/battle-story/truncation-commit-storage.ts',
   'lib/public-card-cache/storage.ts',
   'lib/web-package/cache.ts',
   // 浏览器端 IndexedDB 本地库存储（ADR-local-library-data-ownership §4 / LIB-002）。
@@ -140,6 +148,54 @@ const findTransactionViolations = (filePath: string, sourceText: string): Transa
 };
 
 describe('server D1 transaction guard', () => {
+  test.each([
+    'app/api/story/branch-commit-storage.ts',
+    'lib/server/branch-commit-storage.ts',
+    'lib/ai-session/battle-story/branch-commit-storage.server.ts',
+    'app/api/story/tail-rewrite-commit-storage.ts',
+    'lib/server/tail-rewrite-commit-storage.ts',
+    'lib/ai-session/battle-story/tail-rewrite-commit-storage.server.ts',
+    'app/api/story/middle-rewrite-commit-storage.ts',
+    'lib/server/middle-rewrite-commit-storage.ts',
+    'lib/ai-session/battle-story/middle-rewrite-commit-storage.server.ts',
+    'app/api/story/truncation-commit-storage.ts',
+    'lib/server/truncation-commit-storage.ts',
+    'lib/ai-session/battle-story/truncation-commit-storage.server.ts',
+    'app/api/story/source-storage.ts',
+    'lib/server/source-storage.ts',
+    'lib/ai-session/battle-story/source-storage.server.ts',
+  ])('浏览器例外不放行服务端或相似路径 %s', (filePath) => {
+    expect(allowedTransactionFiles.has(filePath)).toBe(false);
+    expect(findTransactionViolations(filePath, 'await db.transaction(async (tx) => tx.insert(table));'))
+      .toEqual([expect.objectContaining({ filePath, line: 1, snippet: 'db.transaction(async (tx) => tx.insert(table))' })]);
+  });
+
+  test.each([
+    { filePath: 'lib/ai-session/battle-story/source-storage.ts', transactions: [
+      "db.transaction(storeNames, 'readonly')",
+    ] },
+    { filePath: 'lib/ai-session/battle-story/branch-commit-storage.ts', transactions: [
+      "db.transaction(stores.battleStoryChapters, 'readonly')", "db.transaction(storeNames, 'readwrite')",
+    ] },
+    { filePath: 'lib/ai-session/battle-story/tail-rewrite-commit-storage.ts', transactions: [
+      "db.transaction(stores.battleStoryChapters, 'readonly')", "db.transaction(storeNames, 'readwrite')",
+    ] },
+    { filePath: 'lib/ai-session/battle-story/middle-rewrite-commit-storage.ts', transactions: [
+      "db.transaction(stores.battleStoryChapters, 'readonly')", "db.transaction(storeNames, 'readwrite')",
+    ] },
+    { filePath: 'lib/ai-session/battle-story/truncation-commit-storage.ts', transactions: [
+      "db.transaction(storeNames, 'readwrite')",
+    ] },
+  ])('故事例外只登记经浏览器数据库工厂取得的实际 IDB 模块 $filePath', async ({ filePath, transactions }) => {
+    expect(allowedTransactionFiles.has(filePath)).toBe(true);
+    const source = await readFile(path.join(repoRoot, filePath), 'utf8');
+    expect(source).toContain("from '@/lib/ai-session/storage'");
+    // 每个独立入口均取得浏览器数据库；迁移后 readonly 全图由 source-storage 单独承载。
+    expect(source.match(/\bdb\s*=\s*await openAiSessionDb\(\)/gu)).toHaveLength(transactions.length);
+    // 精确记录 receiver、模式与调用数，不能以新增文件豁免未来出现的额外事务。
+    expect(findTransactionViolations(filePath, source).map((violation) => violation.snippet)).toEqual(transactions);
+  });
+
   test('除显式白名单外，源码中不允许再出现 .transaction() 调用', async () => {
     const sourceFiles = (
       await Promise.all(sourceRoots.map((relativeDir) => collectSourceFiles(relativeDir)))

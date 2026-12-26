@@ -45,6 +45,90 @@ const createLocalProjectionPackage = async (overrides: Record<string, unknown> =
 };
 
 describe('Web Package hosted generation', () => {
+  it.each([
+    [content, ''],
+    [content, '<!-- MAHOSHOJO_ARENA_META {broken} -->'],
+    ['<html><body>尚无完整文档', ''],
+  ])('preserves free Web completion without adopting the package meta/document gate', async (source, suffix) => {
+    const generate = vi.fn(async () => ({ body: new Response(source + suffix).body!, telemetry: { finishReason: 'stop' } }));
+    const finalize = vi.fn(async () => ({ resultRef: 'r2:free', ranking: null }));
+    const runtime = createArenaGenerationRuntime({
+      checkSafety: async () => null, buildPrompt: buildArenaGenerationPrompt, generate, finalize,
+    });
+    const prepared = await runtime.prepare!({
+      request: new Request('https://example.test/api/arena/generate-stream'), actorKey: 'user:42',
+      generationRequestId: 'free-request', payload: { ...payload, webPackageRef: undefined },
+    });
+    if (prepared instanceof Response || isArenaGenerationAuditableRejection(prepared)) throw new Error('unexpected rejection');
+    const events: Array<{ type: string; data: unknown }> = [];
+    const terminal = await runtime.execute({
+      generationId: 'free-generation', generationRequestId: 'free-request', actorKey: 'user:42',
+      producerToken: 'producer', payloadHash: 'hash', payload: prepared.executionPayload,
+      signal: new AbortController().signal, emit: async event => { events.push(event); },
+      claimFinalization: async () => ({ kind: 'claimed' }),
+    });
+    expect(terminal.status).toBe('completed');
+    expect(terminal.webPackage).toBeUndefined();
+    expect(generate).toHaveBeenCalledOnce();
+    expect(finalize).toHaveBeenCalledWith(expect.objectContaining({ status: 'completed', markdown: source }));
+    expect(events.find(event => event.type === 'meta_error')).toBeDefined();
+  });
+
+  it.each([
+    [jsonContent, 'stop', 'completed'],
+    [jsonContent + '<!-- MAHOSHOJO_ARENA_META {broken} -->', 'stop', 'completed'],
+    [jsonContent + '<!-- MAHOSHOJO_ARENA_META {"version":1} -->', 'stop', 'completed'],
+    [jsonContent, undefined, 'failed'],
+    [jsonContent, 'length', 'failed'],
+    [jsonContent, 'unknown', 'failed'],
+    ['{"wrong":true}', 'stop', 'failed'],
+    ['broken JSON' + trailer, 'stop', 'failed'],
+    [jsonContent + trailer + trailer, 'stop', 'failed'],
+    [jsonContent + trailer + 'extra', 'stop', 'failed'],
+    [jsonContent + trailer, 'stop', 'completed'],
+  ])('independently qualifies package content only after trusted completion: %s / %s', async (source, finishReason, status) => {
+    const base = await createLocalProjectionPackage();
+    const generate = vi.fn(async () => ({ body: new Response(source).body!, telemetry: { finishReason } }));
+    const finalize = vi.fn(async () => ({ resultRef: 'r2:qualified', ranking: null }));
+    const runtime = createArenaGenerationRuntime({ checkSafety: async () => null, buildPrompt: buildArenaGenerationPrompt, generate, finalize });
+    const prepared = await runtime.prepare!({ request: new Request('https://example.test/api/arena/generate-stream'),
+      actorKey: 'user:42', generationRequestId: 'request', payload: { ...payload, webPackageRef: base.ref,
+        webPackagePromptProjection: buildWebPackagePromptProjection(base), writeArenaHistory: true, writeCurrentState: true } });
+    if (prepared instanceof Response || isArenaGenerationAuditableRejection(prepared)) throw new Error('unexpected rejection');
+    const events: Array<{ type: string; data: unknown }> = [];
+    const result = await runtime.execute({ generationId: 'generation', generationRequestId: 'request', actorKey: 'user:42',
+      producerToken: 'producer', payloadHash: 'hash', payload: prepared.executionPayload, signal: new AbortController().signal,
+      emit: async event => { events.push(event); }, claimFinalization: async () => ({ kind: 'claimed' }) });
+    expect(result.status).toBe(status);
+    expect(generate).toHaveBeenCalledOnce();
+    const finalized = vi.mocked(finalize).mock.calls[0] as unknown as [{ metadata: Record<string, unknown> }];
+    if (status === 'completed') {
+      expect(result.webPackage).toMatchObject({ packageRef: base.ref, targetPath: 'data/result.json' });
+      if (!source.endsWith(trailer)) {
+        expect(events.some(event => event.type === 'meta')).toBe(false);
+        expect(events.some(event => event.type === 'meta_error')).toBe(true);
+        expect(finalized[0].metadata.streamMeta).toBeUndefined();
+      } else expect(finalized[0].metadata.streamMeta).toMatchObject({ version: 1, report: { winner: 'A' } });
+    } else {
+      expect(result.webPackage).toBeUndefined();
+      expect(events.filter(event => event.type === 'markdown').map(event => (event.data as {chunk: string}).chunk).join('')).toBe(source);
+    }
+  });
+
+  it('does not grant package authority when cancellation wins finalization', async () => {
+    const runtime = createArenaGenerationRuntime({ checkSafety: async () => null, buildPrompt: buildArenaGenerationPrompt,
+      generate: async () => ({ body: new Response(content).body!, telemetry: { finishReason: 'stop' } }),
+      finalize: async () => ({ resultRef: null, ranking: null }) });
+    const prepared = await runtime.prepare!({ request: new Request('https://example.test/api/arena/generate-stream'),
+      actorKey: 'user:42', generationRequestId: 'request', payload });
+    if (prepared instanceof Response || isArenaGenerationAuditableRejection(prepared)) throw new Error('unexpected rejection');
+    const result = await runtime.execute({ generationId: 'generation', generationRequestId: 'request', actorKey: 'user:42',
+      producerToken: 'producer', payloadHash: 'hash', payload: prepared.executionPayload, signal: new AbortController().signal,
+      emit: async () => {}, claimFinalization: async () => ({ kind: 'cancelled', cancelReason: 'user' }) });
+    expect(result.status).toBe('cancelled');
+    expect(result.webPackage).toBeUndefined();
+  });
+
   it('projects the news HTML target consistently for stream and non-stream generation', async () => {
     const ref = BUILTIN_ARENA_NEWS_PACKAGE_REF;
     const results = await Promise.all(['stream', 'non-stream'].map((deliveryMode) => buildArenaGenerationPrompt({
@@ -303,7 +387,7 @@ describe('Web Package hosted generation', () => {
 
   // 创作人格（"你是一位才华横溢的作家"）与数据文件生成互斥。宿主需要一条真正的
   // system role 来承载输出纪律，否则它会和创作原则在同一轮 user 消息里互相稀释。
-  it('gives package targets a real system role and leaves other contracts flat', async () => {
+  it('keeps real system rules separate for package targets and ordinary reports', async () => {
     const local = await createLocalProjectionPackage();
     const projection = buildWebPackagePromptProjection(local);
     const { prompt, systemPrompt, metadata } = await buildArenaGenerationPrompt({
@@ -315,10 +399,10 @@ describe('Web Package hosted generation', () => {
     expect(systemPrompt).toContain('MAHOSHOJO_ARENA_META');
     expect(systemPrompt).toContain('可被 JSON.parse 直接解析的 JSON 文档');
     // 日常模式的人格仍在 system role 里，但被明确限定为只决定"写什么内容"。
-    expect(systemPrompt).toContain('才华横溢的作家');
+    expect(systemPrompt).toContain('日常互动风格');
     expect(systemPrompt).toContain('不得用来改变目标文件的形态');
     // 创作人格只出现在 system role 里；重复一遍等于把"散文作者"重新放回 user 轮。
-    expect(prompt).not.toContain('才华横溢的作家');
+    expect(prompt).not.toContain('日常互动风格');
     // 形态契约仍然留在任务提示中，provider 忽略 system role 时也能看到。
     expect(prompt).toContain('[HOST WEB PACKAGE OUTPUT CONTRACT]');
     expect(prompt).toContain('可被 JSON.parse 直接解析');
@@ -326,7 +410,8 @@ describe('Web Package hosted generation', () => {
     const markdown = await buildArenaGenerationPrompt({
       actorKey: 'user:42', random: () => 0, payload: { ...payload, reportFormat: 'markdown', webPackageRef: undefined },
     });
-    expect(markdown.systemPrompt).toBeUndefined();
+    expect(markdown.systemPrompt).toContain('设定忠实性');
+    expect(markdown.prompt).not.toContain(markdown.systemPrompt);
   });
 
   it('forwards the system role to the stream provider as a real system message', async () => {

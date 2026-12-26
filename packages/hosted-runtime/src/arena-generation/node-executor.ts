@@ -1,4 +1,6 @@
-import { STRICT_RANKED_MODEL_FALLBACKS } from '@mahoshojo/domain/arena-ranked-model-policy';
+import { resolveArenaDefaultMaxOutputTokens } from '@mahoshojo/ai-core/generation-settings';
+import { strictGenerationHooks } from './strict-generation';
+import { STRICT_RANKED_MODEL_FALLBACKS, isStrictRankedModelBlacklisted } from '@mahoshojo/domain/arena-ranked-model-policy';
 import {
   WebPackagePromptProjectionSchema,
   WebPackageRefSchema,
@@ -16,7 +18,6 @@ import {
   isStrictRankedArenaRequest,
   resolveArenaGenerationOutputContract,
 } from './prompt';
-import { getSystemPrompt } from './compatibility-prompt';
 import { buildArenaStructuredReportSchema } from './structured-report';
 import { normalizeNodeArenaMaterials } from './materials';
 import { resolveArenaCombatantNativeAuthority } from './native-authority';
@@ -49,12 +50,16 @@ import { createEnvSignatureService } from '../node-runtime/env-signature';
 import { silentLogger, type NodeAiLogger } from '../node-runtime/logger';
 import { parseAIProvidersFromEnv } from '../node-runtime/providers';
 import { createNodeRawStreamAiRuntime } from '../node-runtime/raw-stream-ai';
+import { STREAM_READ_IDLE_TIMEOUT_MS } from '../node-runtime/stream-timeout';
 import { createNodeStructuredAiRuntime } from '../node-runtime/structured-ai';
 import { quickCheckForServer } from '../node-runtime/sensitive-word-filter';
 import { isAiPreDispatchRetrySafe } from '../node-runtime/retry-safety';
 import { normalizeUsage } from '../node-runtime/usage';
 import { normalizeFinishReason } from './completion';
 import type { SignatureService } from '../signature';
+import type { AuthenticationResolver } from '../node-runtime/authenticated-user';
+import type { NodeDataD1Client } from '../node-runtime/data-ports';
+import { bindArenaRatingEntities, mayRequestArenaRating } from './rating-entity-binding';
 import {
   LoadBalanceStrategy,
   type AiTelemetry,
@@ -83,6 +88,9 @@ export type NodeArenaSafetyInput = {
 };
 
 export type NodeArenaGenerationExecutorOptions = {
+  strictPreset?(_id: string): unknown;
+  getD1Client?(): NodeDataD1Client | null;
+  resolveRatingAuthentication?: AuthenticationResolver;
   env?: Readonly<Record<string, string | undefined>>;
   fetch?: typeof fetch;
   logger?: NodeAiLogger;
@@ -467,6 +475,9 @@ const wrapTelemetry = (
   usagePromise: Promise<unknown> | undefined,
   finishReasonPromise: Promise<unknown> | undefined,
 ): ReadableStream<Uint8Array> => {
+  // 防止错误抢跑或消费者在 pull 前 cancel 时触发未处理的 Promise 拒绝。
+  usagePromise?.catch(() => {});
+  finishReasonPromise?.catch(() => {});
   const reader = body.getReader();
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -523,7 +534,11 @@ export const createNodeArenaGenerationExecutor = (
   };
   const rawRuntime = options.generateWithStreamAI
     ? null
-    : createNodeRawStreamAiRuntime(aiDependencies);
+    : createNodeRawStreamAiRuntime({
+      ...aiDependencies,
+      // 可恢复战报的订阅有独立心跳，首包沿用生成流的空闲上限。
+      streamFirstChunkTimeoutMs: STREAM_READ_IDLE_TIMEOUT_MS,
+    });
   const structuredRuntime = options.generateWithStructuredAI
     ? null
     : createNodeStructuredAiRuntime(aiDependencies);
@@ -552,7 +567,18 @@ export const createNodeArenaGenerationExecutor = (
   const safetyPolicy = readSafetyPolicy(env);
   const enableBundle = readBoolean(env, 'NEXT_PUBLIC_ENABLE_BUNDLE_SAFETY_CHECK', true);
 
+  const strict = strictGenerationHooks(options);
   return createArenaGenerationRuntime({
+    ...(options.strictPreset ? {
+      finishStrictMatch: strict.finishStrictMatch,
+      readActiveStrictMatch: strict.readActiveStrictMatch,
+      readStrictMatchIdentity: strict.readStrictMatchIdentity,
+      matchStrict: async (input) => {
+        const rejection = await strict.matchStrict(input);
+        if (!rejection) await normalizeNativeAuthority(input.payload, signatures);
+        return rejection;
+      },
+    } : {}),
     observer: options.observer,
     preparePayload: async ({ request, actorKey, generationRequestId, payload }) => {
       const readinessFailure = await options.readinessCheck?.() ?? null;
@@ -656,13 +682,41 @@ export const createNodeArenaGenerationExecutor = (
           error: 'Arena season authority unavailable',
         }, 503);
       }
+      if (requestAuditContext.deliveryMode === 'non-stream') {
+        normalized.userGuidance = readString(normalized.userGuidance).slice(0, 200) || null;
+      }
       const fundingMode: ArenaHostedFundingMode = customProviderResolution.value
         && customProviderResolution.value.provider.id !== 'system'
         ? 'hosted-byok'
         : 'hosted-system';
+      const ipAnonymized = anonymizeIp(requestIp(request));
+      if (normalized.strictRandomMatch === true) {
+        if (!options.strictPreset) return jsonResponse({code: 'STRICT_UNAVAILABLE', error: '当前服务暂不支持严格排位'}, 503);
+        const roster = normalized.combatants;
+        const own = Array.isArray(roster) && roster.length === 1 ? roster[0] : null;
+        const cardId = readString(own?.sourceDataCardId);
+        if (!cardId || own.isPreset || cardId.length > 256 || trustedPvpContext || trustedGuidance
+          || normalized.multiplayerGenerationSnapshot || normalized.webPackageRef || normalized.webPackagePromptProjection
+          || normalized.isDowngrade === true
+          || isStrictRankedModelBlacklisted(customProviderResolution.value?.modelId)
+          || !mayRequestArenaRating({ actorKey, ipAnonymized, season,
+            payload: { ...normalized, arenaFreeRankingEnabled: false, combatants: [own, {}] } })) {
+          return jsonResponse({code: 'STRICT_INVALID', error: '严格排位需一张自有角色卡及符合赛季要求的生成设置'}, 400);
+        }
+        normalized.combatants = [{ sourceDataCardId: cardId }];
+        delete normalized.teams;
+        delete normalized.teamNames;
+      }
+      const ratingEntityBinding = mayRequestArenaRating({ payload: normalized, actorKey, ipAnonymized, season })
+        ? await bindArenaRatingEntities({
+          payload: normalized, request, getD1Client: options.getD1Client,
+          resolveAuthentication: options.resolveRatingAuthentication,
+        })
+        : null;
       normalized.__arenaServerContextV1 = {
         startedAt,
-        ipAnonymized: anonymizeIp(requestIp(request)),
+        ipAnonymized,
+        ratingEntityBinding,
         ...requestAuditContext,
         fundingMode,
         ...(trustedPvpContext ? { trustedPvpContext } : {}),
@@ -671,9 +725,6 @@ export const createNodeArenaGenerationExecutor = (
           ? await signatures.verifySignature(normalized.scenario)
           : true,
       };
-      if (requestAuditContext.deliveryMode === 'non-stream') {
-        normalized.userGuidance = readString(normalized.userGuidance).slice(0, 200) || null;
-      }
       return normalized;
     },
     checkSafety: async ({ request, actorKey, payload }) => {
@@ -712,6 +763,9 @@ export const createNodeArenaGenerationExecutor = (
       if (customProvider) {
         modelOverride = customProvider.modelId === 'default' ? undefined : customProvider.modelId;
         if (customProvider.provider.baseUrl.trim()) {
+          const defaultMaxOutputTokens = customProvider.maxOutputTokens ?? resolveArenaDefaultMaxOutputTokens(
+            customProvider.providerId, customProvider.modelId, customProvider.generationOverrides?.thinking?.mode,
+          );
           providerOverride = {
             name: customProvider.provider.name,
             apiKey: customProvider.apiKey.trim(),
@@ -722,9 +776,7 @@ export const createNodeArenaGenerationExecutor = (
             retryCount: 1,
             skipProbability: 0,
             providerId: customProvider.providerId,
-            ...(customProvider.maxOutputTokens
-              ? { defaultMaxOutputTokens: customProvider.maxOutputTokens }
-              : {}),
+            ...(defaultMaxOutputTokens ? { defaultMaxOutputTokens } : {}),
             ...(customProvider.generationOverrides
               ? { generationOverrides: customProvider.generationOverrides }
               : {}),
@@ -737,11 +789,7 @@ export const createNodeArenaGenerationExecutor = (
       const config: RawGenerationConfig = {
         prompt,
         temperature: 0.9,
-        // structured-report splits the prompt itself below; every other path
-        // forwards the system role the prompt builder already produced.
-        ...(systemPrompt && resolveArenaGenerationOutputContract(payload) !== 'structured-report'
-          ? { systemPrompt }
-          : {}),
+        ...(systemPrompt ? { systemPrompt } : {}),
         ...(customProvider ? {
           generationSettingsContext: {
             providerId: customProvider.providerId,
@@ -775,24 +823,22 @@ export const createNodeArenaGenerationExecutor = (
       if (resolveArenaGenerationOutputContract(payload) === 'structured-report') {
         const mode = readString(payload.mode) || 'classic';
         const combatants = Array.isArray(payload.combatants) ? payload.combatants : [];
-        const systemPrompt = getSystemPrompt(mode, combatants);
-        const combinedPrefix = `${systemPrompt}\n\n`;
-        const taskPrompt = prompt.startsWith(combinedPrefix)
-          ? prompt.slice(combinedPrefix.length)
-          : prompt;
         const schema = buildArenaStructuredReportSchema({
           enableImpacts: payload.writeArenaHistory === true || payload.writeCurrentState === true,
           enableImpactText: payload.writeArenaHistory === true,
           enableCurrentState: payload.writeCurrentState === true,
+          mode,
         });
         const structuredInput = { combatants };
         const baseStructuredConfig: GenerationConfig<
           Record<string, unknown>,
           typeof structuredInput
         > = {
-          systemPrompt,
+          systemPrompt: systemPrompt ?? '',
+          // Older prepared snapshots may still contain a single combined prompt.
+          promptMessageMode: systemPrompt ? 'system-user' : 'legacy-user',
           temperature: 0.9,
-          promptBuilder: () => taskPrompt,
+          promptBuilder: () => prompt,
           schema,
           taskName: `生成${mode}模式故事`,
           ...(customProvider ? {

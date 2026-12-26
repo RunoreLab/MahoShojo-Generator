@@ -10,8 +10,8 @@
 
 1.  **安装 Node.js 与 pnpm**
 
-      * 本项目使用 pnpm 作为包管理器与脚本调度入口，推荐 Node.js v24.14.0，最低要求 Node.js 22。
-      * 安装 Node.js 后，可通过 Corepack 启用固定版本：`corepack prepare pnpm@11.3.0 --activate`。
+      * 按根目录 `.node-version` 安装 Node.js，并使用 `package.json` 的 `packageManager` 所固定的 pnpm。
+      * Node 26 不内置 Corepack，可用 npm 全局安装项目固定的 pnpm 版本。
       * 当前测试运行器已迁移到 Vitest，运维脚本入口统一通过 `pnpm` 调度；本地运行、测试和常规维护不再需要安装 Bun。
 
 2.  **获取 AI 提供商 API Key**
@@ -27,7 +27,7 @@
 
   * **方式一 (推荐):** 直接下载 ZIP 压缩包。
 
-    1.  访问项目 GitHub 页面: [https://github.com/colasama/MahoShojo-Generator](https://github.com/colasama/MahoShojo-Generator)
+    1.  访问项目 GitHub 页面: [https://github.com/RunoreLab/MahoShojo-Generator](https://github.com/RunoreLab/MahoShojo-Generator)
     2.  点击绿色的 **`< > Code`** 按钮，然后选择 **`Download ZIP`**。
     3.  下载后，将文件解压到一个你喜欢的位置。
 
@@ -35,7 +35,7 @@
 
       * 打开你的终端，输入以下命令并回车：
         ```bash
-        git clone https://github.com/colasama/MahoShojo-Generator.git
+        git clone https://github.com/RunoreLab/MahoShojo-Generator.git
         ```
       * 这会在当前目录下创建一个名为 `MahoShojo-Generator` 的文件夹。
 
@@ -152,7 +152,7 @@ pnpm build
 
 #### 第 7 步：配置 Cloudflare D1 Binding（Auth/ORM 必需）
 
-部署到 Cloudflare Pages 时，请在项目环境变量中设置 `PNPM_VERSION=11.3.0`，确保平台使用与仓库 `packageManager` 一致的 pnpm 版本。
+部署到 Cloudflare Pages 时，请在项目环境变量中设置 `PNPM_VERSION=11.28.6`，确保平台使用与仓库 `packageManager` 一致的 pnpm 版本。
 
 如果你要启用 Better Auth 与 Drizzle（推荐），需要在 `wrangler.toml` 中配置 `DB` 绑定。
 

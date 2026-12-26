@@ -17,6 +17,7 @@ interface StreamBattleActionsProps {
 
 export function StreamBattleActions({ onGenerate, isLoading }: StreamBattleActionsProps) {
   const useBattleSelector = <T,>(selector: (state: BattleStoreState) => T) => useBattleStore(selector);
+  const strictRandom = useBattleSelector((state) => state.strictRandomMatchEnabled);
   const combatants = useBattleSelector((state) => state.combatants);
   const battleMode = useBattleSelector((state) => state.battleMode);
   const isMatching = useBattleSelector((state) => state.isMatching);
@@ -46,7 +47,7 @@ export function StreamBattleActions({ onGenerate, isLoading }: StreamBattleActio
         disabled={
           isLoading ||
           !!isMatching ||
-          (battleMode === 'daily' || battleMode === 'scenario'
+          (strictRandom ? combatants.length !== 1 : battleMode === 'daily' || battleMode === 'scenario'
             ? combatants.length < 1
             : combatants.length < 2)
         }

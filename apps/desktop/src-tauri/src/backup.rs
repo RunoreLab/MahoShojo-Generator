@@ -16,7 +16,9 @@ use sha2::{Digest, Sha256};
 use crate::blob::{blob_path, parse_digest, BlobPaths};
 use crate::library::LocalLibrary;
 use crate::maintenance::MaintenancePermit;
-use crate::store::{lock_connection, SCHEMA_VERSION};
+use crate::store::lock_connection;
+#[cfg(test)]
+use crate::store::SCHEMA_VERSION;
 
 const BACKUPS_DIRECTORY: &str = "backups";
 const DATABASE_FILE: &str = "library.sqlite";
@@ -144,18 +146,120 @@ pub fn create_backup_in_window(
     library: &LocalLibrary,
     _window: &MaintenancePermit,
 ) -> Result<BackupSummary, BackupError> {
-    let root = library.data_root().join(BACKUPS_DIRECTORY);
-    require_real_directory(library.data_root())?;
+    create_backup_from_snapshot(library.data_root(), |target| {
+        let connection = lock_connection(library.connection()).map_err(|_| BackupError::Failed)?;
+        write_snapshot(&connection, target)
+    })
+}
+
+/// The cross-11 file-open path calls these checks. A missing
+/// main file with SQLite sidecars or managed blobs is not a fresh library.
+pub(crate) fn check_upgrade_source_path(data_root: &Path) -> Result<bool, BackupError> {
+    let mut had_sidecars = false;
+    for name in ["library.sqlite-wal", "library.sqlite-shm"] {
+        match fs::symlink_metadata(data_root.join(name)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(BackupError::SourceUnavailable),
+            Ok(_) => had_sidecars = true,
+        }
+    }
+    match fs::symlink_metadata(data_root.join(DATABASE_FILE)) {
+        // SQLite may delete a WAL on the very first read of a zero-page main.
+        Ok(metadata) if metadata.len() == 0 && had_sidecars => Err(BackupError::Corrupt),
+        Ok(_) => Ok(had_sidecars),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if had_sidecars {
+                return Err(BackupError::Corrupt);
+            }
+            require_no_managed_blobs(data_root)?;
+            Ok(false)
+        }
+        Err(_) => Err(BackupError::SourceUnavailable),
+    }
+}
+
+pub(crate) fn backup_before_history_upgrade(
+    data_root: &Path,
+    connection: &Connection,
+    had_sidecars: bool,
+) -> Result<(), BackupError> {
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|_| BackupError::Corrupt)?;
+    let target = crate::store::supported_schema_version();
+    if version >= target {
+        // An installed version label is not proof of the corresponding shape.
+        verify_sqlite_schema(connection)?;
+        return Ok(());
+    }
+    if !is_regular_file(&data_root.join(DATABASE_FILE)) {
+        return Err(BackupError::Corrupt);
+    }
+    if version == 0 {
+        if had_sidecars {
+            return Err(BackupError::Corrupt);
+        }
+        let empty: bool = connection
+            .query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|_| BackupError::Corrupt)?;
+        if !empty {
+            return Err(BackupError::Corrupt);
+        }
+        // Do not initialize a mislabeled old library or ignore orphaned assets.
+        return require_no_managed_blobs(data_root);
+    }
+    if !(1..target).contains(&version) {
+        return Err(BackupError::UnsupportedVersion);
+    }
+    // Reject mislabeled history/image schemas before reserving any backup directory.
+    verify_sqlite_schema(connection)?;
+    create_pre_upgrade_backup(data_root, connection).map(|_| ())
+}
+
+fn require_no_managed_blobs(data_root: &Path) -> Result<(), BackupError> {
+    let root = BlobPaths::under(data_root);
+    match fs::symlink_metadata(root.root()) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        _ => require_real_directory(root.root())?,
+    }
+    if fs::read_dir(root.root())
+        .map_err(|_| BackupError::SourceUnavailable)?
+        .next()
+        .is_some()
+    {
+        return Err(BackupError::Corrupt);
+    }
+    Ok(())
+}
+
+/// Startup only: the caller owns InstanceGuard and has not exposed any stores or
+/// run migrations. Runtime callers must use the maintenance-window entry above.
+fn create_pre_upgrade_backup(
+    data_root: &Path,
+    connection: &Connection,
+) -> Result<BackupSummary, BackupError> {
+    create_backup_from_snapshot(data_root, |target| write_snapshot(connection, target))
+}
+
+fn create_backup_from_snapshot(
+    data_root: &Path,
+    snapshot: impl FnOnce(&Path) -> Result<(), BackupError>,
+) -> Result<BackupSummary, BackupError> {
+    let root = data_root.join(BACKUPS_DIRECTORY);
+    require_real_directory(data_root)?;
     if !root.exists() {
         fs::create_dir(&root).map_err(|_| BackupError::SourceUnavailable)?;
     }
     require_real_directory(&root)?;
     let (backup_id, directory) = reserve_backup_directory(&root)?;
 
-    // The directory is intentionally retained on failure. It has no final manifest and
-    // therefore cannot be treated as restorable; list_backups reports it as invalid.
-    let summary = build_backup(library, &directory, backup_id)?;
-    Ok(summary)
+    // Retain failed attempts for diagnosis. Only full verification, never merely
+    // a directory or manifest, authorizes restore or the following migration.
+    build_backup(data_root, &directory, backup_id, snapshot)
 }
 
 pub fn list_backups(root: &Path) -> Result<BackupList, BackupError> {
@@ -308,11 +412,11 @@ fn verify_components(
     if schema_version >= 4 {
         verify_no_package_without_reference(&database)?;
     }
-    let db_blobs = if schema_version >= 3 {
-        read_blob_rows(&database)?
-    } else {
-        Vec::new()
-    };
+    let db_blobs = read_schema_blobs(&database, schema_version)?;
+    if schema_version >= 12 {
+        crate::image_asset::verify_files(&database, blobs_root)
+            .map_err(|_| BackupError::Corrupt)?;
+    }
     if db_blobs.len() > MAX_BLOB_ENTRIES || db_blobs.len() != manifest.blobs.len() {
         return Err(BackupError::Corrupt);
     }
@@ -362,9 +466,10 @@ fn verify_components(
 }
 
 fn build_backup(
-    library: &LocalLibrary,
+    data_root: &Path,
     directory: &Path,
     backup_id: String,
+    snapshot: impl FnOnce(&Path) -> Result<(), BackupError>,
 ) -> Result<BackupSummary, BackupError> {
     let created_at = timestamp_now()?;
     let database_target = directory.join(DATABASE_FILE);
@@ -375,20 +480,20 @@ fn build_backup(
         .into_temp_path();
     let database_temp_path = database_temp.to_path_buf();
 
-    // Maintenance blocks all mutating IPC while VACUUM INTO reads the live database.
-    // The connection lock serializes this snapshot with every SQL operation as well.
-    {
-        let connection = lock_connection(library.connection()).map_err(|_| BackupError::Failed)?;
-        let path = database_temp_path.to_str().ok_or(BackupError::Failed)?;
-        connection
-            .execute("VACUUM INTO ?1", rusqlite::params![path])
-            .map_err(|_| BackupError::Failed)?;
-    }
+    // The runtime caller locks only the snapshot, retaining its maintenance
+    // permit throughout the copy. Startup instead holds the application lock.
+    snapshot(&database_temp_path)?;
 
     let snapshot = open_immutable_database(&database_temp_path)?;
-    verify_sqlite(&snapshot)?;
-    let blobs = read_blob_rows(&snapshot)?;
-    verify_no_package_without_reference(&snapshot)?;
+    let snapshot_schema = verify_sqlite(&snapshot)?;
+    if snapshot_schema >= 12 {
+        crate::image_asset::verify_files(&snapshot, BlobPaths::under(data_root).root())
+            .map_err(|_| BackupError::Corrupt)?;
+    }
+    let blobs = read_schema_blobs(&snapshot, snapshot_schema)?;
+    if snapshot_schema >= 4 {
+        verify_no_package_without_reference(&snapshot)?;
+    }
     let (database_bytes, database_digest) = digest_file(&database_temp_path)?;
     drop(snapshot);
     OpenOptions::new()
@@ -401,9 +506,13 @@ fn build_backup(
         .persist_noclobber(&database_target)
         .map_err(|_| BackupError::Failed)?;
 
-    let source_paths = BlobPaths::under(library.data_root());
+    let source_paths = BlobPaths::under(data_root);
     let destination_paths = BlobPaths::under(directory);
-    require_real_directory(source_paths.root())?;
+    // Schemas 1–2 predate managed blobs. Later schemas require their source
+    // directory even with zero rows; missing assets must not look like a new DB.
+    if snapshot_schema >= 3 {
+        require_real_directory(source_paths.root())?;
+    }
     fs::create_dir_all(destination_paths.root()).map_err(|_| BackupError::SourceUnavailable)?;
     let mut manifest_blobs = Vec::with_capacity(blobs.len());
     let mut blob_bytes = 0_u64;
@@ -428,7 +537,7 @@ fn build_backup(
     // final completion marker. verify_backup also compares the metadata table to manifest.
     let manifest = BackupManifest {
         format_version: MANIFEST_VERSION,
-        schema_version: Some(SCHEMA_VERSION),
+        schema_version: Some(snapshot_schema),
         backup_id: backup_id.clone(),
         created_at: created_at.clone(),
         database: ManifestFile {
@@ -454,11 +563,53 @@ fn build_backup(
         .map_err(|_| BackupError::Failed)?;
     sync_directory(directory)?;
 
-    let summary = verify_backup(library.data_root(), &backup_id)?;
+    let summary = verify_backup(data_root, &backup_id)?;
     if summary.database_bytes != database_bytes || summary.blob_bytes != blob_bytes {
         return Err(BackupError::Corrupt);
     }
     Ok(summary)
+}
+
+fn write_snapshot(connection: &Connection, target: &Path) -> Result<(), BackupError> {
+    let schema: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|_| BackupError::Corrupt)?;
+    let page_count: u64 = connection
+        .query_row("PRAGMA page_count", [], |row| row.get(0))
+        .map_err(|_| BackupError::Failed)?;
+    let page_size: u64 = connection
+        .query_row("PRAGMA page_size", [], |row| row.get(0))
+        .map_err(|_| BackupError::Failed)?;
+    let blob_bytes = read_schema_blobs(connection, schema)?
+        .iter()
+        .try_fold(0_u64, |sum, row| {
+            sum.checked_add(row.byte_length).ok_or(BackupError::Failed)
+        })?;
+    // A lower bound for the backup, not a promise of enough space for migration,
+    // WAL growth or restore staging. Every subsequent I/O still fails closed.
+    let minimum = page_count
+        .checked_mul(page_size)
+        .and_then(|n| n.checked_add(blob_bytes))
+        .ok_or(BackupError::Failed)?;
+    let directory = target.parent().ok_or(BackupError::Failed)?;
+    if fs4::available_space(directory).map_err(|_| BackupError::SourceUnavailable)? < minimum {
+        return Err(BackupError::SourceUnavailable);
+    }
+    connection
+        .execute(
+            "VACUUM INTO ?1",
+            rusqlite::params![target.to_str().ok_or(BackupError::Failed)?],
+        )
+        .map_err(|_| BackupError::Failed)?;
+    Ok(())
+}
+
+fn read_schema_blobs(connection: &Connection, schema: i64) -> Result<Vec<BlobRow>, BackupError> {
+    if schema < 3 {
+        Ok(Vec::new())
+    } else {
+        read_blob_rows(connection)
+    }
 }
 
 fn read_blob_rows(connection: &Connection) -> Result<Vec<BlobRow>, BackupError> {
@@ -534,11 +685,14 @@ pub(crate) fn verified_blob_names(
     .map(|(_, names)| names)
 }
 
-fn verify_sqlite(connection: &Connection) -> Result<i64, BackupError> {
+/// Installed-library shape checks shared by startup and backup verification.
+/// Do not hash every historical Story payload on every ordinary reopen.
+pub(crate) fn verify_sqlite_schema(connection: &Connection) -> Result<i64, BackupError> {
+    let maximum_version = crate::store::supported_schema_version();
     let version = connection
         .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
         .map_err(|_| BackupError::Corrupt)?;
-    if !(1..=SCHEMA_VERSION).contains(&version) {
+    if !(1..=maximum_version).contains(&version) {
         return Err(BackupError::UnsupportedVersion);
     }
     let mut statement = connection
@@ -557,6 +711,8 @@ fn verify_sqlite(connection: &Connection) -> Result<i64, BackupError> {
     if versions != (1..=version).collect::<Vec<_>>() {
         return Err(BackupError::Corrupt);
     }
+    crate::magic_tea_party::verify_schema(connection, version).map_err(|_| BackupError::Corrupt)?;
+    crate::image_asset::verify_schema(connection, version).map_err(|_| BackupError::Corrupt)?;
     // Check the actual tables/columns for this historical schema, not just its labels.
     for (introduced, table, columns) in [
         (1, "schema_migration", "version, applied_at"),
@@ -565,6 +721,11 @@ fn verify_sqlite(connection: &Connection) -> Result<i64, BackupError> {
         (3, "blob", "digest, byte_length, created_at, last_referenced_at"),
         (4, "local_web_package", "id, document, ref_digest, updated_at, updated_at_sort, deleted_at, archive_byte_length"),
         (4, "web_package_archive_ref", "package_id, digest"),
+        (5, "arena_story_session", "id, document, document_bytes, document_digest, seed_document, seed_bytes, seed_digest, revision, title_preview, title_truncated, mode, chapter_plan, created_at, updated_at, chapter_count, last_chapter_id, working_checkpoint_id, last_input_checkpoint_id"),
+        (5, "arena_story_chapter", "id, session_id, chapter_index, action, source_chapter_id, title_preview, title_truncated, created_at, markdown_bytes, document, document_bytes, document_digest, operation_id, operation_digest, receipt"),
+        (5, "arena_story_checkpoint", "id, session_id, boundary_index, chapter_id, document, document_bytes, document_digest"),
+        (6, "arena_story_pending", "token,product,request_id,revision,active,metadata,total_bytes,save_attempt,restored"),
+        (6, "arena_story_pending_part", "id,token,kind,byte_length,received_bytes,digest,payload"),
     ] {
         if version >= introduced {
             let is_table: bool = connection.query_row(
@@ -582,6 +743,45 @@ fn verify_sqlite(connection: &Connection) -> Result<i64, BackupError> {
             if exists { return Err(BackupError::Corrupt); }
         }
     }
+    // v7 extends the existing v6 table. Do not add another table-presence
+    // tuple above: that would incorrectly reject every historical v6 backup.
+    if version >= 6 {
+        let claim_column: Option<(String, bool)> = connection.query_row(
+            r#"SELECT type, "notnull" FROM pragma_table_info('arena_story_pending') WHERE name='create_claim'"#,
+            [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional().map_err(|_| BackupError::Corrupt)?;
+        if if version >= 7 {
+            claim_column != Some(("TEXT".into(), false))
+        } else {
+            claim_column.is_some()
+        } {
+            return Err(BackupError::Corrupt);
+        }
+    }
+    // v8 keeps the same pending table; historical v1–v7 backups must never
+    // read or be required to contain its Native-only cleanup intent column.
+    if version >= 6 {
+        let abandon_column: Option<(String, bool)> = connection.query_row(
+            r#"SELECT type, "notnull" FROM pragma_table_info('arena_story_pending') WHERE name='abandon_requested'"#,
+            [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional().map_err(|_| BackupError::Corrupt)?;
+        if if version >= 8 {
+            abandon_column != Some(("INTEGER".into(), true))
+        } else {
+            abandon_column.is_some()
+        } {
+            return Err(BackupError::Corrupt);
+        }
+    }
+    if version >= 5 {
+        crate::arena_story::branch::history::verify_schema(connection, version)
+            .map_err(|_| BackupError::Corrupt)?;
+    }
+    Ok(version)
+}
+
+pub(crate) fn verify_sqlite(connection: &Connection) -> Result<i64, BackupError> {
+    let version = verify_sqlite_schema(connection)?;
     let integrity = connection
         .query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
         .map_err(|_| BackupError::Corrupt)?;
@@ -594,6 +794,23 @@ fn verify_sqlite(connection: &Connection) -> Result<i64, BackupError> {
     let mut rows = statement.query([]).map_err(|_| BackupError::Corrupt)?;
     if rows.next().map_err(|_| BackupError::Corrupt)?.is_some() {
         return Err(BackupError::Corrupt);
+    }
+    if version == 13 {
+        crate::arena_story::branch::history::audit_relations(connection)
+            .map_err(|_| BackupError::Corrupt)?;
+    } else if (9..=12).contains(&version) {
+        crate::arena_story::branch::audit::audit_relations(connection)
+            .map_err(|_| BackupError::Corrupt)?;
+    } else if version >= 5 {
+        // Historical backups keep the strict v1-only reader. Never infer branch
+        // support from a receipt discriminant in a schema 5–8 file.
+        crate::arena_story::audit_relations(connection).map_err(|_| BackupError::Corrupt)?;
+    }
+    if version >= 12 {
+        crate::image_asset::verify_relations(connection).map_err(|_| BackupError::Corrupt)?;
+    }
+    if version >= 6 {
+        crate::arena_story::pending::audit(connection).map_err(|_| BackupError::Corrupt)?;
     }
     Ok(version)
 }
@@ -853,7 +1070,7 @@ mod tests {
         crate::blob::digest_of(b"PK\x03\x04")
     }
 
-    fn historical_backup(root: &Path, version: i64, format_version: u32) -> String {
+    pub(super) fn historical_backup(root: &Path, version: i64, format_version: u32) -> String {
         let id = "local-library-20261003T000000Z";
         let directory = root.join(BACKUPS_DIRECTORY).join(id);
         fs::create_dir_all(directory.join("blobs")).expect("backup directories");
@@ -1250,7 +1467,7 @@ mod tests {
             .expect("live record remains readable")
             .is_some());
         assert!(
-            !library.enter_maintenance("probe").is_err(),
+            library.enter_maintenance("probe").is_ok(),
             "failed backup releases its permit"
         );
     }
@@ -1302,4 +1519,83 @@ mod tests {
         assert_eq!(saved, profile);
         assert!(!saved.contains("secretValue"));
     }
+
+    #[test]
+    fn historical_story_backups_never_dispatch_v2_receipts_to_the_new_reader() {
+        for version in 5..=8 {
+            let connection = crate::arena_story::branch::schema::tests::connection(version);
+            // Use the expanded physical tables without advancing the historical
+            // version/journal. This graph is valid for the NEW reader, so a wrong
+            // dispatch would really pass instead of failing for an unrelated reason.
+            connection.execute_batch("BEGIN").unwrap();
+            connection
+                .execute_batch(crate::arena_story::branch::schema::MIGRATION_9)
+                .unwrap();
+            connection.execute_batch("COMMIT").unwrap();
+            crate::arena_story::branch::schema::tests::fixture(&connection, true);
+            crate::arena_story::branch::audit::audit_relations(&connection).unwrap();
+            assert_eq!(
+                verify_sqlite(&connection),
+                Err(BackupError::Corrupt),
+                "v{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn schema9_through_tea11_branch_backups_keep_versioned_audit_dispatch() {
+        for version in [9, 10, 11] {
+            let connection = crate::arena_story::branch::schema::tests::connection(version);
+            crate::arena_story::branch::schema::tests::fixture(&connection, true);
+            assert_eq!(verify_sqlite(&connection), Ok(version));
+            connection.execute_batch("UPDATE arena_story_chapter SET receipt=json_set(receipt,'$.branchOperationId','forged') WHERE chapter_index=1").unwrap();
+            assert_eq!(verify_sqlite(&connection), Err(BackupError::Corrupt));
+        }
+    }
+
+    #[test]
+    fn real_schema9_branch_backup_restores_into_tea11_without_rewriting_rows() {
+        let temp = scratch();
+        let root = temp.path();
+        let library = LocalLibrary::open(root).unwrap();
+        let id = historical_backup(root, 9, MANIFEST_VERSION);
+        let directory = root.join(BACKUPS_DIRECTORY).join(&id);
+        let path = directory.join(DATABASE_FILE);
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        crate::arena_story::branch::schema::tests::fixture(&c, true);
+        let before = crate::arena_story::branch::schema::tests::all_column_hashes(&c);
+        assert_eq!(verify_sqlite(&c), Ok(9));
+        drop(c);
+        let original = fs::read(&path).unwrap();
+        let manifest_path = directory.join(MANIFEST_FILE);
+        let mut manifest: BackupManifest =
+            serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+        let (bytes, digest) = digest_file(&path).unwrap();
+        manifest.database.byte_length = bytes;
+        manifest.database.digest = digest;
+        fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+        verify_backup(root, &id).unwrap();
+        drop(crate::restore::prepare_restore(&library, &id).unwrap());
+        drop(library);
+        crate::restore::recover_pending(root).unwrap();
+        let restored = LocalLibrary::open(root).unwrap();
+        let c = restored.connection().lock().unwrap();
+        assert_eq!(verify_sqlite(&c), Ok(SCHEMA_VERSION));
+        assert_eq!(
+            before,
+            crate::arena_story::branch::schema::tests::all_column_hashes(&c)
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM arena_story_session", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
 }
+
+#[cfg(test)]
+#[path = "backup_history_tests.rs"]
+mod history_tests;

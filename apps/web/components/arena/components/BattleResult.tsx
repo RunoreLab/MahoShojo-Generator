@@ -1,22 +1,27 @@
 'use client';
+import { formatStreamMetaStatus } from '@/lib/arena/stream-meta';
+import { CombatantRepairPanel } from '@mahoshojo/ui-web/arena-report-views';
+
+import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
 
 import SaveToCloudButton from '@/components/SaveToCloudButton';
-import { NewsReport, type BattleReportIllustrationAsset } from '@/components/BattleReportCard';
+import type { NewsReport, BattleReportIllustrationAsset } from '@/components/BattleReportCard';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useBattleStore } from '../stores/useBattleStore';
 import { useBattleEngine } from '../hooks/useBattleEngine';
 import { useCombatantRepair } from '../hooks/useCombatantRepair';
 import { getCombatantDisplayName } from '../utils/characterValidator';
 import { inferTemplate } from '@/lib/data-card-converter';
 import { BattleStoreState, CombatantData } from '../types';
-import { MarkdownBlock } from '@/components/MarkdownBlock';
+import { MarkdownBlock } from './DeferredArenaRenderers';
 import { CollapsibleSection } from '@/components/shared/CollapsibleSection';
 import { JsonSizeIndicator } from '@/components/shared/JsonSizeIndicator';
-import { BattleIllustrationPanel } from './BattleIllustrationPanel';
+import { BattleIllustrationPanel } from './DeferredArenaRenderers';
 import { BattleResultPresentation } from './BattleResultPresentation';
 import { CombatantUpdatesPresentation } from './CombatantUpdatesPresentation';
 import { resolveBattleReportCardManualWidthPx } from '../utils/battleReportCardWidth';
+import { resolveBattleResultContext } from '../utils/battleResultContext';
 import { downloadBlob } from '@/lib/client/blobUrl';
 
 interface BattleResultProps {
@@ -33,12 +38,22 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
   } = useBattleEngine();
   const combatantRepair = useCombatantRepair();
   const useBattleSelector = <T,>(selector: (state: BattleStoreState) => T) => useBattleStore(selector);
+  const resultSectionRef = useRef<HTMLDivElement | null>(null);
+  const beginResultNavigation = useGeneratedResultAutoScroll(resultSectionRef);
+  const resultNavigation = useBattleSelector((state) => state.resultNavigation);
+  // 再次进入页面时已有结果仅展示；只有挂载后新发出的请求结果通知才定位。
+  const observedNavigation = useRef(resultNavigation);
+  useEffect(() => {
+    if (observedNavigation.current === resultNavigation) return;
+    observedNavigation.current = resultNavigation;
+    if (resultNavigation) beginResultNavigation(resultNavigation.request, resultNavigation.signal)();
+  }, [beginResultNavigation, resultNavigation]);
   const adjudicationResults = useBattleSelector((state) => state.adjudicationResults);
   const newsReport = useBattleSelector((state) => state.newsReport);
   const resultReportFormat = useBattleSelector((state) => state.resultReportFormat);
   const resultWebReady = useBattleSelector((state) => state.resultWebReady);
   const resultWebPackage = useBattleSelector((state) => state.resultWebPackage);
-  const generationMode = useBattleSelector((state) => state.generationMode);
+  const resultContext = useBattleSelector((state) => state.resultContext);
   const streamingMarkdown = useBattleSelector((state) => state.streamingMarkdown);
   const streamReporterInfo = useBattleSelector((state) => state.streamReporterInfo);
   const streamUserGuidance = useBattleSelector((state) => state.streamUserGuidance);
@@ -55,22 +70,19 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
   const latestAiImpacts = useBattleSelector((state) => state.latestAiImpacts);
   const lastGenerationId = useBattleSelector((state) => state.lastGenerationId);
   const settings = useBattleSelector((state) => state.settings);
-  const battleMode = useBattleSelector((state) => state.battleMode);
-  const scenario = useBattleSelector((state) => state.scenario);
   const isCancellingArenaGeneration = arenaGenerationConnectionState === 'cancelling';
   const [illustrationAsset, setIllustrationAsset] = useState<BattleReportIllustrationAsset | null>(null);
   const battleReportCardWidthPx = resolveBattleReportCardManualWidthPx(settings);
 
-  const scenarioDisplayName = useMemo(() => {
-    if (battleMode !== 'scenario') return undefined;
-    const rawTitle = (scenario.content as any)?.title ?? (scenario.content as any)?.name;
-    if (typeof rawTitle === 'string' && rawTitle.trim()) {
-      return rawTitle.trim();
-    }
-    return scenario.fileName ?? undefined;
-  }, [battleMode, scenario.content, scenario.fileName]);
+  const displayContext = useMemo(() => resolveBattleResultContext({
+    resultContext, newsReport, streamingMarkdown,
+  }), [resultContext, newsReport, streamingMarkdown]);
+  const generationMode = displayContext?.generationMode;
+  const battleMode = displayContext?.battleMode ?? undefined;
+  const scenarioDisplayName = displayContext?.scenarioDisplayName ?? undefined;
 
-  const hasBattleReport = generationMode === 'stream' ? Boolean(streamingMarkdown) : Boolean(newsReport);
+  const hasBattleReport = generationMode === 'stream' ? Boolean(streamingMarkdown)
+    : generationMode === 'non-stream' && Boolean(newsReport);
   const shouldShowIllustrationPanel = hasBattleReport && !isGenerating;
   const illustrationPanelKey = `${generationMode}:${lastGenerationId ?? 'no-id'}:${
     generationMode === 'stream'
@@ -122,7 +134,7 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
   const streamMetaDebugSummary = useMemo(() => {
     if (!streamUpdateMetaDebug) return null;
     const sourceLabel = streamUpdateMetaDebug.source === 'sse' ? 'SSE' : '注释解析';
-    const okLabel = streamUpdateMetaDebug.parseOk ? '解析成功' : '解析失败';
+    const okLabel = formatStreamMetaStatus(streamUpdateMetaDebug);
     const rawLabel = streamUpdateMetaDebug.raw ? (streamUpdateMetaDebug.rawTruncated ? 'raw 已截断' : 'raw 可用') : 'raw 缺失';
     return `${sourceLabel}｜${okLabel}｜${rawLabel}`;
   }, [streamUpdateMetaDebug]);
@@ -153,6 +165,7 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
 
   return (
     <>
+      <div ref={resultSectionRef}>
       <BattleResultPresentation
         report={generationMode === 'stream'
           ? isGenerating || streamingMarkdown !== null
@@ -184,7 +197,7 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
                 cardWidthPx: battleReportCardWidthPx,
               }
             : null
-          : newsReport
+          : generationMode === 'non-stream' && newsReport
             ? newsReport.reportFormat === 'web'
               ? {
                   format: 'web-document',
@@ -194,6 +207,7 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
                   webReady: resultWebReady,
                   isStreaming: false,
                   mode: battleMode,
+                  scenarioName: scenarioDisplayName,
                   reporterInfo: newsReport.reporterInfo,
                   userGuidance: newsReport.userGuidance,
                   characterGuidances: newsReport.characterGuidances,
@@ -215,10 +229,12 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
         onSaveImage={onSaveImage}
         adjudicationResults={adjudicationResults}
       />
+      </div>
 
       {shouldShowIllustrationPanel && (
         <BattleIllustrationPanel
           key={illustrationPanelKey}
+          ownerKey={lastGenerationId ?? (generationMode === 'stream' ? streamingMarkdown : newsReport)}
           headline={generationMode === 'stream' ? null : (newsReport?.headline ?? null)}
           reportBody={generationMode === 'stream' ? null : (newsReport?.article?.body ?? null)}
           reportMarkdown={generationMode === 'stream' ? (streamingMarkdown ?? null) : null}
@@ -260,25 +276,11 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
           renderBeforeItems={(
             <>
               {combatantRepair.hasRepairContext && !combatantRepair.isInRoom && (
-                <CollapsibleSection
-                  title="自定义修复本次角色变化"
-                  description="AI 只生成可编辑草稿；应用后会得到 unsigned、non-canonical 的当前会话副本"
-                  defaultOpen={false}
-                  storageKey="arena.section.combatantRepair.open"
-                  variant="panel"
-                >
-                  <div className="space-y-3 text-sm text-gray-700">
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900">
-                      修复原生角色或 preset/DataCard 时，会创建非原生可编辑版本；服务器不会重新签名，源角色也不会被自动覆盖。
-                    </div>
-
-                    {combatantRepair.isRepairAppliedForGeneration && (
-                      <div className="rounded-lg border border-purple-200 bg-purple-50 p-3 text-purple-800">
-                        当前 roster 已应用本次自定义修复。同 generation 的服务器权威重试已禁用；生成新战报后会恢复。
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-2">
+                <CombatantRepairPanel draft={combatantRepair.draftText} onDraftChange={combatantRepair.setDraftText}
+                  onApply={() => { void combatantRepair.applyArenaRepairDraft(); }} applying={combatantRepair.isApplyingRepair}
+                  disabled={isGenerating || combatantRepair.isGeneratingDraft || combatantRepair.isCombatantMutationPending}
+                  applied={combatantRepair.isRepairAppliedForGeneration} error={combatantRepair.repairError} notice={combatantRepair.repairNotice}
+                  storageKey="arena.section.combatantRepair.open" aiControls={(<div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => combatantRepair.generateAiRepairDraft()}
@@ -305,52 +307,7 @@ export function BattleResult({ onSaveImage }: BattleResultProps) {
                           AI 草稿需要开启历战记录或当前状态写入；手动编辑仍可使用。
                         </span>
                       )}
-                    </div>
-
-                    <label className="block">
-                      <span className="mb-1 block font-medium text-gray-700">手动编辑修复草稿</span>
-                      <textarea
-                        value={combatantRepair.draftText}
-                        onChange={(event) => combatantRepair.setDraftText(event.target.value)}
-                        rows={12}
-                        spellCheck={false}
-                        className="w-full rounded-lg border border-gray-300 bg-white p-3 font-mono text-xs leading-5 text-gray-800 outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-100"
-                        placeholder={'{"impacts":[{"combatantIndex":0,"characterName":"角色名","impact":"修复后的历战影响"}]}'}
-                      />
-                    </label>
-                    <div className="text-xs text-gray-500">
-                      可只提交需要修改的角色。重名角色必须保留 combatantIndex；也可粘贴 MAHOSHOJO_ARENA_META 内容。
-                    </div>
-
-                    {combatantRepair.repairError && (
-                      <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-700">
-                        {combatantRepair.repairError}
-                      </div>
-                    )}
-                    {combatantRepair.repairNotice && (
-                      <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-green-800">
-                        {combatantRepair.repairNotice}
-                      </div>
-                    )}
-
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => combatantRepair.applyArenaRepairDraft()}
-                        disabled={
-                          isGenerating
-                          || combatantRepair.isGeneratingDraft
-                          || combatantRepair.isApplyingRepair
-                          || combatantRepair.isCombatantMutationPending
-                          || !combatantRepair.draftText.trim()
-                        }
-                        className="rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {combatantRepair.isApplyingRepair ? '应用中...' : '应用修复'}
-                      </button>
-                    </div>
-                  </div>
-                </CollapsibleSection>
+                    </div>)} />
               )}
               {generationMode === 'stream' && streamUpdateMetaDebug && (
                 <CollapsibleSection

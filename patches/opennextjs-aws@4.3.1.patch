@@ -1,0 +1,21 @@
+diff --git a/dist/build/copyTracedFiles.js b/dist/build/copyTracedFiles.js
+--- a/dist/build/copyTracedFiles.js
++++ b/dist/build/copyTracedFiles.js
+@@ -237,5 +237,16 @@
+         if (symlink) {
+             try {
+-                symlinkSync(symlink, to);
++                // Next standalone uses absolute pnpm junctions on Windows. Resolve
++                // them inside this output so the bundler sees OpenNext's patched files.
++                if (process.platform === "win32" && path.isAbsolute(symlink) && statSync(from).isDirectory()) {
++                    const toRoot = path.relative(path.join(standaloneDir, packagePath), standaloneDir);
++                    const target = path.relative(path.resolve(buildOutputPath, toRoot), symlink);
++                    if (!target || path.isAbsolute(target) || target === ".." || target.startsWith(".." + path.sep)) {
++                        throw new Error("Unexpected junction outside Next tracing root: " + from);
++                    }
++                    symlinkSync(path.resolve(outputDir, target), to, "junction");
++                } else {
++                    symlinkSync(symlink, to);
++                }
+             }
+             catch (e) {

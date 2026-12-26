@@ -39,6 +39,16 @@
       "name": "HOSTED_DR_TELEMETRY_AGGREGATE_LIMITER",
       "namespace_id": "73005",
       "simple": { "limit": 2048, "period": 60 }
+    },
+    {
+      "name": "PASSKEY_REQUEST_LIMITER",
+      "namespace_id": "73006",
+      "simple": { "limit": 48, "period": 60 }
+    },
+    {
+      "name": "PASSKEY_CONFIRM_LIMITER",
+      "namespace_id": "73007",
+      "simple": { "limit": 16, "period": 60 }
     }
   ],
   "assets": {
@@ -80,7 +90,9 @@
         ]
       },
       "vars": {
-        "HONO_CORS_ORIGINS": "https://mahoshojo.colanns.me"
+        "HONO_CORS_ORIGINS": "https://mahoshojo.colanns.me",
+        "NEXT_PUBLIC_HOSTED_API_ENVIRONMENT": "production",
+        "PASSKEY_ORIGIN": "https://mahoshojo.colanns.me"
       },
       "ratelimits": [
         {
@@ -107,6 +119,16 @@
           "name": "HOSTED_DR_TELEMETRY_AGGREGATE_LIMITER",
           "namespace_id": "73005",
           "simple": { "limit": 2048, "period": 60 }
+        },
+        {
+          "name": "PASSKEY_REQUEST_LIMITER",
+          "namespace_id": "73006",
+          "simple": { "limit": 48, "period": 60 }
+        },
+        {
+          "name": "PASSKEY_CONFIRM_LIMITER",
+          "namespace_id": "73007",
+          "simple": { "limit": 16, "period": 60 }
         }
       ],
       "services": [
@@ -168,6 +190,16 @@
           "name": "HOSTED_DR_TELEMETRY_AGGREGATE_LIMITER",
           "namespace_id": "73105",
           "simple": { "limit": 2048, "period": 60 }
+        },
+        {
+          "name": "PASSKEY_REQUEST_LIMITER",
+          "namespace_id": "73106",
+          "simple": { "limit": 48, "period": 60 }
+        },
+        {
+          "name": "PASSKEY_CONFIRM_LIMITER",
+          "namespace_id": "73107",
+          "simple": { "limit": 16, "period": 60 }
         }
       ],
       "services": [
@@ -205,7 +237,9 @@
       "assets": {
         "directory": ".open-next/assets",
         "binding": "ASSETS",
-        "run_worker_first": true
+        "run_worker_first": true,
+        "html_handling": "none",
+        "not_found_handling": "none"
       },
       "vars": {
         "HONO_CORS_ORIGINS": "https://mahoshojo.colanns.me",

@@ -62,6 +62,26 @@ describe('arena-ratings: Elo / winner parse', () => {
     expect(parsed.winnerSlot).toBe(1);
   });
 
+  test.each(['林晓（雪绒）', '**林晓 (雪绒)**', '林晓（雪绒）。'])('winner 解析：括号内唯一精确代号 %s', (winner) => {
+    expect(parseWinnerSlot(winner, ['鸢', '雪绒'])).toEqual({ ok: true, winnerSlot: 2 });
+  });
+
+  test('winner 解析：括号内外命中不同角色时拒绝结算', () => {
+    expect(parseWinnerSlot('鸢（雪绒）', ['鸢 (Yuan)', '雪绒'])).toEqual({
+      ok: false, skipReason: 'winner-ambiguous',
+    });
+  });
+
+  test.each(['林晓', '林晓（雪）', '林晓（氷川羽真）'])('winner 解析：不从真名或非精确括号内容推断胜者 %s', (winner) => {
+    expect(parseWinnerSlot(winner, ['雪绒', '冰川羽真'])).toEqual({ ok: false, skipReason: 'winner-ambiguous' });
+  });
+
+  test('winner 解析：保留正式名称中的括号，同名主体不可单独区分', () => {
+    const names: [string, string] = ['雪绒（甲）', '雪绒（乙）'];
+    expect(parseWinnerSlot('雪绒（甲）', names)).toEqual({ ok: true, winnerSlot: 1 });
+    expect(parseWinnerSlot('林晓（雪绒）', names)).toEqual({ ok: false, skipReason: 'winner-ambiguous' });
+  });
+
   test('winner 解析：多胜者直接跳过', () => {
     const parsed = parseWinnerSlot('雪绒、鸢', ['雪绒', '鸢']);
     expect(parsed.ok).toBe(false);
@@ -229,12 +249,12 @@ describe('arena-ratings: 严格排位资格判定', () => {
     expect(isStrictEligible(baseSnapshot, baseCombatants)).toBe(true);
   });
 
-  test('满足：arenaStrictPolicy=1+3:v1 时不要求 rankedMatchOk', () => {
+  test.each(['1+3:v1', '1+3:v2'])('满足：arenaStrictPolicy=%s 时不要求 rankedMatchOk', (policy) => {
     expect(
       isStrictEligible(
         {
           ...baseSnapshot,
-          extraJson: JSON.stringify({ readNarrativeHistory: false, narrativeHistoryReadCount: 0, arenaStrictPolicy: '1+3:v1' }),
+          extraJson: JSON.stringify({ readNarrativeHistory: false, narrativeHistoryReadCount: 0, arenaStrictPolicy: policy }),
         },
         baseCombatants,
       ),

@@ -1,7 +1,26 @@
 import {
+  ROOM_GENERATION_START_GATE_VERSION,
+  hashRoomProducerToken,
+  readRoomStartContext,
+  readRoomCancelContext,
+  roomGenerationLegacyPayloadHash,
+  sameRoomGenerationAdmission,
+  type RoomGenerationAdmission,
+  type RoomStartContextData,
+  type ArenaGenerationRoomStartContext,
+  type ArenaGenerationRoomCancelContext,
+} from './room-start';
+export {
+  ROOM_GENERATION_START_GATE_VERSION, ROOM_GENERATION_LEGACY_START_VERSION,
+  issueArenaGenerationRoomStartContext, issueArenaGenerationRoomCancelContext,
+  hashRoomProducerToken, roomGenerationLegacyPayloadHash, isRoomGenerationAdmission, sameRoomGenerationAdmission,
+  type RoomGenerationAdmission, type ArenaGenerationRoomStartContext, type ArenaGenerationRoomCancelContext,
+} from './room-start';
+
+import { subscriptionToSseResponse } from './sse-response';
+import {
   compareGenerationSseIds,
   encodeGenerationSseEvent,
-  projectArenaGenerationEventForClient,
   resolveResumeCursor,
 } from './sse';
 import type { SafePublicAiErrorProjection } from '../regular-generation';
@@ -9,6 +28,8 @@ import { getPublicAiErrorMessage } from '../regular-generation';
 import { ARENA_RESOURCE_BUDGET } from './resource-budget';
 import { extractArenaMultiplayerParticipation, type ArenaMultiplayerParticipation } from '@mahoshojo/contracts/arena-room';
 import { WebPackageArtifactSchema, type WebPackageArtifact } from '@mahoshojo/contracts/web-package';
+import { ARENA_STORY_PROTOCOL_VERSION, ArenaStoryIdentitySchema, type ArenaStoryIdentity } from '@mahoshojo/contracts/arena-story';
+import { ARENA_GENERATION_DISPATCHED_HEADER } from '../hosted-dr';
 
 export const MAX_ARENA_CREATE_BODY_BYTES = ARENA_RESOURCE_BUDGET.hardBodyBytes;
 export const MAX_ARENA_CANCEL_BODY_BYTES = ARENA_RESOURCE_BUDGET.cancelBodyBytes;
@@ -93,6 +114,8 @@ export type GenerationSnapshot = {
 
 export type GenerationTerminal = {
   status: Extract<GenerationStatus, 'completed' | 'failed' | 'cancelled' | 'producer_lost'>;
+  /** Internal replay evidence only. Absence is legacy/unknown, never proof of complete deltas. */
+  replayUncertain?: boolean;
   code?: string;
   resultRef?: string | null;
   persistenceWarning?: ArenaGenerationPersistenceWarning;
@@ -119,7 +142,11 @@ export const isArenaGenerationDispatchReady = (input: Readonly<{
 );
 
 export type GenerationReplayStoreState = {
+  strictRandomMatch?: boolean;
+  identityCheckPending?: boolean;
   multiplayerParticipation?: ArenaMultiplayerParticipation;
+  roomAdmission?: RoomGenerationAdmission;
+  producerTokenDigest?: string;
   actorKey: string;
   generationId: string;
   generationRequestId: string;
@@ -140,8 +167,20 @@ export type GenerationReplayStoreState = {
   preparationVersion?: string | null;
 };
 
+export type StrictMatchIdentity = {
+  generationId: string;
+  userId: number;
+  generationRequestId: string | null;
+  payloadHash: string | null;
+  status: 'locked' | 'finished';
+};
+
 export interface GenerationReplayStore {
+  confirmIdentity?(_input: { generationId: string; producerToken: string; now: string }): Promise<{ owned: boolean }>;
+  confirmPreCancel?(_input: { generationId: string; actorKey: string; producerToken: string; now: string }): Promise<{ owned: boolean; cancelReason?: GenerationCancelReason }>;
   reserve(_input: {
+    roomAdmission?: RoomGenerationAdmission;
+    producerTokenDigest?: string;
     multiplayerParticipation?: ArenaMultiplayerParticipation;
     actorKey: string;
     generationRequestId: string;
@@ -153,6 +192,8 @@ export interface GenerationReplayStore {
     now: string;
     leaseExpiresAt: string;
     mode?: string;
+    strictRandomMatch?: boolean;
+    identityCheckPending?: boolean;
   }): Promise<
     | {
       kind: 'created';
@@ -167,8 +208,10 @@ export interface GenerationReplayStore {
       preparationVersion?: string | null;
     }
     | { kind: 'conflict' }
+    | { kind: 'pre-cancel-pending' }
   >;
   markRunning(_input: {
+    roomAdmission?: RoomGenerationAdmission;
     generationId: string;
     producerToken: string;
     now: string;
@@ -278,9 +321,15 @@ export interface GenerationReplayStore {
     actorKey: string;
     reason: GenerationCancelReason;
     now: string;
+    preCancelRequestId?: string;
+    preCancelCheck?: { producerToken: string; leaseExpiresAt: string };
+    roomAdmission?: RoomGenerationAdmission;
+    producerTokenDigest?: string | null;
   }): Promise<
-    | { kind: 'accepted'; cancelReason: GenerationCancelReason }
+    | { kind: 'accepted'; cancelReason: GenerationCancelReason; previousStatus?: 'reserved' | 'running' }
     | { kind: 'finalizing' }
+    | { kind: 'strict-active' }
+    | { kind: 'pre-cancel-pending' }
     | { kind: 'terminal'; status: GenerationTerminal['status'] }
     | { kind: 'forbidden' }
     | { kind: 'not-found' }
@@ -357,6 +406,9 @@ export type MaterializedArenaGeneration = Omit<
 >;
 
 export interface ArenaGenerationExecutor {
+  finishStrictMatch?(_generationId: string, _identity: { userId: number; generationRequestId: string; payloadHash: string }): Promise<boolean>;
+  readActiveStrictMatch?(_actorKey: string): Promise<string | null>;
+  readStrictMatchIdentity?(_generationId: string): Promise<StrictMatchIdentity | null>;
   materializationVersion?: string;
   preflight?(_input: {
     request: Request;
@@ -365,6 +417,8 @@ export interface ArenaGenerationExecutor {
     payload: Record<string, unknown>;
   }): Promise<PreflightedArenaGeneration | ArenaGenerationAuditableRejection | Response>;
   materialize?(_input: {
+    reservedGenerationId?: string;
+    reservationPayloadHash?: string;
     request: Request;
     actorKey: string;
     generationRequestId: string;
@@ -392,6 +446,7 @@ export type ArenaGenerationTerminalRecord = {
   markdown: string;
   reasoning: string;
   errorCode?: string | null;
+  metadataTruncated?: boolean;
   payloadHash?: string | null;
   persistenceWarning?: ArenaGenerationPersistenceWarning | null;
   contentAvailable?: boolean;
@@ -439,6 +494,19 @@ export type ArenaGenerationRejectedTerminalRecordInput = Readonly<{
   mode: string;
   pvpContext: ArenaTrustedPvpContext;
 }>;
+
+export type ArenaGenerationNoProviderCancellationInput = Readonly<{
+  admission: RoomGenerationAdmission;
+  /** A seeded hash is allowed only when proved by the exact current core record. */
+  acceptedPayloadHashes?: readonly string[];
+}>;
+export interface ArenaGenerationNoProviderCancellationRecorder {
+  record(_input: ArenaGenerationNoProviderCancellationInput): Promise<
+    | { kind: 'recorded' }
+    | { kind: 'already-terminal' }
+    | { kind: 'pending' | 'conflict' | 'unavailable' | 'unknown' }
+  >;
+}
 
 export interface ArenaGenerationRejectedTerminalRecorder {
   record(_input: ArenaGenerationRejectedTerminalRecordInput): Promise<
@@ -535,6 +603,9 @@ export type ArenaGenerationCreateCommand = Readonly<{
   generationRequestId: string;
   payload: Record<string, unknown>;
   bodyBytes: number;
+  /** In-process authority only, supplied after strict story DTO validation. Never read from HTTP payload/headers. */
+  trustedStoryIdentity?: ArenaStoryIdentity;
+  trustedRoomContext?: ArenaGenerationRoomStartContext;
 }>;
 
 export type ArenaGenerationServiceDependencies = {
@@ -565,6 +636,7 @@ export type ArenaGenerationServiceDependencies = {
   snapshotMaxBytes?: number;
   terminalStore?: ArenaGenerationTerminalStore;
   rejectedTerminalRecorder?: ArenaGenerationRejectedTerminalRecorder;
+  noProviderCancellationRecorder?: ArenaGenerationNoProviderCancellationRecorder;
   observer?: ArenaGenerationObserver;
 };
 
@@ -618,6 +690,9 @@ export type ArenaGenerationOwnedCancelResult =
   | Readonly<{ kind: 'not-found' }>;
 
 export interface ArenaGenerationTrustedOwnedService {
+  cancelRoomOwned(_input: { context: ArenaGenerationRoomCancelContext }): Promise<
+    ArenaGenerationOwnedCancelResult | { kind: 'unavailable'; code: 'GENERATION_STATE_UNAVAILABLE' }
+  >;
   cancelOwned(_input: {
     actorKey: string;
     generationId: string;
@@ -635,6 +710,7 @@ export interface ArenaGenerationTrustedOwnedService {
 }
 
 export interface ArenaGenerationService {
+  readonly storyProtocolVersion?: typeof ARENA_STORY_PROTOCOL_VERSION;
   createSubscription(
     _request: Request,
   ): Promise<ArenaGenerationSubscription | Response>;
@@ -679,6 +755,16 @@ const jsonResponse = (payload: unknown, status: number): Response => new Respons
     },
   },
 );
+
+const withNotDispatchedHeader = (response: Response): Response => {
+  const headers = new Headers(response.headers);
+  headers.set(ARENA_GENERATION_DISPATCHED_HEADER, 'false');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+};
 
 type RejectedResponseSnapshot = Readonly<{
   body: ArrayBuffer;
@@ -759,43 +845,6 @@ const withActorSubscriptionHeaders = (
       ...actor.responseHeaders,
     }),
   });
-};
-
-const subscriptionToSseResponse = (
-  subscription: ArenaGenerationSubscription,
-): Response => {
-  const reader = subscription.events.getReader();
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const next = await reader.read();
-        if (next.done) {
-          reader.releaseLock();
-          controller.close();
-          return;
-        }
-        controller.enqueue(encodeGenerationSseEvent(
-          projectArenaGenerationEventForClient(next.value),
-        ));
-      } catch (error) {
-        reader.releaseLock();
-        controller.error(error);
-      }
-    },
-    async cancel(reason) {
-      try {
-        await reader.cancel(reason);
-      } finally {
-        reader.releaseLock();
-      }
-    },
-  });
-  const headers = new Headers({
-    'Cache-Control': 'no-cache, no-transform',
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    ...subscription.headers,
-  });
-  return new Response(body, { status: 200, headers });
 };
 
 const isGenerationRequestId = (value: string): boolean => (
@@ -976,11 +1025,13 @@ export const createArenaGenerationService = (
   const selectTerminalSnapshotWithinBudget = (
     fullSnapshot: GenerationSnapshot,
     contentAvailable = true,
+    allowCompact = true,
   ): { snapshot: GenerationSnapshot | null; overBudget: boolean } => {
     if (!contentAvailable) return { snapshot: null, overBudget: false };
     if (encodedBytes(fullSnapshot) <= snapshotMaxBytes) {
       return { snapshot: fullSnapshot, overBudget: false };
     }
+    if (!allowCompact) return { snapshot: null, overBudget: true };
     const compactSnapshot: GenerationSnapshot = {
       ...fullSnapshot,
       ...(fullSnapshot.status === 'completed' ? {} : { markdown: '' }),
@@ -1031,6 +1082,7 @@ export const createArenaGenerationService = (
     let pendingSnapshotBytes = 0;
     let lastSnapshotAtMs: number | null = null;
     let runningSnapshotBudgetExceeded = false;
+    let replayUncertain = false;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     let operation = Promise.resolve();
 
@@ -1098,6 +1150,9 @@ export const createArenaGenerationService = (
           throw new Error('GENERATION_PRODUCER_FENCED');
         }
       } catch {
+        // A rejected command may already have committed, or may commit later.
+        // Neither another append nor a checkpoint can prove the missing cursor.
+        replayUncertain = true;
         observe({ event: 'redis_degraded', generationId, operation: 'append_events' });
       }
       lastEventId = result?.events.at(-1)?.id ?? lastEventId;
@@ -1108,7 +1163,8 @@ export const createArenaGenerationService = (
         || nowMs - lastSnapshotAtMs >= snapshotFlushIntervalMs
         || pendingSnapshotBytes >= snapshotFlushBytes;
       if (
-        !runningSnapshotBudgetExceeded
+        !replayUncertain
+        && !runningSnapshotBudgetExceeded
         && snapshotDue
         && await writeSnapshot('running', now)
       ) {
@@ -1225,6 +1281,8 @@ export const createArenaGenerationService = (
           );
           const selectedTerminalSnapshot = selectTerminalSnapshotWithinBudget(
             fullTerminalSnapshot,
+            true,
+            !replayUncertain,
           );
           if (selectedTerminalSnapshot.overBudget) {
             observe({ event: 'redis_degraded', generationId, operation: 'snapshot_budget' });
@@ -1234,7 +1292,7 @@ export const createArenaGenerationService = (
             result = await dependencies.store.markTerminal({
               generationId,
               producerToken,
-              terminal,
+              terminal: { ...terminal, replayUncertain },
               terminalEvent,
               ...(selectedTerminalSnapshot.snapshot
                 ? { terminalSnapshot: selectedTerminalSnapshot.snapshot }
@@ -1302,6 +1360,8 @@ export const createArenaGenerationService = (
           ok: terminal.status === 'completed',
           status: terminal.status,
           ...(terminalCode ? { code: terminalCode } : {}),
+          ...(terminalCode === 'AI_OUTPUT_TRUNCATED'
+            ? { message: getPublicAiErrorMessage(terminalCode, record.metadataTruncated) } : {}),
           ...(terminal.resultRef ? { resultRef: terminal.resultRef } : {}),
           ...(terminal.webPackage ? { webPackage: terminal.webPackage } : {}),
           ...(terminal.persistenceWarning ? {
@@ -1313,6 +1373,12 @@ export const createArenaGenerationService = (
       },
     };
   };
+
+  const acceptedStatePayloadHashes = (state: GenerationReplayStoreState): readonly string[] => (
+    state.roomAdmission?.version === ROOM_GENERATION_START_GATE_VERSION
+      ? [state.payloadHash, roomGenerationLegacyPayloadHash(state.roomAdmission)]
+      : [state.payloadHash]
+  );
 
   const terminalRecordMatchesIdentity = (input: {
     record: ArenaGenerationTerminalRecord;
@@ -1437,11 +1503,17 @@ export const createArenaGenerationService = (
     producerToken: string;
     record: ArenaGenerationTerminalRecord;
     priorState: GenerationReplayStoreState;
+    replayEvidence: 'uncertain-owner-recovery' | 'legacy-durable-rebuild';
     now: string;
     acceptedPayloadHashes?: readonly string[];
   }): Promise<GenerationReplayStoreState | null> => {
     const { terminal, terminalEvent } = terminalEvidenceFromRecord(input.record);
-    const terminalSnapshot: GenerationSnapshot = {
+    const replayUncertain = input.replayEvidence === 'uncertain-owner-recovery'
+      || input.priorState.terminal?.replayUncertain === true;
+    if (replayUncertain) terminal.replayUncertain = true;
+    // Durable content proves the final body, not a complete reasoning transcript.
+    // Only historical cache rebuilds retain the legacy body-only projection.
+    const selected = replayUncertain ? { snapshot: null } : selectTerminalSnapshotWithinBudget({
       status: terminal.status,
       markdown: input.record.markdown,
       reasoning: input.record.reasoning,
@@ -1449,32 +1521,17 @@ export const createArenaGenerationService = (
       updatedAt: input.now,
       telemetry: input.priorState.snapshot?.telemetry ?? null,
       terminalResultRef: terminal.resultRef ?? null,
-      ...(terminal.persistenceWarning ? {
-        persistenceWarning: terminal.persistenceWarning,
-      } : {}),
-    };
-    const terminalContentAvailable = terminal.status !== 'completed'
-      || input.record.contentAvailable === true;
-    const selectedTerminalSnapshot = selectTerminalSnapshotWithinBudget(
-      terminalSnapshot,
-      terminalContentAvailable,
-    );
-    const persistTerminalSnapshot = selectedTerminalSnapshot.snapshot !== null;
-    if (selectedTerminalSnapshot.overBudget) {
-      observe({
-        event: 'redis_degraded',
-        generationId: input.generationId,
-        operation: 'snapshot_budget',
-      });
+      ...(terminal.persistenceWarning ? { persistenceWarning: terminal.persistenceWarning } : {}),
+    }, terminal.status !== 'completed' || input.record.contentAvailable === true);
+    if ('overBudget' in selected && selected.overBudget) {
+      observe({ event: 'redis_degraded', generationId: input.generationId, operation: 'snapshot_budget' });
     }
     const committed = await dependencies.store.markTerminal({
       generationId: input.generationId,
       producerToken: input.producerToken,
       terminal,
       terminalEvent,
-      ...(selectedTerminalSnapshot.snapshot
-        ? { terminalSnapshot: selectedTerminalSnapshot.snapshot }
-        : { clearTerminalSnapshot: true }),
+      ...(selected.snapshot ? { terminalSnapshot: selected.snapshot } : { clearTerminalSnapshot: true }),
       now: input.now,
     }).catch(() => null);
     if (!committed?.owned) return null;
@@ -1482,7 +1539,7 @@ export const createArenaGenerationService = (
       generationId: input.generationId,
       actorKey: input.actorKey,
       record: input.record,
-      requireSnapshot: persistTerminalSnapshot,
+      requireSnapshot: selected.snapshot !== null,
       ...(input.acceptedPayloadHashes
         ? { acceptedPayloadHashes: input.acceptedPayloadHashes }
         : {}),
@@ -1504,6 +1561,35 @@ export const createArenaGenerationService = (
     return terminal ? { kind: 'terminal', terminal } : { kind: 'not-found' };
   };
 
+  // A match is released only after the durable terminal has been tied back to
+  // this owner and request. A transient read/write failure leaves it locked;
+  // a later status read or strict create can retry this idempotently.
+  const finishConfirmedStrictMatch = async (input: {
+    generationId: string;
+    actorKey: string;
+    generationRequestId: string;
+    acceptedPayloadHashes: readonly string[];
+  }): Promise<boolean> => {
+    if (!dependencies.executor.finishStrictMatch || !dependencies.executor.readStrictMatchIdentity || !dependencies.terminalStore) return false;
+    try {
+      const match = await dependencies.executor.readStrictMatchIdentity(input.generationId);
+      if (!match || match.generationId !== input.generationId || input.actorKey !== `user:${match.userId}` || match.generationRequestId !== input.generationRequestId
+        || !match.payloadHash || !input.acceptedPayloadHashes.includes(match.payloadHash)) return false;
+      const durable = await inspectOwnedFinalization(input.generationId, input.actorKey);
+      if (durable.kind !== 'terminal' || !terminalRecordMatchesIdentity({
+        record: durable.terminal,
+        generationId: input.generationId,
+        generationRequestId: input.generationRequestId,
+        acceptedPayloadHashes: [match.payloadHash],
+      })) return false;
+      return await dependencies.executor.finishStrictMatch(input.generationId, {
+        userId: match.userId, generationRequestId: match.generationRequestId, payloadHash: match.payloadHash,
+      });
+    } catch {
+      return false;
+    }
+  };
+
   const reconcileOwnedActiveState = async (
     actor: ArenaGenerationActor,
     state: GenerationReplayStoreState,
@@ -1513,6 +1599,9 @@ export const createArenaGenerationService = (
     terminalFallback: ArenaGenerationTerminalRecord | null;
   } | Response> => {
     const generationId = state.generationId;
+    if (state.identityCheckPending === true) {
+      return jsonResponse({ code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING', error: 'Generation identity verification pending' }, 503);
+    }
     const leaseExpired = (
       state.status === 'reserved'
       || state.status === 'running'
@@ -1523,6 +1612,10 @@ export const createArenaGenerationService = (
     if (!leaseExpired) return { actor, state, terminalFallback: null };
 
     let terminalFallback = await readOwnedTerminal(generationId, actor.actorKey);
+    if (state.roomAdmission?.version === ROOM_GENERATION_START_GATE_VERSION
+      && state.status === 'reserved' && !terminalFallback) {
+      return jsonResponse({ code: 'GENERATION_FINALIZATION_PENDING', error: 'Room cancellation durable evidence remains pending' }, 503);
+    }
     const now = dependencies.now().toISOString();
     const reaperToken = dependencies.createProducerToken?.() ?? crypto.randomUUID();
     const claimed = await dependencies.store.claimLeaseExpiry({
@@ -1541,6 +1634,23 @@ export const createArenaGenerationService = (
     if (claimed.kind === 'forbidden' || claimed.kind === 'not-found') {
       return jsonResponse({ code: 'GENERATION_NOT_FOUND', error: 'Generation not found' }, 404);
     }
+    // A reconstructed or conflicting Redis state must never create a durable
+    // terminal for a different, already locked strict match.
+    if (dependencies.executor.readStrictMatchIdentity) {
+      let match: StrictMatchIdentity | null;
+      try {
+        match = await dependencies.executor.readStrictMatchIdentity(generationId);
+      } catch {
+        return jsonResponse({ code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING', error: 'Generation terminal reconciliation pending' }, 503);
+      }
+      if (match && (match.generationId !== generationId || actor.actorKey !== `user:${match.userId}`
+        || match.generationRequestId !== state.generationRequestId || !match.payloadHash
+        || !acceptedStatePayloadHashes(state).includes(match.payloadHash) || state.strictRandomMatch !== true)) {
+        return jsonResponse({ code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING', error: 'Generation terminal reconciliation pending' }, 503);
+      }
+    } else if (state.strictRandomMatch === true) {
+      return jsonResponse({ code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING', error: 'Generation terminal reconciliation pending' }, 503);
+    }
     if (claimed.kind === 'terminal') {
       const concurrentTerminal = terminalFallback
         ?? await readOwnedTerminal(generationId, actor.actorKey).catch(() => null);
@@ -1549,14 +1659,14 @@ export const createArenaGenerationService = (
           record: concurrentTerminal,
           generationId,
           generationRequestId: state.generationRequestId,
-          acceptedPayloadHashes: [state.payloadHash],
+          acceptedPayloadHashes: acceptedStatePayloadHashes(state),
         })
         ? await readBackTerminalEvidence({
             generationId,
             actorKey: actor.actorKey,
             record: concurrentTerminal,
             requireSnapshot: false,
-            acceptedPayloadHashes: [state.payloadHash],
+            acceptedPayloadHashes: acceptedStatePayloadHashes(state),
           })
         : null;
       if (!concurrentTerminal || !durableState) {
@@ -1584,7 +1694,7 @@ export const createArenaGenerationService = (
       record: terminalFallback,
       generationId,
       generationRequestId: claimed.generationRequestId,
-      acceptedPayloadHashes: [claimed.payloadHash],
+      acceptedPayloadHashes: acceptedStatePayloadHashes(state),
     })) {
       return jsonResponse({
         code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING',
@@ -1628,7 +1738,7 @@ export const createArenaGenerationService = (
         record: terminalFallback,
         generationId,
         generationRequestId: claimed.generationRequestId,
-        acceptedPayloadHashes: [claimed.payloadHash],
+        acceptedPayloadHashes: acceptedStatePayloadHashes(state),
       })
     ) {
       return jsonResponse({
@@ -1642,8 +1752,9 @@ export const createArenaGenerationService = (
       producerToken: reaperToken,
       record: terminalFallback,
       priorState: state,
+      replayEvidence: 'uncertain-owner-recovery',
       now,
-      acceptedPayloadHashes: [claimed.payloadHash],
+      acceptedPayloadHashes: acceptedStatePayloadHashes(state),
     });
     if (!durableState) {
       return jsonResponse({
@@ -1661,6 +1772,24 @@ export const createArenaGenerationService = (
     };
   };
 
+  // An unconfirmed pre-cancel is not a producer. It may outlive a completed
+  // D1 write, so allow read-only replay without removing the Redis fence.
+  const readPreCancelTerminal = async (actorKey: string, generationId: string, requestId: string) => {
+    if (!dependencies.executor.readStrictMatchIdentity) return null;
+    try {
+      const durable = await inspectOwnedFinalization(generationId, actorKey);
+      if (durable.kind !== 'terminal') return null;
+      const record = durable.terminal;
+      if (record.generationId !== generationId || record.generationRequestId !== requestId || !record.payloadHash) return null;
+      const match = await dependencies.executor.readStrictMatchIdentity(generationId);
+      if (match && (match.generationId !== generationId || actorKey !== `user:${match.userId}`
+        || match.generationRequestId !== requestId || match.payloadHash !== record.payloadHash)) return null;
+      return record;
+    } catch {
+      return null;
+    }
+  };
+
   const resolveOwnedStateForActor = async (
     actor: ArenaGenerationActor,
     generationId: string,
@@ -1676,7 +1805,16 @@ export const createArenaGenerationService = (
         generationId,
         actorKey: actor.actorKey,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'REDIS_GENERATION_UNCERTAIN_SNAPSHOT_UNAVAILABLE') {
+        return jsonResponse({
+          code: 'GENERATION_TERMINAL_CONTENT_UNAVAILABLE',
+          error: 'Generation terminal content unavailable',
+        }, 503);
+      }
+      if (error instanceof Error && error.message === 'REDIS_GENERATION_STORAGE_VERSION_INVALID') {
+        return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+      }
       const durable = await inspectOwnedFinalization(generationId, actor.actorKey)
         .catch(() => ({ kind: 'not-found' as const }));
       if (durable.kind === 'pending') {
@@ -1695,6 +1833,11 @@ export const createArenaGenerationService = (
       state = null;
     }
 
+    if (state?.identityCheckPending && state.payloadHash === '__PRE_CANCELLED__'
+      && state.actorKey === actor.actorKey && state.generationId === generationId) {
+      terminalFallback = await readPreCancelTerminal(actor.actorKey, generationId, state.generationRequestId);
+      if (terminalFallback) state = null;
+    }
     if (!state) {
       if (!terminalFallback) {
         const durable = await inspectOwnedFinalization(generationId, actor.actorKey)
@@ -1756,6 +1899,9 @@ export const createArenaGenerationService = (
     if (state.actorKey !== actor.actorKey || state.generationId !== generationId) {
       return jsonResponse({ code: 'GENERATION_NOT_FOUND', error: 'Generation not found' }, 404);
     }
+    if (state.identityCheckPending === true) {
+      return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation identity verification pending' }, 503);
+    }
     if (state.terminal && !terminalFallback && !await hasExactTerminalStateEvidence(state)) {
       return jsonResponse({
         code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING',
@@ -1766,7 +1912,7 @@ export const createArenaGenerationService = (
       record: terminalFallback,
       generationId: state.generationId,
       generationRequestId: state.generationRequestId,
-      acceptedPayloadHashes: [state.payloadHash],
+      acceptedPayloadHashes: acceptedStatePayloadHashes(state),
     })) {
       return jsonResponse({
         code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING',
@@ -1798,15 +1944,26 @@ export const createArenaGenerationService = (
       record: terminalFallback,
       generationId: state.generationId,
       generationRequestId: state.generationRequestId,
-      acceptedPayloadHashes: [state.payloadHash],
+      acceptedPayloadHashes: acceptedStatePayloadHashes(state),
     })) {
       return jsonResponse({
         code: 'GENERATION_TERMINAL_RECONCILIATION_PENDING',
         error: 'Generation terminal reconciliation pending',
       }, 503);
     }
-    if (terminalFallback) return { actor, state, terminalFallback };
-    return reconcileOwnedActiveState(actor, state);
+    const resolved = terminalFallback
+      ? { actor, state, terminalFallback }
+      : await reconcileOwnedActiveState(actor, state);
+    if (!(resolved instanceof Response) && resolved.state.strictRandomMatch === true
+      && (resolved.state.terminal || resolved.terminalFallback)) {
+      await finishConfirmedStrictMatch({
+        generationId,
+        actorKey: actor.actorKey,
+        generationRequestId: resolved.state.generationRequestId,
+        acceptedPayloadHashes: acceptedStatePayloadHashes(resolved.state),
+      });
+    }
+    return resolved;
   };
 
   const resolveOwnedState = async (
@@ -1983,6 +2140,7 @@ export const createArenaGenerationService = (
       type: 'snapshot',
       data: snapshot,
     };
+    const message = getPublicAiErrorMessage(terminal.errorCode, terminal.metadataTruncated);
     const terminalEvent: GenerationStreamEvent = {
       id: terminalId,
       type: terminal.status === 'failed' || terminal.status === 'producer_lost'
@@ -1991,8 +2149,7 @@ export const createArenaGenerationService = (
       data: {
         ok: terminal.status === 'completed',
         status: terminal.status,
-        ...(getPublicAiErrorMessage(terminal.errorCode)
-          ? { message: getPublicAiErrorMessage(terminal.errorCode) } : {}),
+        ...(message ? { message } : {}),
         ...(
           terminal.status === 'failed' || terminal.status === 'producer_lost'
             ? {
@@ -2140,6 +2297,8 @@ export const createArenaGenerationService = (
           const enqueueTerminalSnapshot = (
             snapshot: GenerationSnapshot,
             terminal: GenerationTerminal,
+            preserveFullContent = false,
+            exactTerminalEvent?: GenerationStreamEvent,
           ): void => {
             const base = cursor?.match(/^(\d+)-(\d+)$/u);
             const milliseconds = base?.[1] ?? '0';
@@ -2152,7 +2311,7 @@ export const createArenaGenerationService = (
               data: {
                 ...snapshot,
                 status: terminal.status,
-                ...(terminal.status === 'completed'
+                ...(terminal.status === 'completed' || preserveFullContent
                   ? {
                     terminalResultRef: terminal.resultRef ?? null,
                     ...(terminal.persistenceWarning
@@ -2162,7 +2321,9 @@ export const createArenaGenerationService = (
                   : { markdown: '', reasoning: '', terminalResultRef: null }),
               },
             };
-            const terminalEvent: GenerationStreamEvent = {
+            const terminalEvent: GenerationStreamEvent = exactTerminalEvent ? {
+              ...exactTerminalEvent, id: terminalId,
+            } : {
               id: terminalId,
               type: terminal.status === 'failed' || terminal.status === 'producer_lost'
                 ? 'error'
@@ -2204,9 +2365,52 @@ export const createArenaGenerationService = (
             });
             controller.close();
           };
+          const recoverUncertainTerminal = async (
+            state: GenerationReplayStoreState,
+            terminalEvent?: GenerationStreamEvent,
+          ): Promise<boolean> => {
+            if (state.terminal?.replayUncertain !== true) return false;
+            const exactTerminalEvent = terminalEvent ?? (state.lastEventId
+              ? await dependencies.store.readEvent({ generationId, eventId: state.lastEventId })
+              : null);
+            if (!terminalStateEvidenceMatches({ state, event: exactTerminalEvent })) {
+              throw new Error('GENERATION_TERMINAL_RECONCILIATION_PENDING');
+            }
+            if (!state.snapshot) {
+              if (state.terminal.status === 'completed') {
+                // Success requires complete text. Do not substitute body-only
+                // durable content or reset the client's partial reasoning.
+                throw new Error('GENERATION_TERMINAL_CONTENT_UNAVAILABLE');
+              }
+              // A verified failure/cancellation is authoritative even when its
+              // partial text is not recoverable. Report it without a reset.
+              const event = { ...exactTerminalEvent!, id: monotonicSnapshotId(exactTerminalEvent!.id) };
+              controller.enqueue(event);
+              cursor = event.id;
+              observe({ event: 'replay', generationId, events: 1,
+                bytes: encodeGenerationSseEvent(event).byteLength, snapshotBootstrap: false });
+              controller.close();
+              return true;
+            }
+            enqueueTerminalSnapshot(state.snapshot, state.terminal, true, exactTerminalEvent!);
+            return true;
+          };
           const pipeTerminalFallback = async (
             fallback: ArenaGenerationTerminalRecord,
           ): Promise<void> => {
+            // A terminal can commit after the caller's last read. Recheck its
+            // uncertainty before a body-only durable fallback replaces text.
+            const retained = await dependencies.store.readState({ generationId, actorKey }).catch((error) => {
+              if (error instanceof Error && error.message === 'REDIS_GENERATION_UNCERTAIN_SNAPSHOT_UNAVAILABLE') throw error;
+              if (error instanceof Error && error.message === 'REDIS_GENERATION_STORAGE_VERSION_INVALID') {
+                throw new Error('GENERATION_STATE_UNAVAILABLE');
+              }
+              return null;
+            });
+            if (retained && await recoverUncertainTerminal(retained)) return;
+            if (retained && !retained.terminal) {
+              throw new Error('GENERATION_TERMINAL_CONTENT_UNAVAILABLE');
+            }
             if (!terminalRecordMatchesIdentity({
               record: fallback,
               generationId,
@@ -2247,7 +2451,9 @@ export const createArenaGenerationService = (
               if (cancelled) return;
 
               if (batch.kind === 'window-lost') {
-                const snapshot = await dependencies.store.readSnapshot({ generationId });
+                const state = await dependencies.store.readState({ generationId });
+                if (state && await recoverUncertainTerminal(state)) return;
+                const snapshot = state ? state.snapshot : await dependencies.store.readSnapshot({ generationId });
                 if (!snapshot) {
                   const fallback = await terminalFallback();
                   if (fallback) {
@@ -2257,7 +2463,6 @@ export const createArenaGenerationService = (
                   enqueueReplayError('REPLAY_WINDOW_LOST');
                   return;
                 }
-                const state = await dependencies.store.readState({ generationId });
                 if (state?.terminal) {
                   if (!await hasExactTerminalStateEvidence(state, true)) {
                     enqueueReplayError('GENERATION_TERMINAL_RECONCILIATION_PENDING');
@@ -2288,6 +2493,7 @@ export const createArenaGenerationService = (
                 snapshotBootstrapped = true;
               } else if (batch.kind === 'stream-missing') {
                 const state = await dependencies.store.readState({ generationId });
+                if (state && await recoverUncertainTerminal(state)) return;
                 const snapshot = state?.snapshot
                   ?? await dependencies.store.readSnapshot({ generationId });
                 if (state?.terminal && snapshot) {
@@ -2350,6 +2556,22 @@ export const createArenaGenerationService = (
                 }
                 if (terminalBatchEvent) {
                   const terminalState = await dependencies.store.readState({ generationId });
+                  if (terminalState?.terminal?.replayUncertain === true) {
+                    // Preserve the batch's metadata and all already available
+                    // deltas before replacing text from authoritative evidence.
+                    for (const event of batch.events) {
+                      if (event.type === 'done' || event.type === 'error') continue;
+                      if (cancelled) return;
+                      controller.enqueue(event);
+                      cursor = event.id;
+                    }
+                    if (terminalState.lastEventId !== terminalBatchEvent.id
+                      || !terminalStateEvidenceMatches({ state: terminalState, event: terminalBatchEvent })) {
+                      throw new Error('GENERATION_TERMINAL_RECONCILIATION_PENDING');
+                    }
+                    await recoverUncertainTerminal(terminalState, terminalBatchEvent);
+                    return;
+                  }
                   if (
                     !terminalState
                     || terminalState.lastEventId !== terminalBatchEvent.id
@@ -2412,10 +2634,12 @@ export const createArenaGenerationService = (
               }
               state = reconciled.state;
               if (reconciled.terminalFallback) {
+                if (await recoverUncertainTerminal(state)) return;
                 await pipeTerminalFallback(reconciled.terminalFallback);
                 return;
               }
               if (state.terminal && batch.events.length === 0) {
+                if (await recoverUncertainTerminal(state)) return;
                 const snapshot = state.snapshot ?? await dependencies.store.readSnapshot({ generationId });
                 if (snapshot) {
                   if (!await hasExactTerminalStateEvidence(state, true)) {
@@ -2486,6 +2710,7 @@ export const createArenaGenerationService = (
     producerToken: string;
     payloadHash: string;
     payload: Record<string, unknown>;
+    roomContext?: RoomStartContextData;
   }): Promise<void> => {
     if (activeProducers.has(input.generationId)) return;
     const controller = new AbortController();
@@ -2497,16 +2722,30 @@ export const createArenaGenerationService = (
       input.producerToken,
       loseOwnership,
     );
+    if (input.roomContext?.admission.version === ROOM_GENERATION_START_GATE_VERSION) {
+      const bound = await input.roomContext.bindProducer!(await hashRoomProducerToken(input.producerToken));
+      if (!bound) throw new ArenaGenerationFinalizationPendingError();
+    }
     const now = dependencies.now();
     const running = await dependencies.store.markRunning({
+      ...(input.roomContext ? { roomAdmission: input.roomContext.admission } : {}),
       generationId: input.generationId,
       producerToken: input.producerToken,
       now: now.toISOString(),
       leaseExpiresAt: addLeaseDuration(now, leaseDurationMs),
     });
-    if (!running.owned) throw new Error('GENERATION_PRODUCER_FENCED');
+    if (!running.owned) {
+      if (input.roomContext?.admission.version === ROOM_GENERATION_START_GATE_VERSION) throw new ArenaGenerationFinalizationPendingError();
+      throw new Error('GENERATION_PRODUCER_FENCED');
+    }
     if (running.cancelRequested) {
       const cancelReason = running.cancelReason ?? 'user';
+      if (input.roomContext?.admission.version === ROOM_GENERATION_START_GATE_VERSION) {
+        const recorder = dependencies.noProviderCancellationRecorder;
+        if (!recorder) throw new ArenaGenerationFinalizationPendingError();
+        const written = await recorder.record({ admission: input.roomContext.admission, acceptedPayloadHashes: [input.payloadHash] });
+        if (written.kind !== 'recorded') throw new ArenaGenerationFinalizationPendingError();
+      }
       await replayWriter.finish({
         status: 'cancelled',
         code: generationCancelCode(cancelReason),
@@ -2516,7 +2755,8 @@ export const createArenaGenerationService = (
 
     let heartbeat: ReturnType<typeof setInterval> | null = null;
     const executionPromise = dependencies.executor.execute({
-      ...input,
+      generationId: input.generationId, generationRequestId: input.generationRequestId,
+      actorKey: input.actorKey, producerToken: input.producerToken, payloadHash: input.payloadHash, payload: input.payload,
       signal: controller.signal,
       emit: replayWriter.emit,
       claimFinalization: async (_terminal) => {
@@ -2593,6 +2833,14 @@ export const createArenaGenerationService = (
       } finally {
         if (heartbeat) clearInterval(heartbeat);
         activeProducers.delete(input.generationId);
+        if (input.payload.strictRandomMatch === true) {
+          await finishConfirmedStrictMatch({
+            generationId: input.generationId,
+            actorKey: input.actorKey,
+            generationRequestId: input.generationRequestId,
+            acceptedPayloadHashes: [input.payloadHash],
+          });
+        }
       }
     })();
 
@@ -2602,6 +2850,7 @@ export const createArenaGenerationService = (
 
   const recordAuditableRejection = async (input: {
     rejection: ArenaGenerationAuditableRejection;
+    roomContext?: RoomStartContextData;
     actor: ArenaGenerationActor;
     generationRequestId: string;
     claimedTerminalFence?: Readonly<{
@@ -2649,6 +2898,12 @@ export const createArenaGenerationService = (
         generationRequestId: input.generationRequestId,
       });
       payloadHash = await dependencies.hashPayload(input.rejection.fingerprintPayload);
+      if (input.roomContext && (input.roomContext.admission.generationId !== generationId
+        || (input.roomContext.admission.generationPayloadDigest !== null
+          && input.roomContext.admission.generationPayloadDigest !== `sha256:${payloadHash}`))) {
+        await releaseClaimedFence();
+        return original();
+      }
       if (!terminalFence) {
         const reservationPayloadHash = splitMaterialization
           ? await dependencies.hashPayload({
@@ -2659,6 +2914,7 @@ export const createArenaGenerationService = (
         const producerToken = dependencies.createProducerToken?.() ?? crypto.randomUUID();
         const now = dependencies.now();
         const reservation = await dependencies.store.reserve({
+          ...(input.roomContext ? { roomAdmission: input.roomContext.admission, producerTokenDigest: await hashRoomProducerToken(producerToken) } : {}),
           actorKey: input.actor.actorKey,
           generationRequestId: input.generationRequestId,
           generationId,
@@ -2732,6 +2988,7 @@ export const createArenaGenerationService = (
               contentAvailable: true,
             },
             priorState,
+            replayEvidence: 'legacy-durable-rebuild',
             now: terminalNow,
           });
           if (!evidence) {
@@ -2757,6 +3014,59 @@ export const createArenaGenerationService = (
   };
 
   const service: ArenaGenerationApplicationService = {
+    storyProtocolVersion: ARENA_STORY_PROTOCOL_VERSION,
+    async cancelRoomOwned(input) {
+      const context = readRoomCancelContext(input.context);
+      if (!context) return { kind: 'unavailable', code: 'GENERATION_STATE_UNAVAILABLE' };
+      const admission = context.admission;
+      const actorKey = `pvp-room:${admission.roomId}`;
+      const unavailable = () => ({ kind: 'unavailable' as const, code: 'GENERATION_STATE_UNAVAILABLE' as const });
+      try {
+        const cancellation = await dependencies.store.requestCancel({
+          generationId: admission.generationId, actorKey, reason: 'user',
+          now: dependencies.now().toISOString(), roomAdmission: admission,
+          producerTokenDigest: context.producerTokenDigest,
+        });
+        if (cancellation.kind === 'accepted' && cancellation.previousStatus === 'running') {
+          const producer = activeProducers.get(admission.generationId);
+          if (producer && !producer.controller.signal.aborted) producer.controller.abort(cancellation.cancelReason);
+          return { kind: 'accepted', cancelReason: cancellation.cancelReason };
+        }
+        if (cancellation.kind === 'forbidden') return cancellation;
+        if (cancellation.kind === 'finalizing') return cancellation;
+        const priorState = await dependencies.store.readState({ generationId: admission.generationId, actorKey });
+        const exactCore = priorState
+          && priorState.generationRequestId === admission.generationRequestId
+          && sameRoomGenerationAdmission(priorState.roomAdmission, admission);
+        const acceptedHashes = [roomGenerationLegacyPayloadHash(admission), ...(exactCore ? [priorState.payloadHash] : [])];
+        const neverStarted = cancellation.kind === 'accepted' && cancellation.previousStatus === 'reserved'
+          || cancellation.kind === 'not-found' && context.producerTokenDigest === null;
+        if (neverStarted) {
+          if (!dependencies.noProviderCancellationRecorder) return unavailable();
+          const written = await dependencies.noProviderCancellationRecorder.record({ admission, acceptedPayloadHashes: acceptedHashes });
+          if (written.kind !== 'recorded' && written.kind !== 'already-terminal') return unavailable();
+        }
+        const durable = await inspectOwnedFinalization(admission.generationId, actorKey);
+        if (durable.kind !== 'terminal'
+          || durable.terminal.generationRequestId !== admission.generationRequestId
+          || !durable.terminal.payloadHash || !acceptedHashes.includes(durable.terminal.payloadHash)) return unavailable();
+        if (priorState && exactCore && !priorState.terminal) {
+          if (priorState.leaseExpiresAt && Date.parse(priorState.leaseExpiresAt) <= dependencies.now().getTime()) {
+            const recovered = await reconcileOwnedActiveState({ actorKey }, priorState);
+            if (recovered instanceof Response || !recovered.state.terminal) return unavailable();
+            return { kind: 'terminal', status: recovered.state.terminal.status };
+          }
+          const committed = await commitOwnedTerminalEvidence({
+            generationId: admission.generationId, actorKey, producerToken: priorState.producerToken,
+            record: durable.terminal, priorState, replayEvidence: 'legacy-durable-rebuild',
+            now: dependencies.now().toISOString(), acceptedPayloadHashes: acceptedHashes,
+          });
+          if (!committed) return unavailable();
+        }
+        return { kind: 'terminal', status: durable.terminal.status };
+      } catch { return unavailable(); }
+    },
+
     async cancelOwned(input): Promise<ArenaGenerationOwnedCancelResult> {
       const result = await dependencies.store.requestCancel({
         generationId: input.generationId,
@@ -2764,6 +3074,9 @@ export const createArenaGenerationService = (
         reason: input.reason,
         now: dependencies.now().toISOString(),
       });
+      if (result.kind === 'strict-active' || result.kind === 'pre-cancel-pending') {
+        return { kind: 'forbidden' };
+      }
       if (result.kind === 'accepted') {
         const producer = activeProducers.get(input.generationId);
         if (producer && !producer.controller.signal.aborted) {
@@ -2806,7 +3119,7 @@ export const createArenaGenerationService = (
             record: durable,
             generationId: owned.state.generationId,
             generationRequestId: owned.state.generationRequestId,
-            acceptedPayloadHashes: [owned.state.payloadHash],
+            acceptedPayloadHashes: acceptedStatePayloadHashes(owned.state),
           })
         ) terminalFallback = durable;
       }
@@ -2880,7 +3193,11 @@ export const createArenaGenerationService = (
         input.generationId,
       );
       if (owned instanceof Response) return ownedFailureFromResponse(owned);
-      const subscription = owned.terminalFallback
+      if (owned.state.terminal?.replayUncertain === true
+        && owned.state.terminal.status === 'completed' && !owned.state.snapshot) {
+        return { kind: 'unavailable', code: 'GENERATION_TERMINAL_CONTENT_UNAVAILABLE' };
+      }
+      const subscription = owned.terminalFallback && owned.state.terminal?.replayUncertain !== true
         ? createTerminalFallbackSubscription(owned.terminalFallback, input.after)
         : createReplaySubscription(
           owned.state.generationId,
@@ -2906,40 +3223,48 @@ export const createArenaGenerationService = (
       command: ArenaGenerationCreateCommand,
     ): Promise<ArenaGenerationSubscription | Response> {
       if (request.method !== 'POST') {
-        return jsonResponse({ code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed' }, 405);
+        return withNotDispatchedHeader(jsonResponse({ code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed' }, 405));
       }
       const generationRequestId = typeof command?.generationRequestId === 'string'
         ? command.generationRequestId.trim()
         : '';
       if (!isGenerationRequestId(generationRequestId)) {
-        return jsonResponse({
+        return withNotDispatchedHeader(jsonResponse({
           code: 'INVALID_GENERATION_REQUEST_ID',
           error: 'generationRequestId 无效',
-        }, 400);
+        }, 400));
       }
       if (
         !command.payload
         || typeof command.payload !== 'object'
         || Array.isArray(command.payload)
       ) {
-        return jsonResponse({ code: 'INVALID_REQUEST', error: '请求体必须是对象' }, 400);
+        return withNotDispatchedHeader(jsonResponse({ code: 'INVALID_REQUEST', error: '请求体必须是对象' }, 400));
       }
       if (
         !Number.isSafeInteger(command.bodyBytes)
         || command.bodyBytes < 0
         || command.bodyBytes > MAX_ARENA_CREATE_BODY_BYTES
       ) {
-        return jsonResponse({
+        return withNotDispatchedHeader(jsonResponse({
           code: 'ARENA_REQUEST_TOO_LARGE',
           error: '请求体超过允许的大小',
-        }, 413);
+        }, 413));
       }
       const payload = { ...command.payload };
       delete payload.generationRequestId;
+      const identity = command.trustedStoryIdentity === undefined
+        ? null : ArenaStoryIdentitySchema.safeParse(command.trustedStoryIdentity);
+      if (identity && !identity.success) {
+        return withNotDispatchedHeader(jsonResponse({ code: 'INVALID_STORY_IDENTITY', error: '故事请求身份无效' }, 400));
+      }
       parsedCreateCommands.set(request, {
         generationRequestId,
         payload,
         bodyBytes: command.bodyBytes,
+        ...(identity?.success ? { trustedStoryIdentity: Object.freeze(identity.data) } : {}),
+        ...(command.trustedRoomContext && readRoomStartContext(command.trustedRoomContext)
+          ? { trustedRoomContext: command.trustedRoomContext } : {}),
       });
       try {
         return await service.createSubscription(request);
@@ -2952,12 +3277,12 @@ export const createArenaGenerationService = (
       request: Request,
     ): Promise<ArenaGenerationSubscription | Response> {
       if (request.method !== 'POST') {
-        return jsonResponse({ code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed' }, 405);
+        return withNotDispatchedHeader(jsonResponse({ code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed' }, 405));
       }
       let actor = await dependencies.resolveActor(request);
-      if (!actor) return jsonResponse({ code: 'UNAUTHORIZED', error: 'Unauthorized' }, 401);
+      if (!actor) return withNotDispatchedHeader(jsonResponse({ code: 'UNAUTHORIZED', error: 'Unauthorized' }, 401));
       const parsed = parsedCreateCommands.get(request) ?? await parseCreatePayload(request);
-      if (parsed instanceof Response) return parsed;
+      if (parsed instanceof Response) return withNotDispatchedHeader(parsed);
       if (dependencies.resolveCreateActor) {
         actor = await dependencies.resolveCreateActor({
           request,
@@ -2965,7 +3290,17 @@ export const createArenaGenerationService = (
           generationRequestId: parsed.generationRequestId,
           payload: parsed.payload,
         });
-        if (!actor) return jsonResponse({ code: 'UNAUTHORIZED', error: 'Unauthorized' }, 401);
+        if (!actor) return withNotDispatchedHeader(jsonResponse({ code: 'UNAUTHORIZED', error: 'Unauthorized' }, 401));
+      }
+
+      const roomContext = readRoomStartContext(parsed.trustedRoomContext);
+      if (actor.actorKey.startsWith('pvp-room:')) {
+        if (!roomContext || actor.actorKey !== `pvp-room:${roomContext.admission.roomId}`
+          || parsed.generationRequestId !== roomContext.admission.generationRequestId) {
+          return withNotDispatchedHeader(jsonResponse({ code: 'ARENA_ROOM_START_CONTEXT_REQUIRED', error: 'Trusted Room start context required' }, 403));
+        }
+      } else if (roomContext) {
+        return withNotDispatchedHeader(jsonResponse({ code: 'ARENA_ROOM_START_CONTEXT_INVALID', error: 'Room actor mismatch' }, 403));
       }
 
       let semanticPayload: Record<string, unknown>;
@@ -2978,9 +3313,10 @@ export const createArenaGenerationService = (
           generationRequestId: parsed.generationRequestId,
           payload: parsed.payload,
         });
-        if (preflighted instanceof Response) return preflighted;
+        if (preflighted instanceof Response) return withNotDispatchedHeader(preflighted);
         if (isArenaGenerationAuditableRejection(preflighted)) {
           return recordAuditableRejection({
+            ...(roomContext ? { roomContext } : {}),
             rejection: preflighted,
             actor,
             generationRequestId: parsed.generationRequestId,
@@ -3000,9 +3336,10 @@ export const createArenaGenerationService = (
           executionPayload: parsed.payload,
           semanticPayload: parsed.payload,
         };
-        if (legacyPrepared instanceof Response) return legacyPrepared;
+        if (legacyPrepared instanceof Response) return withNotDispatchedHeader(legacyPrepared);
         if (isArenaGenerationAuditableRejection(legacyPrepared)) {
           return recordAuditableRejection({
+            ...(roomContext ? { roomContext } : {}),
             rejection: legacyPrepared,
             actor,
             generationRequestId: parsed.generationRequestId,
@@ -3012,11 +3349,52 @@ export const createArenaGenerationService = (
         semanticPayload = legacyPrepared.semanticPayload;
       }
 
+      if (parsed.trustedStoryIdentity) {
+        // Node preflight strips every __arenaServer field from untrusted semantic input.
+        // Add this one only AFTER preflight, without putting it into execution/model input.
+        // Legacy requests stay byte-for-byte on their existing hash path.
+        semanticPayload = { ...semanticPayload, __arenaServerStoryIdentityV1: parsed.trustedStoryIdentity };
+      }
       const generationId = await dependencies.deriveGenerationId({
         actorKey: actor.actorKey,
         generationRequestId: parsed.generationRequestId,
       });
+      const randomMatch = semanticPayload.strictRandomMatch === true;
+      let activeStrictGenerationId: string | null = null;
+      if (randomMatch) {
+        if (!dependencies.executor.readActiveStrictMatch || !dependencies.executor.readStrictMatchIdentity || !dependencies.executor.finishStrictMatch
+          || !dependencies.terminalStore) {
+          return jsonResponse({ code: 'STRICT_UNAVAILABLE', error: '严格排位状态暂时不可用，请稍后重试' }, 503);
+        }
+        try {
+          activeStrictGenerationId = await dependencies.executor.readActiveStrictMatch(actor.actorKey);
+        } catch {
+          return jsonResponse({ code: 'STRICT_UNAVAILABLE', error: '严格排位状态暂时不可用，请稍后重试' }, 503);
+        }
+        if (activeStrictGenerationId) {
+          const previous = await resolveOwnedStateForActor(actor, activeStrictGenerationId).catch(() => null);
+          if (!previous || previous instanceof Response) {
+            return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '原严格排位状态尚未确认，请稍后重试' }, 503);
+          }
+          if (previous.state.terminal || previous.terminalFallback) {
+            const finished = await finishConfirmedStrictMatch({
+              generationId: activeStrictGenerationId,
+              actorKey: actor.actorKey,
+              generationRequestId: previous.state.generationRequestId,
+              acceptedPayloadHashes: acceptedStatePayloadHashes(previous.state),
+            });
+            if (!finished) return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '原严格排位状态尚未确认，请稍后重试' }, 503);
+            activeStrictGenerationId = null;
+          } else if (activeStrictGenerationId !== generationId) {
+            return jsonResponse({ code: 'STRICT_MATCH_ACTIVE', error: '已有进行中的严格排位，请返回原对局' }, 409);
+          }
+        }
+      }
       const producerToken = dependencies.createProducerToken?.() ?? crypto.randomUUID();
+      const requiresIdentityCheck = Boolean(dependencies.executor.readStrictMatchIdentity);
+      if (requiresIdentityCheck && (!dependencies.store.confirmIdentity || !dependencies.terminalStore)) {
+        return jsonResponse({ code: 'GENERATION_RESERVATION_UNAVAILABLE', error: '无法确认 generation reservation' }, 503);
+      }
       const inputBytes = encodedBytes(semanticPayload);
       const legacyPayloadHash = await dependencies.hashPayload(semanticPayload);
       const payloadHash = splitMaterialization
@@ -3029,6 +3407,12 @@ export const createArenaGenerationService = (
         candidate === payloadHash
         || (splitMaterialization && candidate === legacyPayloadHash)
       );
+      if (roomContext && (roomContext.admission.generationId !== generationId
+        || (roomContext.admission.generationPayloadDigest !== null
+          && roomContext.admission.generationPayloadDigest !== `sha256:${legacyPayloadHash}`))) {
+        return withNotDispatchedHeader(jsonResponse({ code: 'GENERATION_REQUEST_CONFLICT', error: 'Room generation identity mismatch' }, 409));
+      }
+      const producerTokenDigest = roomContext ? await hashRoomProducerToken(producerToken) : undefined;
       const preparationSeed = splitMaterialization
         ? (dependencies.createPreparationSeed?.() ?? createSecurePreparationSeed())
         : null;
@@ -3039,6 +3423,9 @@ export const createArenaGenerationService = (
       let reservation: Awaited<ReturnType<GenerationReplayStore['reserve']>>;
       try {
         reservation = await dependencies.store.reserve({
+          ...(roomContext ? { roomAdmission: roomContext.admission, producerTokenDigest } : {}),
+          ...(semanticPayload.strictRandomMatch === true ? { strictRandomMatch: true } : {}),
+          ...(requiresIdentityCheck ? { identityCheckPending: true } : {}),
           multiplayerParticipation: extractArenaMultiplayerParticipation(semanticPayload.multiplayerGenerationSnapshot, actor.actorKey),
           actorKey: actor.actorKey,
           generationRequestId: parsed.generationRequestId,
@@ -3058,6 +3445,40 @@ export const createArenaGenerationService = (
       } catch {
         observe({ event: 'request', generationId, outcome: 'unavailable', inputBytes });
         observe({ event: 'redis_degraded', generationId, operation: 'reserve' });
+        // A failed reservation must not erase a known uncertain terminal hint
+        // before the durable body-only fallback is considered.
+        try {
+          const retained = await dependencies.store.readState({ generationId, actorKey: actor.actorKey });
+          if (retained?.terminal?.replayUncertain === true) {
+            if (retained.generationRequestId !== parsed.generationRequestId || !matchesPayloadHash(retained.payloadHash)) {
+              return withActorHeaders(jsonResponse({
+                code: 'GENERATION_REQUEST_CONFLICT', error: 'generationRequestId 已用于不同请求',
+              }, 409), actor);
+            }
+            const requireSnapshot = retained.terminal.status === 'completed';
+            if ((requireSnapshot && !retained.snapshot) || !await hasExactTerminalStateEvidence(retained, requireSnapshot)) {
+              return withActorHeaders(createTerminalContentUnavailableResponse(), actor);
+            }
+            return withActorSubscriptionHeaders(createReplaySubscription(
+              generationId, retained.generationRequestId, retained.payloadHash, null, actor.actorKey,
+            ), actor);
+          }
+          if (retained && !retained.terminal) {
+            return withActorHeaders(jsonResponse({
+              code: 'GENERATION_RESERVATION_UNAVAILABLE',
+              error: '无法确认 generation reservation',
+            }, 503), actor);
+          }
+        } catch (error) {
+          if (error instanceof Error && error.message === 'REDIS_GENERATION_UNCERTAIN_SNAPSHOT_UNAVAILABLE') {
+            return withActorHeaders(createTerminalContentUnavailableResponse(), actor);
+          }
+          if (error instanceof Error && error.message === 'REDIS_GENERATION_STORAGE_VERSION_INVALID') {
+            return withActorHeaders(jsonResponse({
+              code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable',
+            }, 503), actor);
+          }
+        }
         let durable: Awaited<ReturnType<typeof inspectOwnedFinalization>> = { kind: 'not-found' };
         try {
           durable = await inspectOwnedFinalization(generationId, actor.actorKey);
@@ -3101,6 +3522,16 @@ export const createArenaGenerationService = (
         }, 503);
       }
 
+      if (reservation.kind === 'pre-cancel-pending') {
+        const terminal = await readPreCancelTerminal(actor.actorKey, generationId, parsed.generationRequestId);
+        if (terminal && matchesPayloadHash(terminal.payloadHash)) {
+          const fallback = createTerminalFallbackSubscription(terminal);
+          return fallback instanceof Response
+            ? withActorHeaders(fallback, actor)
+            : withActorSubscriptionHeaders(fallback, actor);
+        }
+        return jsonResponse({ code: 'GENERATION_RESERVATION_UNAVAILABLE', error: 'Generation cancellation verification pending' }, 503);
+      }
       if (reservation.kind === 'conflict' && splitMaterialization) {
         try {
           const legacyState = await dependencies.store.readState({
@@ -3134,19 +3565,44 @@ export const createArenaGenerationService = (
           error: 'generationRequestId 已用于不同请求',
         }, 409);
       }
+      if (reservation.kind === 'created' && dependencies.executor.readStrictMatchIdentity) {
+        let match: StrictMatchIdentity | null;
+        try {
+          match = await dependencies.executor.readStrictMatchIdentity(generationId);
+        } catch {
+          await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+          return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '无法确认请求的排位状态，请稍后重试' }, 503);
+        }
+        if (match && (match.generationId !== generationId || !randomMatch || actor.actorKey !== `user:${match.userId}`
+          || match.generationRequestId !== parsed.generationRequestId || match.payloadHash !== payloadHash)) {
+          await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+          return jsonResponse({ code: 'GENERATION_REQUEST_CONFLICT', error: 'generationRequestId 已用于不同请求' }, 409);
+        }
+        if (match?.status === 'locked') {
+          await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+          return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '原严格排位状态尚未确认，请稍后重试' }, 503);
+        }
+      }
+      if (randomMatch && activeStrictGenerationId === generationId && reservation.kind === 'created') {
+        // A vanished reservation is not permission to start a second producer
+        // for the same still-locked generation.
+        await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+        return jsonResponse({ code: 'STRICT_MATCH_RECOVERY_PENDING', error: '原严格排位状态尚未确认，请稍后重试' }, 503);
+      }
       if (reservation.kind === 'created' && dependencies.terminalStore) {
         let durable: Awaited<ReturnType<typeof inspectOwnedFinalization>>;
         try {
           durable = await inspectOwnedFinalization(generationId, actor.actorKey);
         } catch {
-          await dependencies.store.releaseReservation({
+          const releaseResult = await dependencies.store.releaseReservation({
             generationId,
             producerToken,
           }).catch(() => ({ released: false }));
-          return jsonResponse({
+          const errorResponse = jsonResponse({
             code: 'GENERATION_TERMINAL_LOOKUP_UNAVAILABLE',
             error: '无法确认 generation terminal state',
           }, 503);
+          return releaseResult.released && !requiresIdentityCheck ? withNotDispatchedHeader(errorResponse) : errorResponse;
         }
         if (durable.kind === 'pending') {
           await dependencies.store.releaseReservation({
@@ -3181,6 +3637,15 @@ export const createArenaGenerationService = (
               error: 'generationRequestId 已用于不同请求',
             }, 409);
           }
+          if (requiresIdentityCheck) {
+            // A durable terminal is authoritative for replay. Do not clear a
+            // fresh admission marker or invent a replacement producer lease.
+            await dependencies.store.releaseReservation({ generationId, producerToken }).catch(() => ({ released: false }));
+            const fallback = createTerminalFallbackSubscription(terminal);
+            return fallback instanceof Response
+              ? withActorHeaders(fallback, actor)
+              : withActorSubscriptionHeaders(fallback, actor);
+          }
           const reservedState = await dependencies.store.readState({
             generationId,
             actorKey: actor.actorKey,
@@ -3192,6 +3657,7 @@ export const createArenaGenerationService = (
                 producerToken,
                 record: terminal,
                 priorState: reservedState,
+                replayEvidence: 'legacy-durable-rebuild',
                 now: dependencies.now().toISOString(),
                 acceptedPayloadHashes: splitMaterialization
                   ? [payloadHash, legacyPayloadHash]
@@ -3205,13 +3671,30 @@ export const createArenaGenerationService = (
             }, 503);
           }
           observe({ event: 'request', generationId, outcome: 'reused', inputBytes });
+          if (durableState.terminal?.replayUncertain === true) {
+            if (durableState.terminal.status === 'completed' && !durableState.snapshot) {
+              return withActorHeaders(createTerminalContentUnavailableResponse(), actor);
+            }
+            return withActorSubscriptionHeaders(createReplaySubscription(
+              generationId, durableState.generationRequestId, durableState.payloadHash, null, actor.actorKey,
+            ), actor);
+          }
           const fallback = createTerminalFallbackSubscription(terminal);
           return fallback instanceof Response
             ? withActorHeaders(fallback, actor)
             : withActorSubscriptionHeaders(fallback, actor);
         }
       }
-      if (splitMaterialization) {
+      if (reservation.kind === 'created' && requiresIdentityCheck) {
+        const confirmed = await dependencies.store.confirmIdentity!({
+          generationId, producerToken, now: dependencies.now().toISOString(),
+        }).catch(() => ({ owned: false }));
+        if (!confirmed.owned) return jsonResponse({ code: 'GENERATION_RESERVATION_UNAVAILABLE', error: '无法确认 generation reservation' }, 503);
+      }
+      if (splitMaterialization && randomMatch && reservation.kind !== 'created') {
+        // A duplicate may subscribe but must never draw again or dispatch a second provider.
+        prepared = { executionPayload: materializationPayload! };
+      } else if (splitMaterialization) {
         const reservedSeed = reservation.preparationSeed ?? null;
         const reservedVersion = reservation.preparationVersion ?? null;
         if (
@@ -3219,14 +3702,15 @@ export const createArenaGenerationService = (
           || !isArenaPreparationVersion(reservedVersion)
         ) {
           if (reservation.kind === 'created') {
-            await dependencies.store.releaseReservation({
+            const releaseResult = await dependencies.store.releaseReservation({
               generationId: reservation.generationId,
               producerToken,
             }).catch(() => ({ released: false }));
-            return jsonResponse({
+            const errorResponse = jsonResponse({
               code: 'GENERATION_PREPARATION_UNAVAILABLE',
               error: 'Generation preparation state unavailable',
             }, 503);
+            return releaseResult.released ? withNotDispatchedHeader(errorResponse) : errorResponse;
           }
           prepared = {
             executionPayload: materializationPayload!,
@@ -3234,6 +3718,8 @@ export const createArenaGenerationService = (
         } else {
           try {
             const materialized = await dependencies.executor.materialize!({
+              ...(randomMatch ? { reservedGenerationId: reservation.generationId } : {}),
+              ...(randomMatch ? { reservationPayloadHash: payloadHash } : {}),
               request,
               actorKey: actor.actorKey,
               generationRequestId: parsed.generationRequestId,
@@ -3244,6 +3730,7 @@ export const createArenaGenerationService = (
             if (isArenaGenerationAuditableRejection(materialized)) {
               if (reservation.kind !== 'created') return materialized.response;
               return recordAuditableRejection({
+            ...(roomContext ? { roomContext } : {}),
                 rejection: materialized,
                 actor,
                 generationRequestId: parsed.generationRequestId,
@@ -3254,27 +3741,34 @@ export const createArenaGenerationService = (
               });
             }
             if (materialized instanceof Response) {
+              // A strict materialization may already have created a D1 lock.
+              // Keep the reservation so lease recovery can fence and reconcile it.
+              if (randomMatch && reservation.kind === 'created') return materialized;
               if (reservation.kind === 'created') {
-                await dependencies.store.releaseReservation({
+                const releaseResult = await dependencies.store.releaseReservation({
                   generationId: reservation.generationId,
                   producerToken,
                 }).catch(() => ({ released: false }));
-                return materialized;
+                return releaseResult.released ? withNotDispatchedHeader(materialized) : materialized;
               }
               prepared = { executionPayload: materializationPayload! };
             } else {
               prepared = materialized;
             }
           } catch {
+            if (randomMatch && reservation.kind === 'created') {
+              return jsonResponse({ code: 'GENERATION_MATERIALIZATION_FAILED', error: 'Generation materialization failed' }, 500);
+            }
             if (reservation.kind === 'created') {
-              await dependencies.store.releaseReservation({
+              const releaseResult = await dependencies.store.releaseReservation({
                 generationId: reservation.generationId,
                 producerToken,
               }).catch(() => ({ released: false }));
-              return jsonResponse({
+              const errorResponse = jsonResponse({
                 code: 'GENERATION_MATERIALIZATION_FAILED',
                 error: 'Generation materialization failed',
               }, 500);
+              return releaseResult.released ? withNotDispatchedHeader(errorResponse) : errorResponse;
             }
             prepared = { executionPayload: materializationPayload! };
           }
@@ -3296,8 +3790,15 @@ export const createArenaGenerationService = (
             producerToken,
             payloadHash,
             payload: prepared.executionPayload,
+            ...(roomContext ? { roomContext } : {}),
           });
-        } catch {
+        } catch (error) {
+          if (randomMatch) {
+            return jsonResponse({ code: 'GENERATION_FINALIZATION_PENDING', error: '严格排位状态尚未确认，请稍后恢复原对局' }, 503);
+          }
+          if (roomContext?.admission.version === ROOM_GENERATION_START_GATE_VERSION || error instanceof ArenaGenerationFinalizationPendingError) {
+            return jsonResponse({ code: 'GENERATION_FINALIZATION_PENDING', error: 'Room admission or durable cancellation remains unconfirmed' }, 503);
+          }
           const terminalNow = dependencies.now().toISOString();
           const priorState = await dependencies.store.readState({
             generationId: reservation.generationId,
@@ -3321,6 +3822,7 @@ export const createArenaGenerationService = (
                 contentAvailable: true,
               },
               priorState,
+              replayEvidence: 'uncertain-owner-recovery',
               now: terminalNow,
             });
           }
@@ -3371,6 +3873,12 @@ export const createArenaGenerationService = (
         actorKey: actor.actorKey,
         generationRequestId,
       });
+      const guardedPreCancel = Boolean(dependencies.executor.readStrictMatchIdentity)
+        && !actor.actorKey.startsWith('pvp-room:');
+      if (guardedPreCancel && (!dependencies.store.confirmPreCancel || !dependencies.terminalStore)) {
+        return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+      }
+      const preCancelToken = guardedPreCancel ? (dependencies.createProducerToken?.() ?? crypto.randomUUID()) : null;
       let result: Awaited<ReturnType<GenerationReplayStore['requestCancel']>>;
       try {
         result = await dependencies.store.requestCancel({
@@ -3378,6 +3886,9 @@ export const createArenaGenerationService = (
           actorKey: actor.actorKey,
           reason: cancelReason,
           now: dependencies.now().toISOString(),
+          ...(!actor.actorKey.startsWith('pvp-room:') ? { preCancelRequestId: generationRequestId } : {}),
+          ...(preCancelToken ? { preCancelCheck: { producerToken: preCancelToken,
+            leaseExpiresAt: addLeaseDuration(dependencies.now(), leaseDurationMs) } } : {}),
         });
       } catch {
         const durable = await inspectOwnedFinalization(generationId, actor.actorKey)
@@ -3410,6 +3921,39 @@ export const createArenaGenerationService = (
           code: 'GENERATION_STATE_UNAVAILABLE',
           error: 'Generation state unavailable',
         }, 503);
+      }
+      if (result.kind === 'pre-cancel-pending') {
+        if (!preCancelToken || !dependencies.executor.readStrictMatchIdentity || !dependencies.store.confirmPreCancel) {
+          return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+        }
+        try {
+          const match = await dependencies.executor.readStrictMatchIdentity(generationId);
+          if (match) return jsonResponse({ code: 'STRICT_MATCH_ACTIVE', generationId, cancelled: false }, 503);
+          const durable = await inspectOwnedFinalization(generationId, actor.actorKey);
+          if (durable.kind === 'pending') return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation finalization pending' }, 503);
+          if (durable.kind === 'terminal') {
+            if (durable.terminal.generationId !== generationId || durable.terminal.generationRequestId !== generationRequestId) {
+              return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+            }
+            return withActorHeaders(jsonResponse({ generationId, status: durable.terminal.status,
+              cancelled: durable.terminal.status === 'cancelled' }, 200), actor);
+          }
+          const confirmed = await dependencies.store.confirmPreCancel({
+            generationId, actorKey: actor.actorKey, producerToken: preCancelToken, now: dependencies.now().toISOString(),
+          });
+          if (!confirmed.owned || !confirmed.cancelReason) {
+            return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation cancellation verification pending' }, 503);
+          }
+          return withActorHeaders(jsonResponse({ generationId, status: 'cancelled', cancelled: true }, 202), actor);
+        } catch {
+          return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
+        }
+      }
+      if (result.kind === 'strict-active') {
+        return withActorHeaders(jsonResponse({ code: 'STRICT_MATCH_ACTIVE', generationId, cancelled: false }, 503), actor);
+      }
+      if (result.kind === 'not-found' && guardedPreCancel) {
+        return jsonResponse({ code: 'GENERATION_STATE_UNAVAILABLE', error: 'Generation state unavailable' }, 503);
       }
       if (result.kind === 'not-found' || result.kind === 'forbidden') {
         return jsonResponse({ code: 'GENERATION_NOT_FOUND', error: 'Generation not found' }, 404);
@@ -3528,13 +4072,17 @@ export const createArenaGenerationService = (
         });
         return owned;
       }
+      if (owned.state.terminal?.replayUncertain === true
+        && owned.state.terminal.status === 'completed' && !owned.state.snapshot) {
+        return withActorHeaders(createTerminalContentUnavailableResponse(), owned.actor);
+      }
       observe({
         event: 'resume',
         generationId: params.generationId,
         outcome: 'success',
         latencyMs: Date.now() - startedAt,
       });
-      if (owned.terminalFallback) {
+      if (owned.terminalFallback && owned.state.terminal?.replayUncertain !== true) {
         return withActorHeaders(
           createTerminalFallbackResponse(owned.terminalFallback, after),
           owned.actor,
@@ -3598,6 +4146,10 @@ export const createArenaGenerationService = (
       });
       if (result.kind === 'not-found' || result.kind === 'forbidden') {
         return jsonResponse({ code: 'GENERATION_NOT_FOUND', error: 'Generation not found' }, 404);
+      }
+      if (result.kind === 'strict-active' || result.kind === 'pre-cancel-pending') {
+        return withActorHeaders(jsonResponse({ code: 'STRICT_MATCH_ACTIVE', generationId: params.generationId,
+          cancelled: false }, 503), owned.actor);
       }
       if (result.kind === 'terminal') {
         observe({

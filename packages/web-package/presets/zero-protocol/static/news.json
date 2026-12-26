@@ -1,0 +1,2549 @@
+{
+  "schema": "heijin-news-v2",
+  "generatedAt": "2026-11-22T05:22:57.588Z",
+  "count": 152,
+  "items": [
+    {
+      "id": "N2-0001",
+      "voice": "social",
+      "source": "热搜第 1 位",
+      "headline": "“只是换季流感吧”词条挂了一整晚",
+      "body": "评论区最高赞写着“去年冬天也咳成这样，别自己吓自己”。三小时后，发帖人编辑补充：急诊科门口已经排到公交站台了。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 1,
+        "weekMax": 8
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0002",
+      "voice": "tabloid",
+      "source": "午夜频段播客",
+      "headline": "主播建议把大蒜塞进空调出风口",
+      "body": "这期两小时节目收获四十万转发。次日清晨，三家建材城的大蒜和活性炭同时断货，而药店里的温度计反而没人买。",
+      "priority": 1,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 3,
+        "weekMax": 16
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0003",
+      "voice": "field",
+      "source": "急诊夜班匿名帖",
+      "headline": "监护仪报警声连成了一条直线",
+      "body": "“以前响一声我们全跑过去，今晚十张床一起响，实习生站在走廊中间不知道先救哪边。我把手套摘下来的时候，手指全是白的。”",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgInfection",
+        "op": ">=",
+        "value": 0.015
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0004",
+      "voice": "social",
+      "source": "社区团购群",
+      "headline": "一箱矿泉水换两盒退烧药，不议价",
+      "body": "业主群的公告从“禁止遛狗不牵绳”变成“有人会修制氧机吗”，中间只隔了十四天。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgInfection",
+        "op": ">=",
+        "value": 0.025
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0005",
+      "voice": "official",
+      "source": "金融早报",
+      "headline": "避险资金涌入罐头、冷链与发电机板块",
+      "body": "分析报告把这一轮行情称为“防御性消费重构”。街头便利店老板的翻译更直接：大家不信下个月还能正常送货。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgInfection",
+        "op": ">=",
+        "value": 0.03
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0006",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "多国航班改用空机调运防护服",
+      "body": "往常满载游客的跨洋宽体客机拆掉了经济舱座椅。落地时没有接机人群，只有穿连体服的地勤推着拖车穿过空荡的廊桥。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 8
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0007",
+      "voice": "social",
+      "source": "短视频热榜",
+      "headline": "网红在隔离栏外拍“末日打卡”被罚款",
+      "body": "他在镜头里笑着说“街道空得像科幻片”，身后两百米处，救护车刚拐进一家小学改建的方舱。",
+      "priority": 1,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgInfection",
+        "op": ">=",
+        "value": 0.02
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0008",
+      "voice": "field",
+      "source": "货运司机语音记录",
+      "headline": "高速服务区的灯还亮着，但没人敢下车",
+      "body": "“跑了十二年冷链，头一回在加油站看见收银员拿长杆递小票。车厢里拉的是呼吸机配件，导航提示前面三个出口都封了。”",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "policy": "masks",
+        "weekMin": 6
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0009",
+      "voice": "social",
+      "source": "街头抗议直播",
+      "headline": "“我们要的不是发布会，是还能开工的明天”",
+      "body": "数千名小商户举着过期账单堵在市政厅前。现场有人摘掉口罩对着镜头喊：“病死是概率，房租是月底就到。”",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "authority",
+        "op": "<=",
+        "value": 55
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0010",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "部分地区统计口径出现整周空白",
+      "body": "不是没有新增，而是负责核对死亡证明的文员本身也住进了病房。屏幕上平整的曲线让指挥室里没有人松一口气。",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "totalDeaths",
+        "op": ">=",
+        "value": 150000
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0011",
+      "voice": "official",
+      "source": "天穹拂晓·通报",
+      "headline": "疫苗临床三期数据越过警戒线",
+      "body": "实验室外墙的灯光已经连续亮了二十二个通宵。负责签字的首席研究员只说了一句：“它有效，但产能追不上葬礼。”",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "research",
+        "op": ">=",
+        "value": 60
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0012",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "首班冷链专机降落，接种点前排起两公里长队",
+      "body": "没有人插队，也很少有人说话。队伍里一个老人把袖子早早挽到肩膀，风很大，但他一直没放下来。",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgVaccination",
+        "op": ">=",
+        "value": 0.12
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0013",
+      "voice": "social",
+      "source": "本地论坛",
+      "headline": "咖啡馆重新把椅子摆回了人行道",
+      "body": "虽然隔着一米五的警戒贴纸，老板还是擦亮了停用半年的意式机。第一杯拉花歪得离谱，但没人介意。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgVaccination",
+        "op": ">=",
+        "value": 0.65
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0014",
+      "voice": "field",
+      "source": "停尸房登记簿",
+      "headline": "最后几页改用了铅笔",
+      "body": "墨水用完了，领用单批不下来。夜班老张把每一行名字都写得很慢，说至少别让家属来认领的时候辨不出笔画。",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "totalDeaths",
+        "op": ">=",
+        "value": 800000
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0015",
+      "voice": "tabloid",
+      "source": "匿名传单",
+      "headline": "街头出现“零号协议早有预案”的涂鸦",
+      "body": "喷漆在清晨被高压水枪冲淡，但墙面上仍留着一行模糊的红字：“你们保住的是城市，还是报表？”",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "authority",
+        "op": "<=",
+        "value": 40
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0016",
+      "voice": "official",
+      "source": "政策观察",
+      "headline": "全域口罩令生效第一周：地铁安静得像图书馆",
+      "body": "争执主要集中在“戴两层是不是更安全”。卖眼镜的裁缝铺顺势推出了防雾鼻托，三天回本。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "policy": "masks"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0017",
+      "voice": "social",
+      "source": "财经热议",
+      "headline": "纾困补贴到账三分钟，超市货架再次清空",
+      "body": "经济学家争论这叫“预期修复”还是“恐慌套现”，但老百姓只关心面粉还能撑几周。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "policy": "aid"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0018",
+      "voice": "field",
+      "source": "方舱建设日志",
+      "headline": "体育馆的记分牌还定格在 84:79",
+      "body": "看台下面摆满了一千两百张折叠床。施工队长临走前没舍得拔记分牌的电源，说“亮着点数字，看着像还有比赛没打完”。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "policy": "hospital"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0019",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "一座大都市失去常规指挥联络",
+      "body": "无线电里不再有市政值班员的定时报点，只剩下自动化应急广播一遍遍重复三周前录好的疏散指南。",
+      "priority": 4,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "lostCities",
+        "op": ">=",
+        "value": 1
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0020",
+      "voice": "tabloid",
+      "source": "地下广播",
+      "headline": "黑市出现假冒“内部优先接种券”",
+      "body": "票面印得比真证件还精致，连防伪水印都仿了八成。唯一露馅的地方是把“天穹拂晓”印成了“天穹破晓”。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "research",
+        "op": ">=",
+        "value": 80
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0021",
+      "voice": "wire",
+      "source": "伦敦桥晚报",
+      "headline": "金融城交易大厅首次在午盘静默",
+      "body": "三块巨幅行情屏还在翻滚，但楼下玻璃旋转门前已经拉起了三道黄黑警戒带。西装客们拎着电脑包在雨里小跑。",
+      "priority": 2,
+      "city": "伦敦桥",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.004
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0022",
+      "voice": "field",
+      "source": "泰晤士河渡轮日志",
+      "headline": "清晨首班渡轮只载了六名夜班护士",
+      "body": "雾气浓得看不清对岸桥塔。船长没收船票，只把驾驶室里的热红茶壶递了出来。",
+      "priority": 2,
+      "city": "伦敦桥",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.02
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0023",
+      "voice": "social",
+      "source": "伦敦桥街头",
+      "headline": "封锁令下达前两小时，地铁站口堵成停车场",
+      "body": "有人把折叠自行车直接扛过检票闸机，广播里的绅士女声依然保持着标准语速提醒“请照看好随身物品”。",
+      "priority": 2,
+      "city": "伦敦桥",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "toggle": "lockdown"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0024",
+      "voice": "official",
+      "source": "河岸应急简报",
+      "headline": "东区老码头改造为临时冷链转运站",
+      "body": "百年砖仓里装上了崭新的负压风机，海鸥绕着屋顶盘旋，迟迟不肯落脚。",
+      "priority": 2,
+      "city": "伦敦桥",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "hospitalLoad",
+        "op": ">=",
+        "value": 1
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0025",
+      "voice": "wire",
+      "source": "汐港航运周刊",
+      "headline": "十二艘集装箱巨轮在外锚地熄火漂泊",
+      "body": "港口调度塔台没有给靠泊指令。船员们站在甲板上看城市灯火，离海岸只有三海里，却像隔着一个世纪。",
+      "priority": 2,
+      "city": "汐港",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.005
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0026",
+      "voice": "social",
+      "source": "汐港码头群",
+      "headline": "断海令一下，生鲜冷库一夜降价七成",
+      "body": "海鲜摊主把帝王蟹按斤甩卖，边称边骂：“平时吃不起，现在运不出去，全烂在港里！”",
+      "priority": 2,
+      "city": "汐港",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "toggle": "closeSea"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0027",
+      "voice": "field",
+      "source": "港口检疫手记",
+      "headline": "第七号泊位的集装箱里查出未申报的发热船员",
+      "body": "他们躲在冷冻机组夹层里熬了四天，只因为船东承诺“不报疫就能领双倍尾款”。",
+      "priority": 2,
+      "city": "汐港",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.025
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0028",
+      "voice": "social",
+      "source": "曜京夜班话题",
+      "headline": "末班电车空得能听见轮轨摩擦的回声",
+      "body": "千万人口的枢纽站第一次出现“站台上只有安检员和自动贩卖机”的奇景，热搜下面全是打工人在问明天还扣不扣全勤。",
+      "priority": 2,
+      "city": "曜京",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.005
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0029",
+      "voice": "field",
+      "source": "曜京基因中心笔记",
+      "headline": "液氮罐补给车在环城高架堵了四个小时",
+      "body": "“测序仪不能停，停一小时整个东亚片的样本对照就要重跑。好在交警最后直接开了警车带道。”",
+      "priority": 2,
+      "city": "曜京",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "weekMin": 6
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0030",
+      "voice": "wire",
+      "source": "曜京都会报",
+      "headline": "超高密写字楼改建为垂直隔离舱",
+      "body": "空调新风系统全部切断，物业在每一层消防楼梯口支起了折叠桌，整栋摩天楼像一座沉默的蜂巢。",
+      "priority": 2,
+      "city": "曜京",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "toggle": "lockdown"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0031",
+      "voice": "wire",
+      "source": "澜川水运通讯",
+      "headline": "大河口货运驳船排成八公里长龙",
+      "body": "两岸桥头堡架起了红外测温龙门，江风把消毒水味吹到三里外的茶馆。",
+      "priority": 2,
+      "city": "澜川",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.006
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0032",
+      "voice": "social",
+      "source": "澜川物流贴吧",
+      "headline": "快递驿站堆成小山，老板贴纸条“自取别翻乱”",
+      "body": "半座城的日用品全卡在河口分拨中心，最抢手的不是口罩，而是猫砂和婴儿奶粉。",
+      "priority": 2,
+      "city": "澜川",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "supplyShortage",
+        "op": ">=",
+        "value": 1
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0033",
+      "voice": "field",
+      "source": "河岸门诊记录",
+      "headline": "渡口摆渡人成了最早发现异常的人",
+      "body": "“每天过河的熟面孔少了一半，剩下那一半全都在甲板上咳嗽，我还以为今年江雾特别重。”",
+      "priority": 2,
+      "city": "澜川",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.03
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0034",
+      "voice": "social",
+      "source": "赤湾旧城区帖子",
+      "headline": "山坡别墅区拉起铁丝网，山下诊所连退烧针都断货",
+      "body": "两条街的距离，上面有私人制氧机和直通机场的专车，下面二十户合用一根水银体温计。",
+      "priority": 2,
+      "city": "赤湾",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.008
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0035",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "赤湾旧港爆发大规模抵制封锁冲突",
+      "body": "日结码头工人在警戒线前点燃了木托盘：“封三天我全家就断粮，你们的补偿表连门牌号都没有！”",
+      "priority": 2,
+      "city": "赤湾",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "nonCompliance",
+        "op": ">=",
+        "value": 0.35
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0036",
+      "voice": "field",
+      "source": "赤湾无国界医生备忘",
+      "headline": "停电三小时后，闷热比高烧先击倒了病人",
+      "body": "湿热海风灌不进狭小的铁皮病房，护士们把冰块装进塑料袋挂在电风扇前面。",
+      "priority": 2,
+      "city": "赤湾",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "hospitalLoad",
+        "op": ">=",
+        "value": 1.1
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0037",
+      "voice": "wire",
+      "source": "北纬通讯",
+      "headline": "破冰船改道护航医疗物资船进港",
+      "body": "零下二十度的码头上，防护服外层结了一层薄霜，叉车司机每卸两托盘就得进暖棚揉一次手指。",
+      "priority": 2,
+      "city": "霜港",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "weekMin": 8
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0038",
+      "voice": "field",
+      "source": "霜港气象站日志",
+      "headline": "寒潮暂缓了街头传播，却冻裂了三处临时供水管",
+      "body": "“冷空气帮我们压住了聚集，但住院部暖气压力掉了两格，老人们裹着两层棉被做雾化。”",
+      "priority": 2,
+      "city": "霜港",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.01
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0039",
+      "voice": "wire",
+      "source": "镜城文化观察",
+      "headline": "大剧院停演前最后一场交响乐留给空座位",
+      "body": "乐团坚持把终章演完，录像挂上网后播放量破千万。次日早晨，音乐厅大厅改成了核酸样本分拣中心。",
+      "priority": 2,
+      "city": "镜城",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.006
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0040",
+      "voice": "field",
+      "source": "镜城光学研究所",
+      "headline": "高精度电镜拍到了前所未见的病原表面结构",
+      "body": "照片打印出来钉在白板上，没人说话——它太整齐了，整齐得不像自然演化的东西。",
+      "priority": 2,
+      "city": "镜城",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "weekMin": 10
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0041",
+      "voice": "wire",
+      "source": "旱原纪事",
+      "headline": "运水车被优先调往野战医院，社区供水改为隔日定时",
+      "body": "烈日下，提着蓝色塑料桶排队的居民把头巾浸湿蒙在口鼻上——那既是防沙，也是防病。",
+      "priority": 2,
+      "city": "砂都",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.006
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0042",
+      "voice": "field",
+      "source": "砂都诊所日记",
+      "headline": "全城只有两家医院有完整重症监护室",
+      "body": "“别说呼吸机，连合格的负压玻璃都是临时拿胶带封塑料布凑出来的。每多进来十个人，走廊就少半条路。”",
+      "priority": 2,
+      "city": "砂都",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "hospitalLoad",
+        "op": ">=",
+        "value": 0.9
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0043",
+      "voice": "wire",
+      "source": "热带生态频道",
+      "headline": "雨林边缘观测站捕获多批携带异常抗体的野生样本",
+      "body": "潮湿的季风让消毒喷雾半小时就失效，工作人员戏称在这里和自然作对像用勺子舀干池塘。",
+      "priority": 2,
+      "city": "翠庭",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.005
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0044",
+      "voice": "social",
+      "source": "翠庭山城热帖",
+      "headline": "暴雨冲垮了东山公路，隔离物资改用骡队和无人机接力",
+      "body": "视频里一架农用植保机吊着保温箱穿过雾气，评论区清一色刷屏“稳住”。",
+      "priority": 2,
+      "city": "翠庭",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.02
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0045",
+      "voice": "wire",
+      "source": "远洋孤岛电讯",
+      "headline": "最后一班离岛客轮起锚后，星湾进入物理孤岛状态",
+      "body": "码头咖啡馆的老板拉下卷帘门，在黑板上写了行粉笔字：“外面世界吵完了再叫我们。”",
+      "priority": 2,
+      "city": "星湾",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "toggle": "closeSea"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0046",
+      "voice": "social",
+      "source": "星湾居民群",
+      "headline": "蔬菜价格翻了三倍，阳台种蒜教程冲上全岛第一",
+      "body": "靠空运补给的小岛经不起断航，连平时没人吃的罐头午餐肉都成了硬通货。",
+      "priority": 2,
+      "city": "星湾",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "toggle": "closeAir"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0047",
+      "voice": "wire",
+      "source": "铁原重工报",
+      "headline": "三座大型炼钢炉被迫焖炉，夜空十年来头一回不再泛红",
+      "body": "厂区广播停了，工人们站在高炉下面抽烟。停产比封城更让他们不安——冷透的炉膛重新点起来要半条命。",
+      "priority": 2,
+      "city": "铁原",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "toggle": "lockdown"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0048",
+      "voice": "field",
+      "source": "工业区职业病科",
+      "headline": "矿尘肺病史让早期病例极易被漏诊",
+      "body": "“老工人平时就咳，谁都没把低烧当回事，等拍出双肺白片时，整条装配线已经倒了一半。”",
+      "priority": 2,
+      "city": "铁原",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.01
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0049",
+      "voice": "wire",
+      "source": "北岬山讯",
+      "headline": "盘山公路设下三道卡点，整座山城退回自给自足",
+      "body": "陡峭地形挡住了大部分输入病例，但唯一进山的急救车在浓雾里开得很慢。",
+      "priority": 2,
+      "city": "青岬",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.005
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0050",
+      "voice": "field",
+      "source": "雾谷流调组报告",
+      "headline": "终年不散的山谷浓雾让红外热成像几乎失明",
+      "body": "“检测率掉了一大截，我们只能挨家挨户敲门登记。半山腰那几条老巷子，连地图上都没标门牌。”",
+      "priority": 2,
+      "city": "雾谷",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.005
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0051",
+      "voice": "wire",
+      "source": "银湾港报",
+      "headline": "矿石出口停摆，码头的巨型吊机改用来吊装集成方舱",
+      "body": "平日叮当作响的矿港一片死寂，只有海浪拍打防波堤的闷响。",
+      "priority": 2,
+      "city": "银湾",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.008
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0052",
+      "voice": "field",
+      "source": "灰港环境监测站",
+      "headline": "港口常年偏高的颗粒物浓度叠加疫情，重症比例居高不下",
+      "body": "化工厂停工后天空意外放晴，但急诊室的病床还是排到了停车场。",
+      "priority": 2,
+      "city": "灰港",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.008
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0053",
+      "voice": "social",
+      "source": "旅行论坛",
+      "headline": "黄金海岸的五星级酒店全改成了集中观察点",
+      "body": "推开阳台门还是碧海蓝天，只不过楼下沙滩上巡逻的不是救生员，是穿防护服的防疫队。",
+      "priority": 2,
+      "city": "长滩",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.006
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0054",
+      "voice": "wire",
+      "source": "边塞简报",
+      "headline": "风雪夜的边境检查站拦截了三辆熄灯越境的厢式货车",
+      "body": "司机辩称只是想回老家过冬，车厢后门拉开，里面挤着十四个高烧不退的乘客。",
+      "priority": 2,
+      "city": "北垒",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.005
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0055",
+      "voice": "field",
+      "source": "雨台高地站记录",
+      "headline": "高海拔与昼夜温差让冷链保温变得异常棘手",
+      "body": "“雨季一来滑坡不断，但我们的样本站还在运转。只要卫星天线没倒，数据就不会断。”",
+      "priority": 2,
+      "city": "雨台",
+      "plague": null,
+      "trigger": {
+        "cityKnown": true,
+        "cityStat": "infected",
+        "op": ">=",
+        "value": 0.005
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0056",
+      "voice": "anomaly",
+      "source": "基因测序哨点",
+      "headline": "同一病房内检出三种刺突蛋白亚型",
+      "body": "病毒复制时的纠错机制近乎摆设——它正在用亿万次粗暴拷贝硬撞人类免疫系统的锁孔。",
+      "priority": 3,
+      "city": null,
+      "plague": "V",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 8
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0057",
+      "voice": "field",
+      "source": "免疫学快报",
+      "headline": "早期康复者出现二次重症入院",
+      "body": "血清中和实验结果让人背脊发凉：上个月还管用的抗体，面对新一代逃逸毒株效力掉了一半。",
+      "priority": 4,
+      "city": null,
+      "plague": "V",
+      "trigger": {
+        "confirmedOnly": true,
+        "globalStat": "pm",
+        "pmKey": "escapeCount",
+        "op": ">=",
+        "value": 1
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0058",
+      "voice": "social",
+      "source": "医学科普区",
+      "headline": "“疫苗跑得赢变异吗？”登上全网辩论榜首",
+      "body": "高赞回答只有一句话：“跑赢的唯一办法，是在它翻出下一张底牌之前把针扎进所有人胳膊里。”",
+      "priority": 2,
+      "city": null,
+      "plague": "V",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 22
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0059",
+      "voice": "anomaly",
+      "source": "临床微生物周报",
+      "headline": "最后一线的碳青霉烯类抗生素在培养皿里彻底失效",
+      "body": "抑菌圈消失得干干净净。细菌不仅活了下来，还在高浓度药液里长出了一层乳白菌膜。",
+      "priority": 3,
+      "city": null,
+      "plague": "B",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 8
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0060",
+      "voice": "field",
+      "source": "院感科紧急通报",
+      "headline": "“现在最危险的地方不是菜市场，是超载的医院大厅”",
+      "body": "排风管与共用水槽检出同源泛耐药菌。把轻症患者全塞进大医院，反而是在给耐药菌修兵工厂。",
+      "priority": 4,
+      "city": null,
+      "plague": "B",
+      "trigger": {
+        "confirmedOnly": true,
+        "globalStat": "pm",
+        "pmKey": "amr",
+        "op": ">=",
+        "value": 40
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0061",
+      "voice": "tabloid",
+      "source": "民间偏方榜",
+      "headline": "药店广谱抗生素被抢购一空，医生急呼“别再乱吃”",
+      "body": "越乱吃药，活下来的菌株越凶悍——可恐慌里没人听得进微生物学课。",
+      "priority": 2,
+      "city": null,
+      "plague": "B",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 16
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0062",
+      "voice": "anomaly",
+      "source": "环境监测网",
+      "headline": "清零三周的社区在暴雨后重新暴发聚集性病例",
+      "body": "流调队顺着潮湿墙角刨开地砖，发现了密密麻麻的灰绿菌丝。人治好了，可这座城市的土壤还在呼吸。",
+      "priority": 3,
+      "city": null,
+      "plague": "F",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 10
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0063",
+      "voice": "wire",
+      "source": "气象与卫生联合播报",
+      "headline": "季风监测到高空异常孢子气溶胶带",
+      "body": "肉眼看不见的微粒正乘着平流层风带跨越两百公里，普通陆路封控根本拦不住风。",
+      "priority": 4,
+      "city": null,
+      "plague": "F",
+      "trigger": {
+        "confirmedOnly": true,
+        "globalStat": "pm",
+        "pmKey": "avgSpore",
+        "op": ">=",
+        "value": 18
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0064",
+      "voice": "field",
+      "source": "消杀队手记",
+      "headline": "“我们喷了三遍含氯制剂，第二天霉斑又从空调管道冒出来”",
+      "body": "不建负压消杀站彻底挖断环境孢子库，这座城就永远在打地鼠。",
+      "priority": 3,
+      "city": null,
+      "plague": "F",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 20
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0065",
+      "voice": "anomaly",
+      "source": "神经内科会诊纪要",
+      "headline": "多名“健康献血者”脑脊液检出异常折叠蛋白",
+      "body": "他们没有任何发烧或咳嗽，甚至刚跑完半程马拉松——可扫描片上的海绵状空泡已经开始扩散。",
+      "priority": 4,
+      "city": null,
+      "plague": "Pn",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 12
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0066",
+      "voice": "field",
+      "source": "血站紧急封存令",
+      "headline": "过去半年三个批次的手术用血被全面召回",
+      "body": "没人知道隐性潜伏池到底有多深。屏幕上的“低感染率”可能是整场危机里最致命的幻觉。",
+      "priority": 4,
+      "city": null,
+      "plague": "Pn",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 18
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0067",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "多城同时爆发晚期神经退行急症，潜伏黑箱骤然炸裂",
+      "body": "前期毫无征兆的城市一夜之间急诊告急，家属们崩溃质问：“上个月体检不是还一切正常吗？”",
+      "priority": 4,
+      "city": null,
+      "plague": "Pn",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 26
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0068",
+      "voice": "anomaly",
+      "source": "急诊室监控残片",
+      "headline": "确认临床死亡四小时的患者自行扯断了裹尸袋拉链",
+      "body": "初步“类真菌”诊断被当场撕毁。医院保安用输液架抵住太平间铁门，对讲机里只剩刺耳的金属刮擦声。",
+      "priority": 4,
+      "city": null,
+      "plague": "Z",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 8
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0069",
+      "voice": "wire",
+      "source": "联合战情通报",
+      "headline": "武装应对协议激活：普通疫苗路线正式宣告无效",
+      "body": "这不是靠病床和针剂能解决的疫病。没有城防工事与清剿分队，每一座失守城市都会变成源源不断的尸潮兵营。",
+      "priority": 4,
+      "city": null,
+      "plague": "Z",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 10
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0070",
+      "voice": "field",
+      "source": "防线哨兵录音",
+      "headline": "“它们沿着公路桥走过来了，步子不快，但根本不会停”",
+      "body": "探照灯打在桥面上，黑压压的人影里还能认出交警反光背心和快递制服。",
+      "priority": 3,
+      "city": null,
+      "plague": "Z",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 18
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0071",
+      "voice": "anomaly",
+      "source": "生物安全四级实验室",
+      "headline": "培养皿里的样本在一夜间退化回了胚胎干细胞形态",
+      "body": "更诡异的是，它主动改写了昨天刚测完的基因标记——单独一座实验室根本锁不住它的序列。",
+      "priority": 4,
+      "city": null,
+      "plague": "D",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 16
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0072",
+      "voice": "social",
+      "source": "全网撕裂热搜",
+      "headline": "“逆分化是诅咒还是下一代进化？”引发街头对峙",
+      "body": "部分自称“新生者”的轻症患者拒绝接受隔离，而恐惧的市民举着铁棍要求彻底清除。社会裂痕比病毒扩得更快。",
+      "priority": 4,
+      "city": null,
+      "plague": "D",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 22
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0073",
+      "voice": "field",
+      "source": "镜城低温封存组",
+      "headline": "“只有两座以上实验室实时交叉比对，才能在它改写自己前钉死坐标”",
+      "body": "解析进度条一次次倒退的感觉，像在沙地上画电路图。",
+      "priority": 3,
+      "city": null,
+      "plague": "D",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 28
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0074",
+      "voice": "anomaly",
+      "source": "神经科异常病例",
+      "headline": "患者坚称自己只在候诊室坐了三分钟，实际已经过去两天",
+      "body": "也有人在十秒钟里崩溃大哭，说自己被关在静止的房间里熬了一整年。隔离服药节律全面失控。",
+      "priority": 4,
+      "city": null,
+      "plague": "T",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 10
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0075",
+      "voice": "wire",
+      "source": "指挥链路警告",
+      "headline": "未部署时间锚定站的城市回传数据出现 1 至 3 周滞后",
+      "body": "你在地图上看到的“风平浪静”，可能是两周前的旧幻影；等警报响起时，火早就烧过了街区。",
+      "priority": 4,
+      "city": null,
+      "plague": "T",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 15
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0076",
+      "voice": "social",
+      "source": "都市奇闻",
+      "headline": "街头所有电子表同时慢了四十分钟，但电台报时却一切正常",
+      "body": "心理热线彻底被打爆，有人在广场上反复大喊“今天到底是礼拜几”。",
+      "priority": 3,
+      "city": null,
+      "plague": "T",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 24
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0077",
+      "voice": "anomaly",
+      "source": "网络安全与医疗急报",
+      "headline": "急救中心全部呼吸机同步刷入未知底层固件",
+      "body": "这不是自然病原——失控的自复制医用纳米群已经公开亮牌，全球基础设施的协议覆写倒计时正式启动！",
+      "priority": 4,
+      "city": null,
+      "plague": "N",
+      "trigger": {
+        "weekMin": 1
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0078",
+      "voice": "field",
+      "source": "医院设备科遗留日志",
+      "headline": "“拔了网线也没用，它们借病房电源线和人体微电流自组网”",
+      "body": "加装法拉第电磁屏蔽前，越现代化的三甲医院瘫痪得越快，连调度指令的电子审批都在被恶意加价与延迟。",
+      "priority": 4,
+      "city": null,
+      "plague": "N",
+      "trigger": {
+        "weekMin": 6
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0079",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "多座实验室展开分布式算力竞赛，抢拼“终止密钥”",
+      "body": "覆写进度每跳一格，全球就有更多医疗终端黑屏。这是一场不看潜伏、不讲情面的硬核速度赛跑。",
+      "priority": 3,
+      "city": null,
+      "plague": "N",
+      "trigger": {
+        "weekMin": 14
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0080",
+      "voice": "anomaly",
+      "source": "长波广播站",
+      "headline": "终止密钥破译过半，纳米群开始主动干扰卫星上行频段",
+      "body": "工程师们改用冷战时期的模拟短波塔做备份：“只要密钥凑齐 100%，一秒钟就能把它们全按进休眠！”",
+      "priority": 4,
+      "city": null,
+      "plague": "N",
+      "trigger": {
+        "globalStat": "pm",
+        "pmKey": "killSwitch",
+        "op": ">=",
+        "value": 50
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0081",
+      "voice": "anomaly",
+      "source": "市政审计密件",
+      "headline": "一份被压了三个月的账本：大都市凶案清零，失踪人口却暴增四百",
+      "body": "急诊室安静得反常，经济报表漂亮得刺眼——但血库冷链的秘密出库单指向同一批从未露面的“夜间贵宾”。",
+      "priority": 4,
+      "city": null,
+      "plague": "Bl",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 9
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0082",
+      "voice": "field",
+      "source": "暗面调查员加密录音",
+      "headline": "“别被地图上的蓝色骗了！这里表面越太平，说明牧场经营得越稳”",
+      "body": "市政厅和医院高层里已经混进了隐性眷族。封锁令发下去被温柔架空，这座城正在没有硝烟里悄悄易主。",
+      "priority": 4,
+      "city": null,
+      "plague": "Bl",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 13
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0083",
+      "voice": "tabloid",
+      "source": "私人航空监测网",
+      "headline": "三架无应答机编号的公务机在午夜避开民航航路跨洲飞行",
+      "body": "追踪者把这几条幽灵航线标成了暗红：“没封死私航、没拿到光敏阻断剂之前，千万别打草惊蛇。”",
+      "priority": 3,
+      "city": null,
+      "plague": "Bl",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 18
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0084",
+      "voice": "wire",
+      "source": "突发警报",
+      "headline": "某城围猎行动打草惊蛇，局部电网中断触发“猩红之夜”",
+      "body": "撕掉温文尔雅伪装的高阶始祖发动精准报复，随后趁乱冲破夜空。市民们第一次见到了阴影里的獠牙。",
+      "priority": 4,
+      "city": null,
+      "plague": "Bl",
+      "trigger": {
+        "confirmedOnly": true,
+        "globalStat": "pm",
+        "pmKey": "crimsonNights",
+        "op": ">=",
+        "value": 1
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0085",
+      "voice": "official",
+      "source": "秘密渠道纪要",
+      "headline": "匿名加密函送达天穹拂晓：署名为“猩红议会”",
+      "body": "信里没有威胁，只有一份措辞优雅的《夜行法案》草案——“人类保住文明，我们保留餐桌。你们可以选。”",
+      "priority": 4,
+      "city": null,
+      "plague": "Bl",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 24
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0086",
+      "voice": "anomaly",
+      "source": "市政工程急报",
+      "headline": "高架桥墩一夜裂开，萤绿色气生根顺着排水井吞没地铁站",
+      "body": "它几乎不怎么杀人，却把钢筋和柏油当成了矿质肥料。人类建了百年的水泥森林，正在变回真正的森林。",
+      "priority": 4,
+      "city": null,
+      "plague": "G",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 10
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0087",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "机场跑道被厚重冠层锁死，数万失居难民沿公路涌入邻城",
+      "body": "没有炮火，却出现了战时级别的难民潮。周边原本健康的城市一夜之间医院爆满、物资告急。",
+      "priority": 4,
+      "city": null,
+      "plague": "G",
+      "trigger": {
+        "confirmedOnly": true,
+        "globalStat": "pm",
+        "pmKey": "refugeeWaves",
+        "op": ">=",
+        "value": 1
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0088",
+      "voice": "social",
+      "source": "环保组织与工程队对峙",
+      "headline": "“放火烧掉整片城区，和眼睁睁看着物流大动脉断死，你选哪一个？”",
+      "body": "焦土控火能让干线重通，但滚滚浓烟与满目焦黑立刻引爆了全球舆论海啸。",
+      "priority": 3,
+      "city": null,
+      "plague": "G",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 18
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0089",
+      "voice": "field",
+      "source": "植物生理实验室",
+      "headline": "解析出异常共生激素结构：定向休眠剂有望在不毁城的前提下锁边",
+      "body": "首席植物学家看着玻璃舱里静止下来的藤蔓低声说：“森林不是敌人，但它太急着收回地球了。”",
+      "priority": 3,
+      "city": null,
+      "plague": "G",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 26
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0090",
+      "voice": "anomaly",
+      "source": "动物行为学急报",
+      "headline": "保护区与实验室周边的灵长类开始协同剪断电网并搬运药品",
+      "body": "这不是兽性失控——它们在系统性地避开高防城，专门挑检测薄弱的郊区哨点下手。",
+      "priority": 4,
+      "city": null,
+      "plague": "R1",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 10
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0091",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "野外监控拍到灵长群体使用简易工具修复受损的隔离栏——把人类拦在了外面",
+      "body": "伦理委员会与军方在听证会上拍桌对骂：眼前站着的到底是疫病宿主，还是地球第二个智慧文明？",
+      "priority": 4,
+      "city": null,
+      "plague": "R1",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 18
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0092",
+      "voice": "official",
+      "source": "跨物种研究站简报",
+      "headline": "译码组从敲击节律里识别出了重复出现的地理边界符号",
+      "body": "它们在发出划界谈判信号。硬围剿还是承认新邻居，筹码正摆在你的桌上。",
+      "priority": 3,
+      "city": null,
+      "plague": "R1",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 24
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0093",
+      "voice": "anomaly",
+      "source": "远洋海事警告",
+      "headline": "十二条主航道同时遭遇高强度生物声呐干扰，货轮导航集体失灵",
+      "body": "内陆城市毫无察觉，但所有沿海港口都在一夜之间收到了来自深海的清晰警告。",
+      "priority": 4,
+      "city": null,
+      "plague": "R2",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 11
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0094",
+      "voice": "wire",
+      "source": "国际航运公报",
+      "headline": "全球海运运力腰斩，沿海城市冷链与医药补给拉响红灯",
+      "body": "大宗货运被迫转走高成本陆运与空运。人类突然意识到，自己九成的贸易命脉都飘在对方的领土上。",
+      "priority": 4,
+      "city": null,
+      "plague": "R2",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 17
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0095",
+      "voice": "field",
+      "source": "海洋声学翻译站",
+      "headline": "深海回声并非噪音，而是带着严格语法结构的“潮汐合唱”",
+      "body": "第一段被破译的短句让监听室鸦雀无声：“关掉螺旋桨，把海岸还给潮水。”",
+      "priority": 4,
+      "city": null,
+      "plague": "R2",
+      "trigger": {
+        "confirmedOnly": true,
+        "weekMin": 24
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0096",
+      "voice": "field",
+      "source": "天穹拂晓·叶星眠工作笔记",
+      "headline": "“所有曲线在纸面上都像艺术品，直到你乘上那一列总人口”",
+      "body": "凌晨三点，她把预测模型里最乐观的那条虚线擦掉了。白板右下角只留着两行字：稳住枢纽，别让恐慌跑在药前面。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 5,
+        "weekMax": 25
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0097",
+      "voice": "field",
+      "source": "天穹拂晓·八意永琳实验记录",
+      "headline": "“样本第三十七次传代没有出现预期衰弱——它在适应培养箱”",
+      "body": "实验室外面的咖啡机已经坏了两天。她随手把凉透的茶放回托盘：“告诉总部，别把希望全押在单点突破上。”",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 10,
+        "weekMax": 40
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0098",
+      "voice": "field",
+      "source": "天穹拂晓·沈砾无线电回传",
+      "headline": "“街口封条撕了又贴，贴了又撕，但社区志愿队居然自己排出了夜班表”",
+      "body": "他把车停在临时检测棚旁边，把最后两箱暖宝宝分给了守夜的保安：“只要人还没散，城就没失守。”",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 12,
+        "weekMax": 45
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0099",
+      "voice": "field",
+      "source": "天穹拂晓·洛珊流调备忘",
+      "headline": "“最难查的从来不是零号病人，是那二十个因为怕被辞退而隐瞒行程的打工人”",
+      "body": "她把病历本合上：“不给基本生活兜底，检测网永远会漏成筛子。”",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 9,
+        "weekMax": 38
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0100",
+      "voice": "field",
+      "source": "天穹拂晓·芙清病房交班",
+      "headline": "“今天把最后一套无创呼吸机调给了二十二岁的实习消防员”",
+      "body": "交班本的角落被水滴晕开了一小块。下一页写着：需要更多镇静剂，以及至少三小时没有警报声的安静。",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgInfection",
+        "op": ">=",
+        "value": 0.04
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0101",
+      "voice": "field",
+      "source": "天穹拂晓·二岩猯藏联络纪要",
+      "headline": "“两个相邻都市的市长在视频会上吵了四十分钟谁该先放行冷链车”",
+      "body": "她关掉麦克风揉了揉太阳穴：“危机里最贵的不是特效药，是让互相防备的人重新签同一张调拨单。”",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 15,
+        "weekMax": 55
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0102",
+      "voice": "field",
+      "source": "天穹拂晓·蕾米莉亚舆情简报",
+      "headline": "“辟谣稿发出去十分钟，阅读量只有造谣短视频的二十分之一”",
+      "body": "她把热搜榜单截了图发回群里：“大家不是爱信谣言，是在没有确定答案的时候，荒诞的故事至少听起来完整。”",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 11,
+        "weekMax": 42
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0103",
+      "voice": "social",
+      "source": "深夜电台连线",
+      "headline": "听众打进热线，只为了听主持人念一遍明天的天气预报",
+      "body": "“知道明天还会下雨、后天转晴，就觉得世界还没彻底停摆。”那晚热线占线到清晨六点。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 20
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0104",
+      "voice": "tabloid",
+      "source": "匿名交易板块",
+      "headline": "二手市场“老式手动咖啡磨”和“短波收音机”溢价翻倍",
+      "body": "卖家简介写得坦诚：“不是末日狂热，就是怕哪天停电断网，好歹还能听个响。”",
+      "priority": 1,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 18
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0105",
+      "voice": "social",
+      "source": "中学家长群",
+      "headline": "网课上到第八周，物理老师用客厅窗帘演示波的干涉",
+      "body": "镜头里一只橘猫突然跳上讲台踩掉了摄像头，全班三十八个沉默的麦同时爆出笑声。",
+      "priority": 1,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 14,
+        "weekMax": 50
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0106",
+      "voice": "wire",
+      "source": "国际民航简报",
+      "headline": "全球客运航线缩减至常年三成，货运包机却排满深夜跑道",
+      "body": "机场跑道灯整夜亮着，起降的不再是度假客，而是一箱箱贴着红十字与低温警示标的铝制货柜。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 16
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0107",
+      "voice": "official",
+      "source": "财政观察",
+      "headline": "多地财政发出赤字预警：高强度封控正在抽干应急基金",
+      "body": "账本上的每一项持续措施都在按周滴血。指挥官很快要回答一个最残酷的问题：钱花完之前，能先把火压住吗？",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 22
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0108",
+      "voice": "social",
+      "source": "社区黑板报",
+      "headline": "有人在公告栏贴了一张手绘地图，标出附近哪几家菜店还开门",
+      "body": "三天后，地图上被人用红笔补上了药房营业时间、共享充电宝位置和一句“二单元独居老人需代买降压药”。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgInfection",
+        "op": ">=",
+        "value": 0.02
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0109",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "多城港口出现成排空集装箱，远洋贸易周期拉长一倍",
+      "body": "货轮靠港检疫从六小时拉长到四天，货架上的进口水果消失了，取而代之的是耐储存的根茎菜与罐头。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 24
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0110",
+      "voice": "tabloid",
+      "source": "街头传闻",
+      "headline": "某网红宣称“每天听白噪音四十分钟可防感染”",
+      "body": "评论区居然有人认真打卡七天，直到主播本人发视频道歉说自己刚测出阳性。",
+      "priority": 1,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 15,
+        "weekMax": 45
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0111",
+      "voice": "field",
+      "source": "冷链仓库值班表",
+      "headline": "零下七十度超低温冰柜成了全城最严密守卫的房间",
+      "body": "门口贴着两张纸：一张是出入双人签字制度，另一张是工人画的简笔画——一只举着针筒的小企鹅。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "research",
+        "op": ">=",
+        "value": 45
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0112",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "全球疫苗产能爬坡，昔日汽车装配厂改线灌装西林瓶",
+      "body": "机械臂不再焊接车门，而是以每分钟六百支的速度压紧铝盖。流水线尽头的质检员眼睛红得像熬了三天夜。",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "research",
+        "op": ">=",
+        "value": 75
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0113",
+      "voice": "social",
+      "source": "热搜第 2 位",
+      "headline": "“打完第二针后最想干的第一件事”话题破十亿浏览",
+      "body": "排第一的回答是“去海边吹风”，排第二的是“回老家把去年没吃的年夜饭补上”。",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgVaccination",
+        "op": ">=",
+        "value": 0.35
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0114",
+      "voice": "wire",
+      "source": "联合通讯社",
+      "headline": "连续四周无新增病例的街区拆除了最后一道水马",
+      "body": "环卫车驶过空荡的十字路口，洒水车放着那首老掉牙的《兰花草》，路边有人站着拍手。",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "avgVaccination",
+        "op": ">=",
+        "value": 0.78
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0115",
+      "voice": "anomaly",
+      "source": "全球疫情复盘简讯",
+      "headline": "多座失守城市外围亮起微弱信号灯，幸存者自发建立交换点",
+      "body": "秩序在裂口里以另一种粗糙的方式长了出来，没有人知道等危机过去后，地图还能不能拼回原样。",
+      "priority": 4,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "globalStat": "lostCities",
+        "op": ">=",
+        "value": 2
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0116",
+      "voice": "field",
+      "source": "汐港通信机房手记",
+      "headline": "“我们把老式传真机和铜线电话从仓库刨了出来——纳米群劫持不了纯机械齿轮”",
+      "body": "指挥室里重新响起刺啦刺啦的热敏纸吐纸声，在二十一世纪最尖端的危机里，最原始的工具反而最可靠。",
+      "priority": 3,
+      "city": null,
+      "plague": "N",
+      "trigger": {
+        "plague": "N",
+        "weekMin": 10
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0117",
+      "voice": "anomaly",
+      "source": "全球时钟同步网",
+      "headline": "底层协议覆写突破 65%，三座枢纽城市交通灯集体切入自检蓝闪",
+      "body": "留给破译终止密钥的时间已经按周倒数。实验室外墙的备用柴油机轰鸣声震得玻璃嗡嗡作响。",
+      "priority": 4,
+      "city": null,
+      "plague": "N",
+      "trigger": {
+        "plague": "N",
+        "globalStat": "pm",
+        "pmKey": "overwrite",
+        "op": ">=",
+        "value": 65
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0118",
+      "voice": "field",
+      "source": "暗面审计档案 #19",
+      "headline": "“别看那座城市的医院空床率——去查它的夜间公务机起降单和无主遗产过户率”",
+      "body": "越光鲜的报表背后，暗影牧场扎得越深。审计员合上文件夹，把一枚紫外手电放进大衣内袋。",
+      "priority": 3,
+      "city": null,
+      "plague": "Bl",
+      "trigger": {
+        "plague": "Bl",
+        "confirmedOnly": true,
+        "weekMin": 16
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0119",
+      "voice": "anomaly",
+      "source": "破晓行动战报",
+      "headline": "高能全谱光源切开雾夜，一名高阶始祖的伪装在光敏阻断剂下彻底崩解",
+      "body": "没有古堡与披风，只有顶楼停机坪上的强光灯阵、狙击手冰冷的呼气，以及终于开始流血的“不朽者”。",
+      "priority": 4,
+      "city": null,
+      "plague": "Bl",
+      "trigger": {
+        "plague": "Bl",
+        "confirmedOnly": true,
+        "globalStat": "pm",
+        "pmKey": "photoDisrupt",
+        "op": ">=",
+        "value": 50
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0120",
+      "voice": "field",
+      "source": "绿蚀隔离带工程志",
+      "headline": "“推土机刚推平三百米藤墙，午饭回来履带上已经缠满了嫩绿卷须”",
+      "body": "老工头骂了一句脏话，把防火沟又挖深了两米：“再不把休眠剂做出来，咱们就得靠火海保路了。”",
+      "priority": 3,
+      "city": null,
+      "plague": "G",
+      "trigger": {
+        "plague": "G",
+        "confirmedOnly": true,
+        "weekMin": 15
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0121",
+      "voice": "wire",
+      "source": "气候监测公报",
+      "headline": "连片绿蚀冠层改写了局地降雨模式，邻近城市上空飘落萤绿花粉雨",
+      "body": "居民们撑伞穿过微亮的细雨，伞面上留下一层淡淡的叶绿素光泽——美得令人毛骨悚然。",
+      "priority": 4,
+      "city": null,
+      "plague": "G",
+      "trigger": {
+        "plague": "G",
+        "confirmedOnly": true,
+        "globalStat": "pm",
+        "pmKey": "avgOvergrowth",
+        "op": ">=",
+        "value": 30
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0122",
+      "voice": "social",
+      "source": "霜港钓鱼论坛",
+      "headline": "破冰码头停工后，老水手们在仓库里用旧渔网改缝隔离帐篷",
+      "body": "网眼太粗挡不住病毒，但绑在防风棚外圈刚好扛得住十级北风。发帖人补了一句：“能帮一点是一点。”",
+      "priority": 2,
+      "city": "霜港",
+      "plague": null,
+      "trigger": {
+        "city": "霜港",
+        "cityKnown": true,
+        "weekMin": 14
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0123",
+      "voice": "field",
+      "source": "镜城档案室手记",
+      "headline": "全城十八座博物馆同时关闭恒温展柜，备用发电机全部拉去了方舱",
+      "body": "馆长签字调拨时只提了一个条件：“把那批十九世纪航海图搬到地下二层，别受潮。”",
+      "priority": 2,
+      "city": "镜城",
+      "plague": null,
+      "trigger": {
+        "city": "镜城",
+        "cityKnown": true,
+        "weekMin": 15
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0124",
+      "voice": "social",
+      "source": "砂都越野车友群",
+      "headline": "二十辆改装皮卡自发组成荒漠送药队",
+      "body": "柏油路被检查站卡死后，车队沿着干涸河床绕了八十公里，把胰岛素和退烧药准时送进了南区诊所。",
+      "priority": 2,
+      "city": "砂都",
+      "plague": null,
+      "trigger": {
+        "city": "砂都",
+        "cityKnown": true,
+        "weekMin": 16
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0125",
+      "voice": "field",
+      "source": "青岬气象塔值班日志",
+      "headline": "盘山隧道封死第五天，山里头一次听不见重型卡车的低鸣",
+      "body": "“安静得能听见松针落在铁皮屋顶的声音。就是山下送菜的小货车再也上不来了。”",
+      "priority": 2,
+      "city": "青岬",
+      "plague": null,
+      "trigger": {
+        "city": "青岬",
+        "cityKnown": true,
+        "weekMin": 14
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0126",
+      "voice": "social",
+      "source": "青岬本地贴吧",
+      "headline": "山顶小学把操场划成停机坪，孩子们趴在窗台数运输直升机",
+      "body": "老师布置的作文题目从《我的春天》改成了《今天空投箱里有什么》。",
+      "priority": 2,
+      "city": "青岬",
+      "plague": null,
+      "trigger": {
+        "city": "青岬",
+        "cityKnown": true,
+        "weekMin": 22
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0127",
+      "voice": "social",
+      "source": "雾谷茶馆微信群",
+      "headline": "大雾里看不清三米外的人脸，大家干脆靠咳嗽声认邻居",
+      "body": "茶馆老板停了堂食，每天清晨在门口放一排装满姜汤的保温桶：“拿完把杯子冲干净放回来。”",
+      "priority": 2,
+      "city": "雾谷",
+      "plague": null,
+      "trigger": {
+        "city": "雾谷",
+        "cityKnown": true,
+        "weekMin": 13
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0128",
+      "voice": "wire",
+      "source": "雾谷交通电台",
+      "headline": "老城缆车停运改造为跨谷医疗样本索道",
+      "body": "原本载游客看云海的玻璃车厢拆了座椅，现在每十五分钟把一箱低温采样管直接送过山谷。",
+      "priority": 2,
+      "city": "雾谷",
+      "plague": null,
+      "trigger": {
+        "city": "雾谷",
+        "cityKnown": true,
+        "weekMin": 20
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0129",
+      "voice": "social",
+      "source": "银湾矿工互助会",
+      "headline": "矿区澡堂二十四小时免费供应热水，条件是进门先做快筛",
+      "body": "井下作业停了一半，留守班组长把休息室改成临时理发铺：“头发长了戴护目镜勒得慌。”",
+      "priority": 2,
+      "city": "银湾",
+      "plague": null,
+      "trigger": {
+        "city": "银湾",
+        "cityKnown": true,
+        "weekMin": 15
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0130",
+      "voice": "field",
+      "source": "银湾海警快艇记录",
+      "headline": "夜里截住两艘关掉定位仪的私渡渔船，船舱里堆满来路不明的特效药盒",
+      "body": "拆开一看全是淀粉压片，外包装上连有效期都印错了年份。",
+      "priority": 2,
+      "city": "银湾",
+      "plague": null,
+      "trigger": {
+        "city": "银湾",
+        "cityKnown": true,
+        "weekMin": 21
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0131",
+      "voice": "social",
+      "source": "灰港老工业区论坛",
+      "headline": "化工厂停产两周，十年没见过蓝天的老街坊纷纷举手机拍云",
+      "body": "评论区最高赞写得扎心：“空气终于干净了，可惜大家反而不敢摘口罩了。”",
+      "priority": 2,
+      "city": "灰港",
+      "plague": null,
+      "trigger": {
+        "city": "灰港",
+        "cityKnown": true,
+        "weekMin": 16
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0132",
+      "voice": "wire",
+      "source": "灰港港务快讯",
+      "headline": "三号码头滞留冷柜电力告急，应急工程队连夜接通岸电",
+      "body": "里面冻着足够周边三城吃半个月的肉类与血浆原料，一旦断电损失无法估量。",
+      "priority": 2,
+      "city": "灰港",
+      "plague": null,
+      "trigger": {
+        "city": "灰港",
+        "cityKnown": true,
+        "weekMin": 22
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0133",
+      "voice": "social",
+      "source": "长滩民宿老板群",
+      "headline": "旺季退单短信响了一整夜，整条海滨大道黑了一半灯箱",
+      "body": "几家紧挨医院的民宿干脆挂出牌子：“一线医护凭工牌免费住，管热饭。”",
+      "priority": 2,
+      "city": "长滩",
+      "plague": null,
+      "trigger": {
+        "city": "长滩",
+        "cityKnown": true,
+        "weekMin": 12
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0134",
+      "voice": "field",
+      "source": "长滩救生站日记",
+      "headline": "沙滩空无一人，海龟十年来第一次爬上主浴场产卵",
+      "body": "值守队员拿警戒锥把沙坑围了一圈：“城里乱成这样，海边总得留点好消息。”",
+      "priority": 1,
+      "city": "长滩",
+      "plague": null,
+      "trigger": {
+        "city": "长滩",
+        "cityKnown": true,
+        "weekMin": 24
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0135",
+      "voice": "social",
+      "source": "北垒边城电台",
+      "headline": "供暖站贴出公告：哪怕全城封控，暖气回水温度绝不降一度",
+      "body": "零下二十五度的夜里，这句话比任何发布会都管用，评论区清一色刷了三百个大拇指。",
+      "priority": 2,
+      "city": "北垒",
+      "plague": null,
+      "trigger": {
+        "city": "北垒",
+        "cityKnown": true,
+        "weekMin": 15
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0136",
+      "voice": "field",
+      "source": "北垒铁路调度室",
+      "headline": "跨镜货运专列改用无人换挂编组，司机全程不下驾驶室",
+      "body": "铁轨结满白霜，列车长隔着车窗和站台检疫员互相敬了个礼，汽笛拉得很长。",
+      "priority": 2,
+      "city": "北垒",
+      "plague": null,
+      "trigger": {
+        "city": "北垒",
+        "cityKnown": true,
+        "weekMin": 22
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0137",
+      "voice": "social",
+      "source": "雨台高原论坛",
+      "headline": "雨季山洪冲断光缆三小时，全城差点以为外界已经陷落",
+      "body": "信号恢复那一刻，所有人的手机同时叮咚响成一片，广场上居然有人激动地放了半挂鞭炮。",
+      "priority": 2,
+      "city": "雨台",
+      "plague": null,
+      "trigger": {
+        "city": "雨台",
+        "cityKnown": true,
+        "weekMin": 14
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0138",
+      "voice": "wire",
+      "source": "雨台农科站快讯",
+      "headline": "高地温室紧急改种快生叶菜，填补陆运受阻后的鲜菜缺口",
+      "body": "原本用来做花卉育种的补光灯全开到了最大功率，紫色光晕在雨夜里照亮了半面山坡。",
+      "priority": 2,
+      "city": "雨台",
+      "plague": null,
+      "trigger": {
+        "city": "雨台",
+        "cityKnown": true,
+        "weekMin": 23
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0139",
+      "voice": "social",
+      "source": "星湾渔民群",
+      "headline": "孤岛封海第十天，岛上唯一面包房开始限购法棍",
+      "body": "老板把烤炉搬到门口现烤现卖：“面粉还能撑一个月，只要别抢，人人都有热的吃。”",
+      "priority": 2,
+      "city": "星湾",
+      "plague": null,
+      "trigger": {
+        "city": "星湾",
+        "cityKnown": true,
+        "weekMin": 16
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0140",
+      "voice": "wire",
+      "source": "国际卫生评论",
+      "headline": "扩大检测让确诊数字一夜翻倍，舆论反问“为什么越查越多”",
+      "body": "流行病学家在直播间把白板敲得邦邦响：“数字涨不是疫情突然变重，是你终于把灯打开了！”",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "policy": "testing"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0141",
+      "voice": "social",
+      "source": "财经评论区",
+      "headline": "权威动员令发布：多座枢纽城市进入统一指挥配给状态",
+      "body": "有人欢呼终于不再各自为政，也有人在评论区留下短句：“权力收得越紧，犯错的代价就越大。”",
+      "priority": 2,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "policy": "authority"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0142",
+      "voice": "wire",
+      "source": "全球医药供应链观察",
+      "headline": "疫苗量产线三班倒满载运转，玻璃西林瓶一度比原液更紧缺",
+      "body": "三家老牌酒瓶厂连夜更换模具改产硼硅药瓶，厂门口拉起了“少喝一杯酒，多救十个人”的横幅。",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "policy": "manufacturing"
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0143",
+      "voice": "tabloid",
+      "source": "深夜吃瓜帖",
+      "headline": "有人把抗疫指挥部的每周通报做成了 K 线图软件",
+      "body": "红绿柱子一跳一跳的，评论区苦中作乐：“今天感染率低开低走，建议满仓买入明天的早餐。”",
+      "priority": 1,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 28
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0144",
+      "voice": "anomaly",
+      "source": "全球无线电监测网",
+      "headline": "多座未勘探灰色区块截获微弱民间求救信号",
+      "body": "画面上它们还是沉默的暗色块，但频率里的哭声与呼吸声正在实时穿透防线，拖垮外界信心。",
+      "priority": 3,
+      "city": null,
+      "plague": null,
+      "trigger": {
+        "weekMin": 12
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0145",
+      "voice": "field",
+      "source": "丧尸前线无线电",
+      "headline": "“记住，打穿城防不是结束——十周之内必须把清剿队顶上去，否则整座城就真从地图上抹掉了！”",
+      "body": "电台背景里传来重机枪短点射与探照灯齿轮转动的吱呀声。",
+      "priority": 4,
+      "city": null,
+      "plague": "Z",
+      "trigger": {
+        "plague": "Z",
+        "confirmedOnly": true,
+        "weekMin": 14
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0146",
+      "voice": "anomaly",
+      "source": "逆分化伦理听证会",
+      "headline": "一名轻症“新生者”在直播镜头前展示伤口三分钟自愈，弹幕瞬间撕成两半",
+      "body": "一边疯狂刷“这是人类的下一步”，另一边怒吼“怪物滚出城市”。实验室的样本比舆论更难锁住。",
+      "priority": 4,
+      "city": null,
+      "plague": "D",
+      "trigger": {
+        "plague": "D",
+        "confirmedOnly": true,
+        "weekMin": 20
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0147",
+      "voice": "field",
+      "source": "时间锚定站值班记录",
+      "headline": "“基准钟滴答声传进社区广播后，失眠一周的居民终于陆续睡着了”",
+      "body": "在时感崩塌的城市里，一根准时走动的秒针比十车镇静剂更有力量。",
+      "priority": 4,
+      "city": null,
+      "plague": "T",
+      "trigger": {
+        "plague": "T",
+        "confirmedOnly": true,
+        "weekMin": 20
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0148",
+      "voice": "anomaly",
+      "source": "全球电磁监测站",
+      "headline": "一座未设法拉第屏蔽的三甲医院被纳米群夺走备用电源切换权",
+      "body": "手术室无影灯熄灭了四秒钟。工程师砸碎玻璃柜拉下纯机械手动刀闸才把电强行送回来。",
+      "priority": 4,
+      "city": null,
+      "plague": "N",
+      "trigger": {
+        "plague": "N",
+        "weekMin": 12
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0149",
+      "voice": "field",
+      "source": "破晓特遣组行动简报",
+      "headline": "“私航禁飞令生效后，雷达屏上那条幽灵航线第一次掉头折返了”",
+      "body": "没有退路的捕食者最危险，也最容易被钉死在光敏灯阵里。",
+      "priority": 4,
+      "city": null,
+      "plague": "Bl",
+      "trigger": {
+        "plague": "Bl",
+        "confirmedOnly": true,
+        "weekMin": 20
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0150",
+      "voice": "wire",
+      "source": "绿蚀前线航拍快讯",
+      "headline": "原本繁忙的六车道跨海大桥如今像一条悬在海面上的绿色长廊",
+      "body": "藤蔓裹紧了每一根斜拉索，几只海鸟在废弃收费站顶棚筑起了巢。",
+      "priority": 4,
+      "city": null,
+      "plague": "G",
+      "trigger": {
+        "plague": "G",
+        "confirmedOnly": true,
+        "weekMin": 22
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0151",
+      "voice": "field",
+      "source": "灵长行为观测站",
+      "headline": "“它们没有伤害被俘的流调员，而是把我们留下的抗生素说明书一页页撕下来带走了”",
+      "body": "观测员在报告末尾画了三个感叹号：“它们在学我们的医学。”",
+      "priority": 4,
+      "city": null,
+      "plague": "R1",
+      "trigger": {
+        "plague": "R1",
+        "confirmedOnly": true,
+        "weekMin": 20
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    },
+    {
+      "id": "N2-0152",
+      "voice": "wire",
+      "source": "远洋海事频道",
+      "headline": "深海声学翻译站首次收到明确回应：三艘医疗补给船获准无干扰通过海峡",
+      "body": "舰桥上所有人屏住呼吸看着声呐屏——数头巨鲸正列队在船艏前方安静护航。",
+      "priority": 4,
+      "city": null,
+      "plague": "R2",
+      "trigger": {
+        "plague": "R2",
+        "confirmedOnly": true,
+        "weekMin": 22
+      },
+      "once": true,
+      "cooldownWeeks": 14
+    }
+  ]
+}

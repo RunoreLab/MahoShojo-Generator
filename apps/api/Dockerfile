@@ -1,20 +1,23 @@
-FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32 AS dependencies
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS dependencies
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@11.3.0 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager')"
+COPY patches/ ./patches/
 COPY apps/api/package.json ./apps/api/package.json
 COPY packages/ai-core/package.json ./packages/ai-core/package.json
 COPY packages/contracts/package.json ./packages/contracts/package.json
 COPY packages/domain/package.json ./packages/domain/package.json
 COPY packages/hosted-api/package.json ./packages/hosted-api/package.json
 COPY packages/hosted-runtime/package.json ./packages/hosted-runtime/package.json
+COPY packages/multiplayer-core/package.json ./packages/multiplayer-core/package.json
+COPY packages/web-package/package.json ./packages/web-package/package.json
 RUN pnpm install --frozen-lockfile --filter @mahoshojo/api...
 
 FROM dependencies AS builder
 COPY . .
 RUN pnpm --filter @mahoshojo/api run build:bundle
 
-FROM node:22-alpine@sha256:c610fcdfb1d5b4740dd70c284ed3cb16bb857e0f7166196e36a5501df7a3aa32 AS runner
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=builder /app/apps/api/dist/index.mjs ./index.mjs

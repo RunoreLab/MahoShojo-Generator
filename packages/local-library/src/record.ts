@@ -2,6 +2,13 @@ import { OnlineDataCardTypeSchema } from '@mahoshojo/contracts/data-cards';
 import { SafeJsonValueSchema, type JsonValue } from '@mahoshojo/contracts/json-value';
 import { z } from './zod';
 
+// `signature-unverified` 系 2026-10-06 经维护者决策补充进 ADR provenance
+// 域与本 schema（见 docs/decisions/2026-08-22_022300 修订记录），并非该
+// ADR 原始取值。V1 不升版本成立的口径：LocalCardRecordV1 为 Web/Desktop
+// 共用的本地卡格式，在首个写出该取值的已发布 writer 出现之前，所有受
+// 支持的 reader 已接受完整取值域。首个发布版本之后，任何取值域或结构
+// 扩展 MUST 单调升 schemaVersion 并提供 V1/V2 双读迁移（LIB-011），
+// 不得原地修改已发布版本的取值域。
 export const LOCAL_CARD_SCHEMA_VERSION = 1 as const;
 export const LocalCardSchemaVersionSchema = z.literal(LOCAL_CARD_SCHEMA_VERSION);
 
@@ -20,6 +27,7 @@ export const LocalCardProvenanceKindSchema = z.enum([
   'official-signed',
   'unsigned',
   'signature-invalid',
+  'signature-unverified',
 ]);
 export type LocalCardProvenanceKind = z.infer<typeof LocalCardProvenanceKindSchema>;
 
@@ -27,6 +35,7 @@ export const LocalCardExecutionProvenanceSchema = z.enum([
   'downloaded',
   'direct-local',
   'direct-remote',
+  'hosted',
   'imported',
   'edited',
 ]);
@@ -39,6 +48,11 @@ const LocalCardSignatureEvidenceShape = {
   execution: LocalCardExecutionProvenanceSchema.optional(),
 };
 
+/**
+ * `official-signed`：签名证据来自本次会话的新鲜服务端响应（或线上下载副本）；
+ * `signature-unverified`：签名证据存在，但载体是可编辑的本地草稿/导入件——
+ * 只陈述“含签名字段”，不声称官方签名（本机不做验签，DESK-PROD-012）。
+ */
 export const LocalCardProvenanceSchema = z.discriminatedUnion('kind', [
   z
     .object({
@@ -49,6 +63,12 @@ export const LocalCardProvenanceSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('signature-invalid'),
+      ...LocalCardSignatureEvidenceShape,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('signature-unverified'),
       ...LocalCardSignatureEvidenceShape,
     })
     .strict(),

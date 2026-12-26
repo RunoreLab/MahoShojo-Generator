@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 
 import {
   ARENA_GENERATION_ACTOR_TOKEN_HEADER,
   ARENA_GENERATION_ACTOR_TOKEN_KEY,
   ARENA_GENERATION_CLIENT_STATE_KEY,
   arenaGenerationConnectionNotice,
+  clearPersistedArenaGenerationSlot,
   mergeArenaGenerationSnapshotMarkdown,
   openArenaGenerationStream,
   readPersistedArenaGeneration,
+  settlePersistedArenaGenerationCancel,
 } from '@/lib/arena/resumable-generation-client';
 import {
   STREAM_ABORT_REASON_CONTENT_POLICY,
@@ -1235,7 +1238,7 @@ describe('resumable Arena generation client', () => {
       done: true,
     });
     expect(states).toContain('cancelling');
-    expect(states.at(-1)).toBe('cancel_unconfirmed');
+    await vi.waitFor(() => expect(states.at(-1)).toBe('cancel_unconfirmed'));
     expect(states).not.toContain('cancelled');
   });
 
@@ -1265,7 +1268,141 @@ describe('resumable Arena generation client', () => {
       value: undefined,
       done: true,
     });
-    expect(states.at(-1)).toBe('cancel_unconfirmed');
+    await vi.waitFor(() => expect(states.at(-1)).toBe('cancel_unconfirmed'));
+  });
+
+  it('returns local EOF before the cancellation deadline and ignores a late successful receipt after timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      let finishCancel!: (response: Response) => void;
+      const states: string[] = [];
+      const abort = new AbortController();
+      const opened = await openArenaGenerationStream({
+        endpoint: '/api/arena/generate-stream', body: {}, headers: {}, storage: new MemoryStorage(),
+        generationRequestId: 'request-immediate-stop', signal: abort.signal,
+        onStateChange: (state) => states.push(state),
+        fetcher: async (url) => url.includes('/cancel')
+          ? new Promise<Response>((resolve) => { finishCancel = resolve; })
+          : response(new ReadableStream<Uint8Array>({ cancel: () => new Promise<void>(() => {}) })),
+      });
+      const read = opened.body!.getReader().read();
+      abort.abort('user');
+      expect(await read).toEqual({ done: true, value: undefined });
+      expect(states.at(-1)).toBe('cancelling');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(states.at(-1)).toBe('cancel_unconfirmed');
+      finishCancel(new Response(null, { status: 202 }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(states.at(-1)).toBe('cancel_unconfirmed');
+      expect(states).not.toContain('cancelled');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['cancelling', 'cancel_unconfirmed'] as const)('reload of %s requires acknowledgement of the exact cancelled request before creating', async (state) => {
+    const storage = new MemoryStorage();
+    const abort = new AbortController();
+    const first = await openArenaGenerationStream({
+      endpoint: '/api/arena/generate-stream', body: { generationRequestId: 'request-before-reload' }, headers: {}, storage,
+      generationRequestId: 'request-before-reload', signal: abort.signal,
+      fetcher: async () => response(new ReadableStream()),
+    });
+    await first.body!.cancel('reload');
+    for (const [key, value] of storage.values) {
+      if (key.startsWith(ARENA_GENERATION_CLIENT_STATE_KEY)) storage.setItem(key, JSON.stringify({ ...JSON.parse(value), state }));
+    }
+    const onIdentity = vi.fn(), onState = vi.fn();
+    const fetcher = vi.fn(async () => response('id: 1-0\nevent: done\ndata: {"status":"completed"}\n\n'));
+    const input = { endpoint: '/api/arena/generate-stream', body: { generationRequestId: 'request-after-reload' }, headers: {}, storage,
+      generationRequestId: 'request-after-reload', fetcher, onRequestIdentity: onIdentity, onStateChange: onState };
+    await expect(openArenaGenerationStream(input)).rejects.toThrow('ARENA_GENERATION_CANCEL_UNCONFIRMED');
+    expect(onIdentity).toHaveBeenLastCalledWith('request-before-reload');
+    expect(onState).toHaveBeenLastCalledWith('cancel_unconfirmed');
+    await expect(openArenaGenerationStream({ ...input, abandonCancelledRequestId: 'request-wrong-intent' }))
+      .rejects.toThrow('ARENA_GENERATION_CANCEL_UNCONFIRMED');
+    expect(fetcher).not.toHaveBeenCalled();
+    const second = await openArenaGenerationStream({ ...input, abandonCancelledRequestId: 'request-before-reload' });
+    await second.text();
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(readPersistedArenaGeneration(storage)?.generationRequestId).toBe('request-after-reload');
+  });
+
+  it('recognizes legacy cancellation even when the next attempt has a new transport request id', async () => {
+    const storage = new MemoryStorage();
+    const hash = (body: string) => createHash('sha256').update(body).digest('hex');
+    storage.setItem(ARENA_GENERATION_CLIENT_STATE_KEY, JSON.stringify({
+      version: 3, generationRequestId: 'request-legacy-cancel', generationId: 'generation-legacy-cancel',
+      lastEventId: null, state: 'cancel_unconfirmed', updatedAt: '2026-10-27T00:00:00.000Z',
+      endpoint: '/api/arena/generate-stream', routePin: null,
+      bodyHash: hash('{"generationRequestId":"request-legacy-cancel","mode":"daily"}'),
+    }));
+    const fetcher = vi.fn();
+    await expect(openArenaGenerationStream({
+      endpoint: '/api/arena/generate-stream', body: { generationRequestId: 'request-new-attempt', mode: 'daily' },
+      headers: {}, storage, fetcher, generationRequestId: 'request-new-attempt',
+    })).rejects.toThrow('ARENA_GENERATION_CANCEL_UNCONFIRMED');
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(readPersistedArenaGeneration(storage)).toMatchObject({
+      generationRequestId: 'request-legacy-cancel', state: 'cancel_unconfirmed',
+      bodyHash: hash('{"generationRequestId":"request-legacy-cancel","mode":"daily"}'),
+    });
+  });
+
+  it('a late cancel receipt from a different body does not replace the latest diagnostic pointer', async () => {
+    let finishCancel!: (response: Response) => void;
+    const storage = new MemoryStorage();
+    const abort = new AbortController();
+    const first = await openArenaGenerationStream({
+      endpoint: '/api/arena/generate-stream', body: { story: 'old' }, headers: {}, storage,
+      generationRequestId: 'request-old-body', signal: abort.signal,
+      fetcher: async (url) => url.includes('/cancel')
+        ? new Promise<Response>((resolve) => { finishCancel = resolve; })
+        : response(new ReadableStream<Uint8Array>()),
+    });
+    abort.abort('user');
+    await first.text();
+    const second = await openArenaGenerationStream({
+      endpoint: '/api/arena/generate-stream', body: { story: 'new' }, headers: {}, storage,
+      generationRequestId: 'request-new-body',
+      abandonCancelledRequestId: 'request-old-body',
+      fetcher: async () => response('id: 1-0\nevent: done\ndata: {"status":"completed"}\n\n'),
+    });
+    await second.text();
+    const latest = storage.getItem(ARENA_GENERATION_CLIENT_STATE_KEY);
+    expect(readPersistedArenaGeneration(storage)?.generationRequestId).toBe('request-new-body');
+    finishCancel(new Response(null, { status: 202 }));
+    await vi.waitFor(() => expect([...storage.values.values()].some((value) => {
+      try { const state = JSON.parse(value); return state.generationRequestId === 'request-old-body' && state.state === 'cancelled'; }
+      catch { return false; }
+    })).toBe(true));
+    expect(storage.getItem(ARENA_GENERATION_CLIENT_STATE_KEY)).toBe(latest);
+  });
+
+  it('stops immediately while a reconnect transport ignores abort and discards its eventual response', async () => {
+    let finishResume!: (response: Response) => void;
+    const abort = new AbortController();
+    const fetcher = vi.fn(async (url: string, init?: RequestInit): Promise<Response> => {
+      if (url.includes('/cancel')) return new Response(null, { status: 202 });
+      if (init?.method === 'GET') return new Promise<Response>((resolve) => { finishResume = resolve; });
+      return response(new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } }));
+    });
+    const states: string[] = [];
+    const opened = await openArenaGenerationStream({
+      endpoint: '/api/arena/generate-stream', body: {}, headers: {}, storage: new MemoryStorage(),
+      generationRequestId: 'request-stop-hanging-resume', signal: abort.signal, fetcher,
+      baseReconnectDelayMs: 1, onStateChange: (state) => states.push(state),
+    });
+    const read = opened.body!.getReader().read();
+    await vi.waitFor(() => expect(finishResume).toBeTypeOf('function'));
+    abort.abort('user');
+    expect(await readWithDeadline(read)).toEqual({ done: true, value: undefined });
+    await vi.waitFor(() => expect(states.at(-1)).toBe('cancelled'));
+    const previousStates = [...states];
+    const dispose = vi.fn();
+    finishResume(response(new ReadableStream<Uint8Array>({ cancel: dispose })));
+    await vi.waitFor(() => expect(dispose).toHaveBeenCalledOnce());
+    expect(states).toEqual(previousStates);
   });
 
   it('does not resume after explicit abort wins during reconnect backoff', async () => {
@@ -1371,7 +1508,7 @@ describe('resumable Arena generation client', () => {
     await postStarted;
 
     abort.abort('user');
-    await expect(opened).rejects.toThrow('aborted');
+    await expect(opened).rejects.toMatchObject({ name: 'AbortError', message: 'ARENA_GENERATION_CANCELLED' });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const pendingCancel = fetcher.mock.calls.find(([, init]) => init?.method === 'DELETE');
@@ -1402,5 +1539,101 @@ describe('resumable Arena generation client', () => {
 
     expect(fetcher.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
     expect(fetcher.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(true);
+  });
+
+  it('exposes parsed server finalizing/terminal proof to onCancelResponse without altering C0 state transitions', async () => {
+    const abort = new AbortController();
+    const cancelProofs: Array<{ generationRequestId: string; status: number; serverStatus: string | null; providerStopped: boolean }> = [];
+    const fetcher = vi.fn(async (url: string): Promise<Response> => (
+      url.includes('/cancel')
+        ? Response.json({
+          code: 'GENERATION_FINALIZATION_IN_PROGRESS',
+          generationId: 'generation-finalizing-1',
+          status: 'finalizing',
+          cancelled: false,
+        }, { status: 409 })
+        : response(new ReadableStream())
+    ));
+    const opened = await openArenaGenerationStream({
+      endpoint: '/api/arena/generate-stream',
+      body: { mode: 'classic' },
+      headers: {},
+      fetcher,
+      storage: new MemoryStorage(),
+      generationRequestId: 'request-cancel-finalizing',
+      signal: abort.signal,
+      onCancelResponse: (info) => cancelProofs.push(info),
+    });
+
+    abort.abort(STREAM_ABORT_REASON_USER);
+    await opened.text();
+    await vi.waitFor(() => expect(cancelProofs).toEqual([{
+      generationRequestId: 'request-cancel-finalizing',
+      status: 409,
+      serverStatus: 'finalizing',
+      providerStopped: true,
+    }]));
+  });
+
+  it('clearPersistedArenaGenerationSlot 仅清理非取消态的遗留恢复槽位并保护取消态门禁', async () => {
+    const storage = new MemoryStorage();
+    const fetcher = vi.fn(async () => new Response(null, { status: 404 }));
+    await expect(openArenaGenerationStream({
+      endpoint: '/api/arena/generate-stream',
+      body: { mode: 'classic', prompt: 'slot-clean' },
+      headers: {},
+      fetcher: vi.fn()
+        .mockRejectedValueOnce(new TypeError('lost'))
+        .mockImplementationOnce(fetcher),
+      storage,
+      generationRequestId: 'request-unknown-slot',
+      maxReconnectAttempts: 0,
+    })).rejects.toThrow('ARENA_GENERATION_STATE_UNKNOWN');
+
+    expect(readPersistedArenaGeneration(storage)?.state).toBe('unknown');
+
+    await clearPersistedArenaGenerationSlot({
+      endpoint: '/api/arena/generate-stream',
+      body: { mode: 'classic', prompt: 'slot-clean' },
+      storage,
+    });
+    expect(readPersistedArenaGeneration(storage)).toBeNull();
+    expect(
+      Array.from(storage.values.keys()).filter((key) => key.startsWith(ARENA_GENERATION_CLIENT_STATE_KEY)),
+    ).toEqual([]);
+
+    const abort = new AbortController();
+    const pendingStorage = new MemoryStorage();
+    const opened = await openArenaGenerationStream({
+      endpoint: '/api/arena/generate-stream',
+      body: { mode: 'classic', prompt: 'slot-cancel-protected' },
+      headers: {},
+      fetcher: async (url) => (
+        url.includes('/cancel') ? new Response(null, { status: 503 }) : response(new ReadableStream())
+      ),
+      storage: pendingStorage,
+      generationRequestId: 'request-cancel-protected',
+      signal: abort.signal,
+    });
+    abort.abort(STREAM_ABORT_REASON_USER);
+    await opened.text();
+    await vi.waitFor(() => expect(readPersistedArenaGeneration(pendingStorage)?.state).toBe('cancel_unconfirmed'));
+
+    await clearPersistedArenaGenerationSlot({
+      endpoint: '/api/arena/generate-stream',
+      body: { mode: 'classic', prompt: 'slot-cancel-protected' },
+      storage: pendingStorage,
+    });
+    expect(readPersistedArenaGeneration(pendingStorage)?.state).toBe('cancel_unconfirmed');
+
+    // MemoryStorage 不含 length/key 时不抛出；若实现 Storage.length/key 则可精确清为 cancelled
+    class EnumerableMemoryStorage extends MemoryStorage {
+      get length() { return this.values.size; }
+      key(index: number) { return Array.from(this.values.keys())[index] ?? null; }
+    }
+    const enumerableStorage = new EnumerableMemoryStorage();
+    for (const [k, v] of pendingStorage.values.entries()) enumerableStorage.setItem(k, v);
+    settlePersistedArenaGenerationCancel('request-cancel-protected', enumerableStorage);
+    expect(readPersistedArenaGeneration(enumerableStorage)?.state).toBe('cancelled');
   });
 });

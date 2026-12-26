@@ -1,6 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { RotateCw } from 'lucide-react';
+import { getAuthSnapshot, subscribeAuthSnapshot } from '@/lib/auth-client-store';
 
 import { ProviderCooldownNotice } from '@/components/ai/ProviderCooldownNotice';
 import { TokenIndicator } from '@/components/shared/TokenIndicator';
@@ -16,9 +18,12 @@ import { useBattleEngine } from '../hooks/useBattleEngine';
 import { BattleStoreState } from '../types';
 import { NarrativeHistoryModal } from './NarrativeHistoryModal';
 import { useNarrativeHistoryStore } from '../stores/useNarrativeHistoryStore';
+import { useNarrativeDraftsStore } from '../stores/useNarrativeDraftsStore';
 import { resolveArenaRoomGenerationAction } from '../multiplayer/generation-bridge';
+import { GenerationActionButton } from '@mahoshojo/ui-web/generation-actions';
 import { useArenaRoomContext } from '../multiplayer/useArenaRoom';
 import { ArenaRoomGenerationPreflightDialog } from '../multiplayer/ArenaRoomGenerationPreflightDialog';
+import { ArenaUnconfirmedCancelDialog } from './ArenaUnconfirmedCancelDialog';
 
 const normalizeArenaHistoryReadLimitForEstimate = (value: unknown): number | null => {
   if (value === null) return null;
@@ -94,6 +99,9 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
   const {
     handleGenerate,
     stopGeneration,
+    confirmGenerateAfterUnconfirmedCancel,
+    unconfirmedCancelPrompt,
+    dismissUnconfirmedCancelPrompt,
     isGenerating,
     isRecoveringArenaGeneration,
     arenaGenerationConnectionState,
@@ -107,6 +115,7 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
     resolveArenaRoomGenerationPreflight,
   } = useBattleEngine();
   const useBattleSelector = <T,>(selector: (state: BattleStoreState) => T) => useBattleStore(selector);
+  const strictRandom = useBattleSelector((state) => state.strictRandomMatchEnabled);
   const combatants = useBattleSelector((state) => state.combatants);
   const battleMode = useBattleSelector((state) => state.battleMode);
   const generationMode = useBattleSelector((state) => state.generationMode);
@@ -118,6 +127,20 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
   const teamsState = useBattleSelector((state) => state.teams);
   const userProviderConfig = useBattleSelector((state) => state.userProviderConfig);
   const [showNarrativeModal, setShowNarrativeModal] = useState(false);
+  const draftCount = useNarrativeDraftsStore((state) => new Set([...state.drafts, ...state.conflictingDrafts, ...state.unsavedDrafts, ...(state.candidate ? [state.candidate] : [])].map(draft => draft.requestId)).size);
+  const draftAuth = useSyncExternalStore(subscribeAuthSnapshot, getAuthSnapshot, getAuthSnapshot);
+  const draftScope = draftAuth.loading ? null : draftAuth.user ? `account:${draftAuth.user.id}` : 'anonymous';
+  useLayoutEffect(() => {
+    const store = useNarrativeDraftsStore.getState();
+    store.clearCandidate();
+    store.setScope(draftScope);
+    store.loadDrafts();
+  }, [draftScope, draftAuth.identityEpoch]);
+  useEffect(() => {
+    const observe = (event: StorageEvent) => { if (event.key === null || event.key.startsWith('arena-narrative-drafts')) useNarrativeDraftsStore.getState().observeStorage(event.newValue); };
+    window.addEventListener('storage', observe);
+    return () => window.removeEventListener('storage', observe);
+  }, []);
   const narrativeCount = useNarrativeHistoryStore((state) => state.entries.length);
   const narrativeLastUpdatedAt = useNarrativeHistoryStore((state) => state.lastUpdatedAt);
   const narrativeEntries = useNarrativeHistoryStore((state) => state.entries);
@@ -283,6 +306,21 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
         busy={arenaRoomGenerationPreflight?.busy ?? false}
         onChoice={resolveArenaRoomGenerationPreflight}
       />
+      <ArenaUnconfirmedCancelDialog
+        isOpen={unconfirmedCancelPrompt !== null && !roomAction.inRoom}
+        connectionState={unconfirmedCancelPrompt?.state ?? null}
+        isCooldown={isCooldown}
+        remainingTime={remainingTime}
+        isGenerating={isGenerating}
+        onConfirm={confirmGenerateAfterUnconfirmedCancel}
+        onClose={dismissUnconfirmedCancelPrompt}
+      />
+      {strictRandom && !roomAction.inRoom && !isGenerating && (
+        <div className="mb-3 rounded-xl border border-dashed border-purple-300 bg-purple-50 p-3 text-sm text-purple-900">
+          <strong>？ 随机排位对手</strong>
+          <p>开始生成后匹配。锁定即扣 1 次，离开后比赛继续。</p>
+        </div>
+      )}
       <div className="flex items-center justify-center gap-2 flex-wrap">
         <button
           onClick={() => handleGenerate()}
@@ -290,42 +328,54 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
             isGenerating ||
             isCooldown ||
             (roomAction.inRoom && !roomAction.canStart && !roomAction.canRetry) ||
-            (!roomAction.inRoom && (battleMode === 'daily' || battleMode === 'scenario'
+            (!roomAction.inRoom && (strictRandom ? combatants.length !== 1 : battleMode === 'daily' || battleMode === 'scenario'
               ? combatants.length < 1
               : combatants.length < 2))
           }
           className="generate-button"
         >
-          {getButtonText()}
+          {strictRandom && !roomAction.inRoom && !isGenerating ? '开始生成 · 随机排位' : getButtonText()}
         </button>
         {isGenerating && generationMode === 'stream' && !roomAction.inRoom ? (
           <StreamStopButton
             onClick={stopGeneration}
-            compact
             disabled={arenaGenerationConnectionState === 'cancelling'}
             label={
               arenaGenerationConnectionState === 'cancelling'
                 ? '正在停止…'
                 : isRecoveringArenaGeneration
                   ? '放弃恢复'
-                  : '停止生成'
+                  : strictRandom ? '离开观看' : '停止生成'
             }
           />
         ) : null}
       </div>
-      {isGenerating && arenaGenerationStatusNotice ? (
+      {arenaGenerationStatusNotice && !roomAction.inRoom ? (
         <div
-          className={`mt-2 rounded-lg border px-3 py-2 text-center text-xs ${
-            isRecoveringArenaGeneration
-              ? 'border-sky-300 bg-sky-50 text-sky-900'
-              : 'border-amber-300 bg-amber-50 text-amber-900'
-          }`}
+          className="mt-2 rounded-lg border border-(--app-border) bg-(--app-surface) px-3 py-2 text-center text-xs text-(--app-text)"
           role="status"
           aria-live="polite"
           aria-atomic="true"
           data-arena-generation-status="true"
         >
           <div className="font-medium">{arenaGenerationStatusNotice}</div>
+          {!isGenerating && isCooldown ? (
+            <div className="mt-1">生成通道冷却中，还需 {remainingTime} 秒；此倒计时与服务器停止确认分别计算。</div>
+          ) : null}
+          {arenaGenerationConnectionState === 'cancel_unconfirmed' ? (
+            <div className="mt-2">
+              <div>重新生成会创建新任务，上一场可能仍在运行并产生费用。</div>
+              <GenerationActionButton
+                variant="secondary"
+                className="mt-2"
+                disabled={isCooldown || isGenerating}
+                onClick={confirmGenerateAfterUnconfirmedCancel}
+              >
+                <RotateCw className="mr-1 inline-block h-4 w-4" aria-hidden="true" />
+                确认风险并重新生成
+              </GenerationActionButton>
+            </div>
+          ) : null}
           {isRecoveringArenaGeneration ? (
             <div className="mt-1">
               上一场战报可能仍在服务器生成。点击“放弃恢复”会请求停止这场生成；如果服务器暂时无法确认，生成可能仍在后台继续。
@@ -392,7 +442,7 @@ export function BattleActions({ showAdvancedUtilities = true }: { showAdvancedUt
                 disabled={isGenerating}
                 title="查看/编辑叙事历史记录"
               >
-                叙事历史：{narrativeCount} 条{narrativeLastUpdatedAt ? `｜${formatDateTime(narrativeLastUpdatedAt)}` : ''}
+                叙事历史：正式 {narrativeCount} 条 · 未完成草稿 {draftCount} 条{narrativeLastUpdatedAt ? `｜${formatDateTime(narrativeLastUpdatedAt)}` : ''}
               </button>
             </div>
 

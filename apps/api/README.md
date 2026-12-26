@@ -23,6 +23,14 @@ target 会在 production config check 中 fail closed。Gateway URL 与 runtime 
 - `/health/live` 和 `/health/ready` 分离进程存活与依赖就绪状态；
 - 每 60 秒以单行 JSON 日志导出 Node 进程、event-loop 和 HTTP 容量基线。
 
+另有只读基础设施端点 `GET|HEAD /api/desktop/releases/stable`，向官网提供固定 Desktop stable 版本的已验证公开投影。
+它不进入 `sharedRouteIds`，由 `createHonoApp` 显式注册，仍受既有 `/api/*` Redis 限速；不会读取或转发来访者的 Cookie、Authorization 或 Query，
+也不接收可变仓库、版本或上游 URL。它只查询固定 GitHub repo/tag，并要求 Release 非 draft/pre-release，安装包、签名、SHA 清单与 `latest.json`
+四项资产齐全且下载 URL 与契约一致后，才返回只含 status/version/三个 URL 的 JSON。单 Node 进程缓存该最小 validated projection 300 秒并合并
+并发 miss；未发布/资产未齐为 `204` 空体 `no-store`，超时、网络、上游 HTTP/限流或 JSON 错误为 `503` 空体 `no-store`，失败只通过 DESK-084
+限定的低基数诊断 header 表达。未发布或失败结果另有 120 秒单目标查询冷却；上游限流给出合法 `Retry-After` 且超过 120 秒时，按该值冷却，最多 3600 秒。
+冷却结果不会作为发布成功缓存或授权依据，成功缓存过期后失败也不会回退到旧版本。上游响应无论是否声明 `Content-Length`，读取均受 1 MiB 上限约束；fetch 与 body read 共用 5 秒总超时。
+
 Phase 2.5C 建立的 10 条 shared-service route 包括 `generate-magical-girl`，G25B-1 收口的
 `generate-game-card`、Free generate/stream、Scenario generate/stream，以及 G25B-2 收口的 Creator、残兽
 generate/stream。Hono 从 `apps/api/src/adapters/*` 加载这些 adapter，不再动态导入对应 Next route；Next wrapper
@@ -104,8 +112,9 @@ client × 20 次权威 transition；输出仅为本地容量事实，`serviceLev
 
 Hono 执行范围只包括 machine-readable 清单中明确保留的 API；具体清单以
 `config/hono-api-routes.json` 为准。已退出的 capability 与 `/api/tachie/generate` 继续由 Next.js Route Handler 承载。
-其余 API 也继续由 Next.js Route Handler 承载。Hono 对未列入白名单的 API 返回 `404`，新增迁移路由时
-必须先修改白名单、重新生成路由清单并补充测试。
+其余 API 也继续由 Next.js Route Handler 承载。Hono 对未列入白名单的 API 返回 `404`；这里的白名单指生成类 shared-route registry，
+另有显式注册于基础设施层的 `/api/health/*` 与 `/api/desktop/releases/stable`，不加入该 registry。
+新增 shared route 仍必须先修改白名单、重新生成路由清单并补充测试；新增基础设施例外则必须在 `createHonoApp` 显式注册并增加端到端 app 测试。
 
 ## 限速
 
@@ -217,8 +226,9 @@ docker compose -f apps/api/compose.local.yml config
 
 Docker install layer 只复制 `@mahoshojo/api...` 的实际 workspace manifest 闭包，不把 D1 Gateway 或未来
 Admin/Desktop/Mobile app 带入 Hono image。生产 Dockerfile、release-local Compose 与部署脚本的 runtime
-预检必须使用同一 `node:22-alpine@sha256:<digest>`；更新时三处同步修改并通过 release contract 测试，禁止通过
-Arcane 单独拉取浮动 tag 更新生产容器。
+预检必须使用同一固定 digest 的 Node Alpine 镜像，版本与根 `.node-version` 一致。升级时同步三处并通过
+release contract；保留上一版获准的固定镜像用于预检历史 release，回滚时仍按历史 Compose 启动。合并
+镜像升级前需确认目标主机架构受该镜像支持；禁止通过 Arcane 单独拉取浮动 tag 更新生产容器。
 
 生产启动会检查以下配置并在缺失时直接失败：Redis、有效 AI provider、32 字符以上的
 `SIGNATURE_SECRET_KEY`、明确的生产 CORS、D1 Gateway 凭据（或临时使用 Cloudflare 管理 API三项凭据），
@@ -233,6 +243,40 @@ snapshot 与 replay；Redis 不可用时 create 必须在 Provider 前 fail clos
 `finalizationCompleted=false` 表达真实终态而不对外伪装完成；只有先取得 Redis expired-lease CAS 的 reaper 才能
 重试收口，create 遇到该状态必须 fail closed，不能启动第二 Provider。Next/OpenNext DR 没有共享 Redis 时也只允许
 恢复已完成 D1/R2 terminal，不以 process memory 替代 active lifecycle。
+
+### Room 未启动任务取消（默认关闭）
+
+`ARENA_ROOM_STARTING_CANCEL_ENABLED` 默认关闭。兼容版本仍读取并原样写回 authority v2；仅在显式启用后的
+新 generation reservation CAS 中创建 authority v3 / `room-generation-start-gate-v1`。旧 intent 不升级。
+新版 Room create 使用同进程可信 context；直接重放 PVP 签名到通用 create 不能获得 Room producer 权限。
+
+启用前先确认同一 Redis namespace 的所有 Room/core writer 已升级，旧进程及其捕获的 start 已不再执行。
+仅升级路由或等待 lease TTL 不足以满足这一条件。普通部署不自动改开关、不跑 Room 迁移、不安排停服。
+无法确认时继续关闭，按[发布检查清单](../../docs/runbooks/2026-09-01_193300_Arena多人发布最小检查清单.md)另行安排启用。
+
+关闭开关后，已有 v3 仍可读取、恢复与取消，原执行围栏继续生效；这类 Room 拒绝新 start，不能降级为 legacy。
+写过 v3 后只可热回滚至兼容 v3 reader/gate 的版本，不可删围栏或强降级 checkpoint。新取消的 durable 结果复用现
+D1 generation 表，不新增 migration；D1 缺失/未知只保留取消围栏，不能报告 cancelled。
+
+本地可执行 `pnpm --filter @mahoshojo/api exec node --import tsx scripts/verify-room-starting-cancel-local.ts /absolute/path/to/redis-server`。
+该 verifier 仅启动指定官方二进制的私有 loopback Redis，用随机认证和 PID 核验隔离，禁用持久化，不读取现有
+`REDIS_URL`；generation/D1 端口均用合成数据，无真实模型。它验证服务竞态，不代表生产已启用或 Desktop 按钮已开放。
+
+### 排位实体与参战正文绑定
+
+Hono 与 Next DR 的共用 Arena executor 在可能计分的请求中验证参战正文与所声明的线上卡/预设来源，
+把服务器生成的有界内容摘要、版本与读取权限证据写入现有终态 manifest。签名或客户端预检不能代替该绑定。
+独立的身份投影只豁免已知顶层传输字段、签名和可变历战/当前状态；未知正文仍参与比较。
+未申请计分的普通生成不新增来源查询；来源缺失或失配不阻断普通生成，但 Strict/Free 均显式不计分。
+Free 保留原有状态读取与非原生角色政策，私有来源只以实际账号认证确认所有者，不以活动 token 提权。
+
+Next 结算消费同一证据，并在双边评分的同一条 SQL 中校验两张线上卡的完整正文、版本与可见性，
+避免生成后更新、撤回或同时间戳改卡把分数记给另一份设定。已计分事件保留历史事实；旧 pending 仅在
+已持久化的双边 after-state 可确认时恢复收口，其他缺证据旧/在途请求不新增评分。
+评分更新与事件 applied 标记目前仍分两步持久化；若标记前崩溃又遇评分重置，现有数值恢复不能可靠重建历史应用状态。
+后续需独立将评分增量与事件完成标记原子持久化，不能把本次来源绑定视为绝对 exactly-once 保证。
+滚动发布宜先更新 Hono 证据生产端，再更新 Next 结算端；混合版本窗口可能出现明确的未计分结果，
+不得为兼容旧生产端而回退信任客户端来源。该变更不需要数据库迁移。
 
 Arena create 先认证，再按原始字节增量读取；超过 12 MiB 的首个字节立即取消并在 Provider 前返回 413。
 combatants 最多 32，裁定事件最多 100，questionnaire/narrative-history 各 50；共享房间配置中的
@@ -293,3 +337,38 @@ POSIX 工具。`.env.hono` 必须是当前部署用户所有、权限为 `0600` 
 同源相对路径，旧 Next API 至少保留两个发布周期用于回滚。Arena generation 的 create 与后续 control 请求在一次 generation
 内不得跨 runtime 盲目 replay；回滚时应先把 `arena/generate-stream` 移回 exited manifest，并同步撤销三个 control surface 的
 入口转发，再回滚 Web resume。当前阶段不提供 `/ws`。
+
+### Desktop Arena SSE 期望账号断言
+
+Arena create、lookup、status、resume 与两种 stop 共用实际 actor 认证；可选
+`X-Mahoshojo-Arena-Expected-User-Id: v1:<userId>` 要求认证结果是严格相同的正安全整数账号。
+声明不授予身份；无效、缺失或失效的认证不能降级为匿名。未携声明的旧 Web 请求仍保留既有语义。
+
+只有本 Hono 运行时已装配断言实现且原 readiness 成功时，公开
+`GET /api/hosted/dr-readiness` 才附带
+`arenaHosted={contractVersion:"arena-hosted-sse-v1",expectedUserIdAssertion:"v1",stream:"sse-v1"}`。
+Native 必须在创建及跨重启首次恢复前以不携 Cookie、actor token、Provider Key 的 GET 验证该证据，
+旧服务缺少该字段即不可派发；Next 不声明此能力，也没有兜底创建。此声明不是生成健康保证，
+实际创建仍独立执行 Redis、签名及 durable finalization readiness。本片代码不代表线上部署。
+
+### 本地 generation replay 成本基准
+
+运行 `pnpm --filter @mahoshojo/api benchmark:replay-local /absolute/path/to/redis-server`，使用来自 Redis 官方来源的本地二进制。脚本只启动仅绑定 127.0.0.1 的临时实例，以每次随机认证和进程 PID 校验避免误连，禁用持久化，不读取 `REDIS_URL`，退出时清理合成数据。
+
+输出区分 Redis 脚本 CPU、本地往返、请求协议字节和 state 重写字节；`small-state-control` 仅隔离内嵌 snapshot 的开销，不是可部署 adapter。在 snapshot 预算内的增长区间，保留全量 snapshot 的同频上传仍有累计平方成本，不能用小 state 对照的延迟代替完整优化结果。此基准不覆盖生产网络、并发订阅、持久化或副本负载，也不设跨机器耗时门槛。
+
+### 不确定追加后的终态恢复
+
+新版 writer 在 append 结果未知时不重试写入，也不再发布 running checkpoint；终态内部记录 `replayUncertain`。新版 reader 对显式 true 的 completed 成功只接受该 writer 留下的完整终态 snapshot，以既有 replace 语义恢复后发送唯一 terminal；超预算或正文证据损坏时返回现有内容不可用/transport 错误。failed、cancelled、producer_lost 缺少完整快照时只传递已验证的精确终态，不发空 snapshot，不清除已收到的正文或 reasoning。D1/R2 目前不能证明完整 reasoning，不拿 body-only 回退冒充完整快照；异常活动租约接管也不会伪造完整恢复。正常历史记录在 Redis TTL 退出后由 durable 重建缓存，继续走原 legacy 恢复路径。
+
+该保证要求所有相关 writer/reader 已升级；旧记录缺少内部标记时保留原兼容行为，不宣称已证明无缺口。整份 Redis state 丢失后也无法仅由 D1 还原该标记。内部标记不加入 public SSE/status/Room/D1 字段。
+
+### Generation replay 布局兼容能力（默认关闭）
+
+adapter 的 `enableSnapshotSidecar` 仅决定新 reservation：默认继续创建原内嵌 snapshot 的 v1；显式 opt-in 创建 `storageVersion: 2`，正文写入独立 `:snapshot` key，state 只保留 cursor/status/updatedAt/摘要。所有读写依现存记录原子选择布局，不迁移在途 generation；未知版本与缺失/错配正文 fail closed。小 state 消除 append/heartbeat/cancel 重复处理正文，在 snapshot 预算内仍保留完整 snapshot 同频上传成本。
+
+当前 `RedisRuntime` **未接入激活选项或环境变量**，部署本兼容代码不会自动提速。生产仍限定单实例 Redis。兼容版 A 先升级所有 reader、writer、后台进程和回滚镜像；激活版 B 再单独接线允许新建 v2。A 已声明/读取 `:snapshot` key，因此部署前也要检查受限 ACL 的 key pattern；命令仍为原 EVAL/GET/Stream 范围，无 EVALSHA 或 SCRIPT LOAD 新要求。
+
+关闭 B 只停止新建 v2，不能回滚到不识别 v2 的旧镜像。必须继续保留 A，直至全部 v2 state（含无 snapshot 的 reserved、会续租的 active 和仍有 terminal TTL 的记录）退出；不能仅检查 sidecar 或等待固定一小时。TTL 数值、精确裁剪、flush 节奏和 public SSE contract 不随布局调整。
+
+运行 `pnpm --filter @mahoshojo/api verify:replay-local /absolute/path/to/redis-server` 可在同样隔离的临时实例验证 A/B 混用、租约/取消/终态、全 key TTL、显式 KEYS 重验、未知写入结果和裁剪窗口。成本基准另包含完整 `sidecar-v2` 路径，需与 `small-state-control` 成本隔离组区分。

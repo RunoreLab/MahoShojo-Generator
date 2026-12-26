@@ -4,7 +4,7 @@ import { chromium, firefox, webkit, type Browser, type BrowserContext, type Page
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createGenericTestPackage } from '@mahoshojo/web-package/testing/fixtures';
 import { renderWebPackageInstance } from '@mahoshojo/web-package/browser';
-import { createWebPackageInstance, packWebPackageZip, unpackWebPackageZip, BUILTIN_ARENA_NEWS_PACKAGE_REF, createWebPackageOverlay, resolveWebPackage } from '@mahoshojo/web-package';
+import { createWebPackageInstance, packWebPackageZip, unpackWebPackageZip, BUILTIN_ARENA_NEWS_PACKAGE_REF, BUILTIN_WEB_PACKAGE_PRESETS, createWebPackageOverlay, resolveWebPackage } from '@mahoshojo/web-package';
 import { WEB_PACKAGE_RUNNER_HEADERS, WEB_PACKAGE_RUNNER_HTML, WEB_PACKAGE_RUNNER_PATH } from '@/lib/web-package/runner';
 import { buildContentSecurityPolicy } from '@/lib/security/browser-headers';
 
@@ -81,6 +81,147 @@ async function mount(html:string,trusted=false) {
   if(!frame)throw new Error('No package iframe');
   return frame;
 }
+
+async function communityPresetExample(id: string, transform?: (_data: any) => void) {
+  const preset = BUILTIN_WEB_PACKAGE_PRESETS.find(item => item.packageRef.id === id);
+  if (!preset) throw new Error(`缺少社区预设：${id}`);
+  const base = await resolveWebPackage(preset.packageRef);
+  const data = JSON.parse(new TextDecoder().decode(base.readFile(base.manifest.generation.example!)));
+  transform?.(data);
+  const overlay = await createWebPackageOverlay(base.ref, JSON.stringify(data));
+  const instance = await createWebPackageInstance(base, overlay);
+  return { data, html: (await renderWebPackageInstance(instance)).html };
+}
+
+describe('社区恋爱测评预设的受限运行', () => {
+  it('数据按文本展示，滑杆可重置，手机宽度可读，插图仅在点击后直连外站', async () => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('https://cdn-us.imgs.moe/**', route => route.fulfill({
+      status: 200, contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="pink"/></svg>',
+    }));
+    const { data, html } = await communityPresetExample('creator.I_moly', data => { data.character.name = '<img src=x>'; });
+    const frame = await mount(html);
+    await page.locator('iframe').evaluate(node => { node.style.cssText = 'border:0;width:100vw;height:100vh'; });
+    await frame.waitForFunction(() => document.querySelector('#chName')?.textContent === '<img src=x>');
+    expect(await frame.locator('#chName').textContent()).toBe(data.character.name);
+    expect(await frame.locator('#chName img').count()).toBe(0);
+    expect(requests.filter(url => url.startsWith('https://cdn-us.imgs.moe/'))).toEqual([]);
+    const original = await frame.locator('#liveScore').textContent();
+    await frame.locator('#sl-empathy').fill('95');
+    expect(await frame.locator('#liveScore').textContent()).not.toBe(original);
+    await frame.locator('#btnReset').click();
+    expect(await frame.locator('#sl-empathy').inputValue()).toBe('50');
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await frame.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await frame.locator('#loadHeroBtn').click();
+    await frame.waitForFunction(() => (document.querySelector('#heroImg') as HTMLImageElement)?.naturalWidth === 12);
+    expect(requests.filter(url => url.startsWith('https://cdn-us.imgs.moe/'))).toHaveLength(1);
+    expect(await frame.locator('#heroImg').getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(received.filter(path => path !== '/' && !path.startsWith(WEB_PACKAGE_RUNNER_PATH + '?') && path !== '/favicon.ico')).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it('外站不可用时保留本地报告与轻量页眉', async () => {
+    await page.route('https://cdn-us.imgs.moe/**', route => route.abort());
+    const { html, data } = await communityPresetExample('creator.I_moly');
+    const frame = await mount(html);
+    await frame.waitForFunction(name => document.querySelector('#chName')?.textContent === name, data.character.name);
+    await frame.locator('#loadHeroBtn').click();
+    await frame.waitForFunction(() => /失败|未能|不可用/u.test(document.querySelector('#heroStatus')?.textContent ?? ''));
+    expect(await frame.locator('#chName').textContent()).toBe(data.character.name);
+    expect(await frame.locator('#hero').isVisible()).toBe(true);
+    expect(await frame.locator('#liveScore').textContent()).not.toBe('--');
+  });
+});
+
+describe('社区收容档案预设的受限运行', () => {
+  it('按 JSON 装配全部示例模块，主题与手机目录可用，文本不执行且无需外部请求', async () => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const { html, data } = await communityPresetExample('continuance.cx-archive-package', data => {
+      data.identity.name = '<img src=x>';
+    });
+    const frame = await mount(html);
+    await page.locator('iframe').evaluate(node => { node.style.cssText = 'border:0;width:100vw;height:100vh'; });
+    await frame.waitForSelector('#sheet[data-mounted-modules]');
+    const state = await frame.evaluate(() => (window as any).__ARCHIVE_STATE__);
+    expect([...state.mounted].sort()).toEqual([...data.modules].sort());
+    expect(state.failed).toEqual([]);
+    expect(state.unmounted).toEqual([]);
+    expect(await frame.locator('#gateSkip').textContent()).toContain('本页演出');
+    await frame.locator('#gateSkip').click();
+    await frame.waitForSelector('#gate', { state: 'hidden' });
+    expect(await frame.locator('#sheet').textContent()).toContain('<img src=x>');
+    expect(await frame.locator('#sheet img[src="x"]').count()).toBe(0);
+    await frame.locator('#themeBtn').click();
+    expect(await frame.locator('body').getAttribute('data-theme')).toBe('ink');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await frame.locator('#railFab').click();
+    expect(await frame.locator('#railFab').getAttribute('aria-expanded')).toBe('true');
+    await frame.locator('#railClose').click();
+    expect(await frame.locator('#railFab').getAttribute('aria-expanded')).toBe('false');
+    expect(await frame.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(requests.filter(url => !url.startsWith(origin) && !url.startsWith('data:') && !url.startsWith('blob:'))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe('魔法少女日麻回放预设的受限运行', () => {
+  it('小屏可步进查看观战记录和本局结算', async () => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { html } = await communityPresetExample('creator.I_moly.riichi-replay', data => {
+      for (const player of data.players) {
+        player.source = 'user';
+        player.isBuiltinBot = false;
+      }
+      data.spectators = [{ name: '小锦' }];
+      data.events[1].spectatorComment = { name: '小锦', text: '这一手值得复盘。' };
+    });
+    const frame = await mount(html);
+    await page.locator('iframe').evaluate(node => { node.style.cssText = 'border:0;width:100vw;height:100vh'; });
+    await frame.waitForFunction(() => document.querySelector('#hudRoomLabel')?.textContent?.includes('东1局'));
+    expect(await frame.locator('#hudSpectators').innerText()).toContain('小锦');
+    await frame.locator('#btnNext').click();
+    await frame.locator('#btnNext').click();
+    await frame.waitForFunction(() => document.body.innerText.includes('这一手值得复盘'));
+    await frame.locator('#btnSummaryOpen').click();
+    expect(await frame.locator('#modalBody').innerText()).toContain('32700');
+    expect(await frame.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    expect(requests.filter(url => !url.startsWith(origin) && !url.startsWith('data:') && !url.startsWith('blob:'))).toEqual([]);
+  });
+});
+
+describe('黑烬黎明预设的受限运行', () => {
+  it('横屏可从 Overlay 部署并推进时间，地图和提示随包装配', async () => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setViewportSize({ width: 844, height: 390 });
+    const { html } = await communityPresetExample('hei-jin-dawn.zero-protocol', data => {
+      data.meta.title = '局面部署验证';
+    });
+    const frame = await mount(html);
+    await page.locator('iframe').evaluate(node => { node.style.cssText = 'border:0;width:100vw;height:100vh'; });
+    await frame.waitForSelector('#introStart', { state: 'visible' });
+    expect(await frame.locator('#introTitle').textContent()).toBe('局面部署验证');
+    expect(await frame.locator('#sessionNotice').innerText()).toContain('仅在此窗口保留进度');
+    expect(await frame.locator('#sessionNotice').isVisible()).toBe(true);
+    expect(await frame.locator('#resumePanel').isVisible()).toBe(false);
+    await frame.locator('#introStart').click();
+    await frame.waitForSelector('#intro', { state: 'hidden' });
+    expect(await frame.locator('#svgRegions .map-region').count()).toBe(18);
+    await frame.locator('[data-speed="4"]').click();
+    await frame.waitForFunction(() => Number(document.querySelector('#statWeek')?.textContent) > 0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await frame.waitForSelector('#rotateGate', { state: 'visible' });
+    expect(errors).toEqual([]);
+    expect(requests.filter(url => !url.startsWith(origin) && !url.startsWith('data:') && !url.startsWith('blob:'))).toEqual([]);
+  });
+});
 
 describe('本地 Web 包真实浏览器资源空间',()=>{
   it('runs JSON overlay, nested ESM/CSS and images in an opaque frame without host access',async()=>{

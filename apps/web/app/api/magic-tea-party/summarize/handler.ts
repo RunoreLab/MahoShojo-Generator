@@ -1,4 +1,6 @@
+import { resolveMagicTeaPartyFinishReason } from '@/lib/magic-tea-party/stream-completion';
 import { z } from 'zod/v3';
+import { projectMagicTeaPartySummaryInput } from '@mahoshojo/ai-core/magic-tea-party';
 import { UserGenerationOverridesSchema } from '@/lib/ai/generation-settings/schemas';
 import { NextRequest } from 'next/server';
 
@@ -12,7 +14,7 @@ import {
   MAGIC_TEA_PARTY_MAX_TOTAL_CHARS,
   resolveMagicTeaPartyMessageCharLimit,
 } from '@/lib/magic-tea-party/message-limits';
-import { buildMagicTeaPartySummarizePrompt, type MagicTeaPartySummarizeMode } from '@/lib/magic-tea-party/prompts';
+import { buildMagicTeaPartySummarizePromptMessages, type MagicTeaPartySummarizeMode } from '@/lib/magic-tea-party/prompts';
 import { generateWithStreamAI, LoadBalanceStrategy, type GenerateWithAIOptions } from '@/lib/stream/raw-ai';
 import { buildChannelContextFromResolved } from '@/lib/ai/availability';
 import { recordUserActivityFromRequest } from '@/lib/user-activity/record';
@@ -29,13 +31,11 @@ const CustomProviderSchema = z.object({
   generationOverrides: UserGenerationOverridesSchema.optional(),
 });
 
-const MessageSchema = z
-  .object({
-    id: z.string().min(1),
-    role: z.enum(['user', 'assistant', 'system']),
-    content: z.string(),
-  })
-  .passthrough();
+const MessageSchema = z.object({
+  id: z.string().min(1),
+  role: z.enum(['user', 'assistant', 'system']),
+  content: z.string(),
+});
 
 const RequestBodySchema = z.object({
   sessionId: z.string().min(1),
@@ -136,14 +136,22 @@ async function handler(req: NextRequest): Promise<Response> {
     if (providerOverrideResult instanceof Response) return providerOverrideResult;
     const { providerOverride, providerId } = providerOverrideResult;
 
-    const prompt = buildMagicTeaPartySummarizePrompt({
-      messages: limitedMessages.messages as any,
+    const summaryProjection = mode === 'summary' ? projectMagicTeaPartySummaryInput({
+      messages,
+      contextWindowTokens,
+      language,
+      userDisplayName,
+      sourceMessageCount: messages.length,
+    }) : null;
+    const { systemPrompt, prompt } = buildMagicTeaPartySummarizePromptMessages({
+      messages: summaryProjection?.requestMessages ?? limitedMessages.messages,
       mode: mode as MagicTeaPartySummarizeMode,
       language,
       userDisplayName,
     });
 
-    const safetyText = prompt.length > MAX_SAFETY_TEXT_CHARS ? prompt.slice(0, MAX_SAFETY_TEXT_CHARS) : prompt;
+    const safetyPrompt = summaryProjection?.prompt ?? `${systemPrompt}\n\n${prompt}`;
+    const safetyText = safetyPrompt.length > MAX_SAFETY_TEXT_CHARS ? safetyPrompt.slice(0, MAX_SAFETY_TEXT_CHARS) : safetyPrompt;
     const safetyResponse = await enforceTextSafety({
       text: safetyText,
       log,
@@ -156,6 +164,7 @@ async function handler(req: NextRequest): Promise<Response> {
 
     const providerOptions: GenerateWithAIOptions = {
       providerOverride,
+      abortSignal: req.signal,
       loadBalanceStrategy: LoadBalanceStrategy.CUSTOM,
       channelContext: buildChannelContextFromResolved(providerId, customProvider.modelId.trim()),
     };
@@ -163,13 +172,19 @@ async function handler(req: NextRequest): Promise<Response> {
     const streamResult = await generateWithStreamAI(
       {
         prompt,
+        systemPrompt,
         temperature: mode === 'title' ? 0.2 : 0.3,
       },
       providerOptions
     );
     recordUserActivityFromRequest(req);
 
+    const finishReasonPromise = streamResult.finishReasonPromise?.catch(() => null);
     const text = (await streamResult.response.text()).trim();
+    const finishReason = await resolveMagicTeaPartyFinishReason(finishReasonPromise, req.signal);
+    if (req.signal.aborted || finishReason !== 'stop') {
+      return json({ error: '生成失败', message: '模型未正常完成摘要生成' }, { status: 500 });
+    }
     if (!text) {
       return json({ error: '生成失败', message: '模型返回空内容' }, { status: 500 });
     }
@@ -180,7 +195,7 @@ async function handler(req: NextRequest): Promise<Response> {
       return json({ title });
     }
 
-    return json({ summary: text });
+    return json({ summary: text, summaryInput: summaryProjection!.summaryInput });
   } catch (error) {
     log.error('魔法茶会摘要生成失败', { error });
     const message = error instanceof Error ? error.message : '未知错误';

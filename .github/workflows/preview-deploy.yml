@@ -35,17 +35,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 11.3.0
+          version: 12.31.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -61,7 +61,7 @@ jobs:
           sha256sum release.manifest > release.sha256
 
       - name: Upload release tuple
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: hono-preview-${{ github.sha }}
           path: |
@@ -81,17 +81,17 @@ jobs:
     environment: preview
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 11.3.0
+          version: 12.31.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
@@ -130,10 +130,10 @@ jobs:
       HONO_REDIS_KEY_PREFIX: preview
     steps:
       - name: Checkout deployment files
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Download release tuple
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: hono-preview-${{ github.sha }}
           path: artifact
@@ -192,17 +192,17 @@ jobs:
       deployments: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 11.3.0
+          version: 12.31.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies

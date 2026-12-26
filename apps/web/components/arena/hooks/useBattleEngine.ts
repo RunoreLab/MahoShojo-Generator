@@ -1,5 +1,11 @@
 'use client';
 
+import {
+  ARENA_WEB_PACKAGE_META_ABSENT_MESSAGE, buildArenaGenerationInputSnapshot, normalizeBattleAiImpacts, extractTitleFromBattleMarkdown,
+  hasArenaWebPackageMeta, hasArenaWebPackageReport,
+  projectArenaBattleReport, projectArenaUpdatedRoster, recoverArenaTrailer,
+} from '@mahoshojo/ai-core/arena-generation';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArenaRoomHostRuntimeGenerationSchema } from '@mahoshojo/contracts/arena-room';
@@ -8,7 +14,6 @@ import {
   evaluateArenaBasicGenerationReadiness,
 } from '@mahoshojo/contracts/arena-capabilities';
 
-import type { NewsReport } from '@/components/BattleReportCard';
 import { persistArrestedBackup, type ArrestedBackupDraftItem, type ArrestedBackupTriggerSource } from '@/lib/arrested-backup';
 import { useClientRouteAdapter } from '@/lib/client-route-adapter';
 import { useProviderModeCooldown } from '@/lib/cooldown';
@@ -20,10 +25,11 @@ import {
   STREAM_ABORT_REASON_USER,
 } from '@/lib/stream/abort';
 import { useBattleStore } from '../stores/useBattleStore';
-import { BattleAiImpact, BattleApiResponse, BattleStoreState, CombatantData } from '../types';
+import { BattleApiResponse, BattleStoreState, CombatantData, type ArenaBattleResultContext } from '../types';
 import { useBattleActions } from './useBattleActions';
 import { useStreamCombatantUpdater } from './useStreamCombatantUpdater';
 import { toBattleReportMarkdown } from '../utils/battleReportMarkdown';
+import { applyBattleResultMetadata } from '../utils/battleResultContext';
 import { extractStreamTelemetryMeta, extractStreamUpdateMeta, stripStreamUpdateMetaComment } from '@/lib/arena/stream-meta';
 import { normalizeUsage } from '@/lib/arena/battle-report-log-utils';
 import {
@@ -33,9 +39,11 @@ import {
   STREAM_READ_TOTAL_TIMEOUT_MS,
   StreamReadTimeoutError,
 } from '@/lib/stream/timeout';
-import { authStorage } from '@/lib/auth';
+import { authStorage, AuthIdentityChangedError, type OwnedAuthHeaders } from '@/lib/auth';
+import { captureAuthIdentity } from '@/lib/auth-identity';
 import { secureRandomUUID } from '@/lib/crypto';
-import { normalizeAdjudicationEvents } from '@/lib/adjudicator/normalize';
+import { focusAdjudicationEvent } from '@mahoshojo/ui-web/arena';
+import { findInvalidAdjudication, normalizeAdjudicationEvents } from '@mahoshojo/domain/adjudicator-normalize';
 import { buildArenaQuestionnaireRequest } from '../utils/questionnaireRequest';
 import {
   buildWebPackagePromptProjection,
@@ -51,6 +59,10 @@ import {
 } from '@/lib/hono-api-client';
 import { useGenerationApiIntentLatch } from '@/lib/use-generation-api-intent-latch';
 import { useNarrativeHistoryStore } from '../stores/useNarrativeHistoryStore';
+import { useNarrativeDraftsStore } from '../stores/useNarrativeDraftsStore';
+import { createNarrativeDraftCandidate } from '@mahoshojo/domain/narrative-drafts';
+import { createHostedNarrativeDraftEvidence } from '@/lib/arena/narrative-draft-evidence';
+import { captureNarrativeDraftOwner } from '@/lib/arena/narrative-draft-owner';
 import { resolveApiErrorMessage } from '@/lib/client/apiError';
 import { formatHttpErrorMessage } from '@/lib/client/httpError';
 import { appendReasoningDelta, normalizeReasoningSource, updateReasoningStatus } from '@/lib/ai/reasoning-normalizer';
@@ -72,9 +84,11 @@ import {
 import {
   arenaGenerationConnectionNotice,
   captureArenaGenerationActorToken,
+  clearPersistedArenaGenerationSlot,
   isArenaGenerationRecoveryState,
   mergeArenaGenerationSnapshotMarkdown,
   openArenaGenerationStream,
+  settlePersistedArenaGenerationCancel,
   type ArenaGenerationConnectionState,
   withArenaGenerationActorToken,
 } from '@/lib/arena/resumable-generation-client';
@@ -113,7 +127,47 @@ export type ArenaRoomGenerationPreflightPrompt = Readonly<{
   busy: boolean;
 }>;
 
+export type ArenaUnconfirmedCancelPrompt = Readonly<{
+  state: 'cancelling' | 'cancel_unconfirmed';
+  requestId: string | null;
+}>;
+
+const resolveArenaRecoveryErrorMessage = (
+  error: unknown,
+): { message: string; shouldClearSlot: boolean } | null => {
+  if (!(error instanceof Error)) return null;
+  if (error.message === 'ARENA_GENERATION_STATE_UNKNOWN') {
+    return {
+      message: '⚠️ 未能确认上一场战报是否已在服务器启动（可能因网络中断未送达或记录已过期），已重置本地恢复状态，请重新点击生成。',
+      shouldClearSlot: true,
+    };
+  }
+  if (error.message === 'ARENA_RESUME_ATTEMPTS_EXHAUSTED') {
+    return {
+      message: '⚠️ 战报流重连次数已耗尽，请检查网络后重新生成。',
+      shouldClearSlot: false,
+    };
+  }
+  if (error.message === 'ARENA_RESUME_HTTP_404') {
+    return {
+      message: '⚠️ 上一场待恢复的战报在服务器已不存在或已过期，已清理本地恢复记录，请重新生成。',
+      shouldClearSlot: true,
+    };
+  }
+  const resumeHttpMatch = /^ARENA_RESUME_HTTP_(\d{3})$/u.exec(error.message);
+  if (resumeHttpMatch) {
+    const status = Number(resumeHttpMatch[1]);
+    return {
+      message: `⚠️ 恢复上一场战报失败（HTTP ${resumeHttpMatch[1]}），请稍后重试或重新生成。`,
+      shouldClearSlot: status >= 400 && status < 500,
+    };
+  }
+  return null;
+};
+
 let sharedGenerationAbortController: AbortController | null = null;
+let sharedGenerationStop: (() => void) | null = null;
+let latestResultNavigationRequest: string | null = null;
 
 const isStreamInterruptedError = (error: unknown): boolean => {
   if (error instanceof StreamReadTimeoutError) return true;
@@ -134,47 +188,6 @@ const buildStreamInterruptedMessage = (details?: string): string => {
   return `⚠️ 战报流中断${tail}，请稍后再试。`;
 };
 
-const normalizeBattleAiImpacts = (input: unknown): BattleAiImpact[] => {
-  if (!Array.isArray(input)) return [];
-
-  const normalized = input
-    .map((raw) => {
-      if (!raw || typeof raw !== 'object') return null;
-      const record = raw as Record<string, unknown>;
-      const characterName = typeof record.characterName === 'string' ? record.characterName.trim() : '';
-      if (!characterName) return null;
-
-      const impact = typeof record.impact === 'string' ? record.impact.trim() : '';
-      const currentStateSummary =
-        typeof record.currentStateSummary === 'string' ? record.currentStateSummary.trim() : '';
-
-      return {
-        characterName: sanitizeTextByShieldWords(characterName),
-        ...(impact ? { impact: sanitizeTextByShieldWords(impact) } : {}),
-        ...(currentStateSummary ? { currentStateSummary: sanitizeTextByShieldWords(currentStateSummary) } : {}),
-      } satisfies BattleAiImpact;
-    })
-    .filter((item): item is BattleAiImpact => Boolean(item));
-
-  if (normalized.length === 0) return [];
-
-  const deduped = new Map<string, BattleAiImpact>();
-  for (const item of normalized) {
-    if (!deduped.has(item.characterName)) {
-      deduped.set(item.characterName, item);
-      continue;
-    }
-    const previous = deduped.get(item.characterName)!;
-    deduped.set(item.characterName, {
-      characterName: item.characterName,
-      impact: item.impact ?? previous.impact,
-      currentStateSummary: item.currentStateSummary ?? previous.currentStateSummary,
-    });
-  }
-
-  return Array.from(deduped.values());
-};
-
 const isServerInterruptedPayload = (payload: any, fallbackMessage: string): boolean => {
   const status = typeof payload?.status === 'string' ? payload.status.trim().toLowerCase() : '';
   if (status === 'aborted' || status === 'interrupted') return true;
@@ -182,70 +195,6 @@ const isServerInterruptedPayload = (payload: any, fallbackMessage: string): bool
   if (typeof payload?.errorCode === 'string' && payload.errorCode === 'stream_interrupted') return true;
   return isStreamInterruptedError({ message: fallbackMessage });
 };
-
-const extractTitleFromBattleMarkdown = (markdown: string): string => {
-  const lines = markdown.split(/\r?\n/).map((line) => line.trim());
-  for (const line of lines) {
-    if (!line) continue;
-    const m = line.match(/^#{1,3}\s*(.+)$/);
-    if (m?.[1]) return m[1].trim().slice(0, 120);
-    return line.slice(0, 120);
-  }
-  return '未命名战报';
-};
-
-const sanitizeReportByShieldWords = (report: NewsReport): NewsReport => ({
-  ...report,
-  headline: sanitizeTextByShieldWords(report.headline),
-  scenario: report.scenario ? sanitizeTextByShieldWords(report.scenario) : undefined,
-  aiModel: typeof report.aiModel === 'string' ? sanitizeTextByShieldWords(report.aiModel) : report.aiModel,
-  reporterInfo: {
-    ...report.reporterInfo,
-    name: sanitizeTextByShieldWords(report.reporterInfo.name),
-    publication: sanitizeTextByShieldWords(report.reporterInfo.publication),
-  },
-  article: {
-    ...report.article,
-    body: sanitizeTextByShieldWords(report.article.body),
-    analysis: sanitizeTextByShieldWords(report.article.analysis),
-  },
-  officialReport: {
-    ...report.officialReport,
-    winner: sanitizeTextByShieldWords(report.officialReport.winner),
-    conclusion: sanitizeTextByShieldWords(report.officialReport.conclusion),
-  },
-  userGuidance: report.userGuidance ? sanitizeTextByShieldWords(report.userGuidance) : undefined,
-  characterGuidances: Array.isArray((report as any).characterGuidances)
-    ? ((report as any).characterGuidances as any[])
-        .map((item) => {
-          const characterName = typeof item?.characterName === 'string' ? item.characterName.trim() : '';
-          const guidance = typeof item?.guidance === 'string' ? item.guidance.trim() : '';
-          if (!characterName || !guidance) return null;
-          return { characterName: sanitizeTextByShieldWords(characterName), guidance: sanitizeTextByShieldWords(guidance) };
-        })
-        .filter((item): item is { characterName: string; guidance: string } => Boolean(item))
-    : undefined,
-  aiReasoning: (() => {
-    const reasoning = report.aiReasoning;
-    if (!reasoning || typeof reasoning !== 'object') return reasoning;
-
-    const sanitizedParts = Array.isArray(reasoning.parts)
-      ? reasoning.parts.map((part) => ({
-          ...part,
-          text: typeof part?.text === 'string' ? sanitizeTextByShieldWords(part.text) : part?.text,
-        }))
-      : reasoning.parts;
-
-    return {
-      ...reasoning,
-      summary: typeof reasoning.summary === 'string' ? sanitizeTextByShieldWords(reasoning.summary) : reasoning.summary,
-      text: typeof reasoning.text === 'string' ? sanitizeTextByShieldWords(reasoning.text) : reasoning.text,
-      errorMessage:
-        typeof reasoning.errorMessage === 'string' ? sanitizeTextByShieldWords(reasoning.errorMessage) : reasoning.errorMessage,
-      parts: sanitizedParts,
-    };
-  })(),
-});
 
 const buildBattleBackupItems = (
   combatants: CombatantData[],
@@ -349,9 +298,11 @@ const checkSensitivePayload = async (
     origin?: string;
     backupItems?: ArrestedBackupDraftItem[];
     onRedirect?: (reason?: string, withBackup?: boolean) => void;
+    canCommit?: () => boolean;
   }
 ): Promise<boolean> => {
   const result = await quickCheck(payload);
+  if (options.canCommit && !options.canCommit()) return false;
   if (!result.hasSensitiveWords) {
     return false;
   }
@@ -375,6 +326,9 @@ const checkSensitivePayload = async (
 };
 
 export const useBattleEngine = () => {
+  const draftScopeMounted = useRef(true);
+  const latestRetryInvocation = useRef<symbol | null>(null);
+  useEffect(() => { draftScopeMounted.current = true; return () => { draftScopeMounted.current = false; }; }, []);
   const generationApiIntentLatch = useGenerationApiIntentLatch();
   const queryClient = useQueryClient();
   const router = useClientRouteAdapter();
@@ -389,6 +343,7 @@ export const useBattleEngine = () => {
   const setResultWebReady = useBattleSelector((state) => state.setResultWebReady);
   const generationMode = useBattleSelector((state) => state.generationMode);
   const arenaFreeRankingEnabled = useBattleSelector((state) => state.arenaFreeRankingEnabled);
+  const strictRandomMatchEnabled = useBattleSelector((state) => state.strictRandomMatchEnabled);
   const scenario = useBattleSelector((state) => state.scenario);
   const auxScenarios = useBattleSelector((state) => state.auxScenarios);
   const materials = useBattleSelector((state) => state.materials);
@@ -428,6 +383,9 @@ export const useBattleEngine = () => {
   const isRedoingUpdates = useBattleSelector((state) => state.isRedoingUpdates);
   const { handleResolveRandomPlaceholders } = useBattleActions();
   const arenaRoomRuntime = useArenaRoomContext();
+  const [unconfirmedCancelPrompt, setUnconfirmedCancelPrompt] = useState<ArenaUnconfirmedCancelPrompt | null>(null);
+  const dismissUnconfirmedCancelPrompt = useCallback(() => setUnconfirmedCancelPrompt(null), []);
+  const confirmedProviderStoppedRequestIdsRef = useRef<Set<string>>(new Set());
   const [arenaRoomGenerationPreflight, setArenaRoomGenerationPreflight] = useState<ArenaRoomGenerationPreflightPrompt | null>(null);
   const pendingArenaRoomGenerationPreflight = useRef<{
     resolve: (choice: ArenaRoomGenerationPreflightChoice) => void;
@@ -505,11 +463,23 @@ export const useBattleEngine = () => {
     [router]
   );
 
-  const handleGenerate = useCallback(async () => {
+  const handleGenerate = useCallback(async (abandonCancelledRequestId?: string) => {
     let lastArenaConnectionState: ArenaGenerationConnectionState | null = null;
+    let arenaStreamEndpoint: string | null = null;
+    let arenaStreamRequestBody: Record<string, unknown> | null = null;
     const roomAction = arenaRoomRuntime
       ? resolveArenaRoomGenerationAction(arenaRoomRuntime.state)
       : { inRoom: false, canStart: true, canRetry: false, reason: null } as const;
+    const liveState = useBattleStore.getState();
+    if (!roomAction.inRoom && (liveState.arenaGenerationConnectionState === 'cancelling'
+      || liveState.arenaGenerationConnectionState === 'cancel_unconfirmed')) {
+      setUnconfirmedCancelPrompt({
+        state: liveState.arenaGenerationConnectionState,
+        requestId: liveState.arenaGenerationCancellationRequestId,
+      });
+      setError(null);
+      return;
+    }
     if (roomAction.inRoom && roomAction.canRetry && arenaRoomRuntime) {
       const outcome = await dispatchArenaRoomGenerationRetry({
         controller: arenaRoomRuntime.controller,
@@ -543,7 +513,13 @@ export const useBattleEngine = () => {
     const shouldUseScenario = battleMode === 'scenario' && Boolean(scenario.content);
 
     // 计算总角色数（包括占位符，因为它们会被解析为真实角色）
-    const totalCombatants = combatants.length;
+    const strictRandomMatch = strictRandomMatchEnabled && !roomAction.inRoom;
+    if (strictRandomMatch && (combatants.length !== 1 || !combatants[0] || !('data' in combatants[0])
+      || combatants[0].isPreset || !combatants[0].sourceDataCardId)) {
+      setError('严格排位请只选择一张自己的公开已审核角色卡。');
+      return;
+    }
+    const totalCombatants = strictRandomMatch ? 2 : combatants.length;
     const basicReadinessIssues = evaluateArenaBasicGenerationReadiness({
       battleMode,
       combatantCount: totalCombatants,
@@ -573,15 +549,99 @@ export const useBattleEngine = () => {
       return;
     }
 
+    const invalidEvent = findInvalidAdjudication(adjudicationEvents);
+    if (invalidEvent) {
+      const target = document.getElementById(`adjudication-${invalidEvent.eventId}`);
+      if (!target) {
+        // 简洁版继承判定配置，但没有编辑器。
+        setError(`${invalidEvent.message} 请进入完整版竞技场的「故事引导 / 判定 / AI 模型」修改。`);
+        return;
+      }
+      setError(null);
+      focusAdjudicationEvent(invalidEvent.eventId);
+      return;
+    }
+
+    const generationRequestId = secureRandomUUID();
+    let activeGenerationRequestId = generationRequestId;
+    latestResultNavigationRequest = generationRequestId;
+    const initialRequestIdentity = roomAction.inRoom ? null : captureAuthIdentity();
+    let requestAuth: OwnedAuthHeaders | null = null;
+    const requestAbortController = !roomAction.inRoom && generationMode === 'stream' ? new AbortController() : null;
+    let generationDispatchedAt: number | null = null;
+    let resumableClientStarted = false;
+    let generationTerminalObserved = false;
+    const isLatestRequest = () => latestResultNavigationRequest === generationRequestId;
+    const isRequestIdentityCurrent = () => (requestAuth?.identity ?? initialRequestIdentity)?.isCurrent() ?? true;
+    const canCommit = () => isLatestRequest() && isRequestIdentityCurrent()
+      && requestAbortController?.signal.reason !== STREAM_ABORT_REASON_USER;
+    const ensureRequestIdentityCurrent = () => {
+      if (isRequestIdentityCurrent()) return;
+      // C0 的恢复循环会吞单次读取错误；撤销自身 signal 才会停止旧身份恢复。
+      requestAbortController?.abort('auth-identity-changed');
+      throw new AuthIdentityChangedError();
+    };
+    const beforeDispatch = () => {
+      ensureRequestIdentityCurrent();
+      if (!isLatestRequest() || requestAbortController?.signal.aborted) {
+        requestAbortController?.abort('generation-superseded');
+        throw new DOMException('生成请求已取消', 'AbortError');
+      }
+    };
+    let generationResultContext: ArenaBattleResultContext = Object.freeze({
+      generationMode,
+      battleMode,
+      scenarioDisplayName: shouldUseScenario && scenarioDisplayName
+        ? sanitizeTextByShieldWords(scenarioDisplayName) : null,
+    });
+    const applyResultContextMetadata = (metadata: unknown) => {
+      if (!canCommit()) return;
+      generationResultContext = applyBattleResultMetadata(generationResultContext, metadata, sanitizeTextByShieldWords);
+      useBattleStore.setState({ resultContext: generationResultContext });
+    };
+    useBattleStore.setState({
+      resultNavigation: null,
+      resultContext: roomAction.inRoom ? null : generationResultContext,
+      resultReportFormat: reportFormat,
+      streamingMarkdown: null,
+      newsReport: null,
+    });
     setIsGenerating(true);
+    if (requestAbortController) {
+      sharedGenerationAbortController?.abort(STREAM_ABORT_REASON_USER);
+      sharedGenerationAbortController = requestAbortController;
+      sharedGenerationStop = () => {
+        if (!isLatestRequest() || requestAbortController.signal.aborted) return;
+        const state = !strictRandomMatch && resumableClientStarted && !generationTerminalObserved && isRequestIdentityCurrent()
+          ? 'cancelling' : null;
+        useBattleStore.setState({
+          arenaGenerationConnectionState: state,
+          arenaGenerationCancellationRequestId: state ? activeGenerationRequestId : null,
+        });
+        setError(!isRequestIdentityCurrent() ? null : strictRandomMatch ? '已离开观看。锁定后的严格排位会继续生成并结算。' : state ? null : generationTerminalObserved
+          ? '已停止本地处理，服务器生成已结束。' : '已停止生成准备，尚未发送生成请求。');
+        setIsGenerating(false);
+        setIsStreaming(false);
+        setStreamSoftTimeoutWarning(null);
+        requestAbortController.abort(strictRandomMatch ? 'strict-view-detached' : STREAM_ABORT_REASON_USER);
+        // 手动停止按请求发出时间计算剩余冷却，不在停止后重新等待完整时长。
+        if (generationDispatchedAt !== null) {
+          const duration = providerCooldownConfig.currentMode === 'custom'
+            ? providerCooldownConfig.customDurationMs : providerCooldownConfig.systemDurationMs;
+          startCooldown(Math.max(0, duration - Math.max(0, Date.now() - generationDispatchedAt)));
+        }
+      };
+    }
+    const narrativeDraftOwner = captureNarrativeDraftOwner();
+    useNarrativeDraftsStore.getState().setScope(narrativeDraftOwner.scope);
+    const autoRetainNarrativeDraft = useNarrativeDraftsStore.getState().autoRetain;
+    useNarrativeDraftsStore.getState().clearCandidate();
+    setUnconfirmedCancelPrompt(null);
     setArenaGenerationConnectionState(null);
     setIsStreaming(false);
-    setResultReportFormat(reportFormat);
     setResultWebPackage(null);
     setResultWebReady(false);
-    setStreamingMarkdown(null);
     setError(null);
-    setNewsReport(null);
     setUpdatedCombatants([]);
     setAdjudicationResults(null);
     setStreamReporterInfo(null);
@@ -599,8 +659,13 @@ export const useBattleEngine = () => {
       // 房间房主与单人模式共用随机角色解析；随后的 bundle 对比会把
       // 新角色视为本地草稿，只有权威 revision/提案/冲突门禁均满足时才自动发布。
       await handleResolveRandomPlaceholders();
+      if (!roomAction.inRoom) beforeDispatch();
 
       const freshCombatants = useBattleStore.getState().combatants.filter((item): item is CombatantData => 'data' in item);
+      if (strictRandomMatch && freshCombatants.length !== 1) {
+        setError('严格排位需要且只接受一张已选己方角色卡。');
+        return;
+      }
 
       const sensitiveTargets = [
         JSON.stringify(freshCombatants.map((c) => c.data)),
@@ -617,43 +682,27 @@ export const useBattleEngine = () => {
 
       if (!roomAction.inRoom) {
         for (const payload of sensitiveTargets) {
-          if (payload && (await checkSensitivePayload(payload, { onRedirect: redirectToArrested }))) {
+          if (payload && (await checkSensitivePayload(payload, { onRedirect: redirectToArrested, canCommit }))) {
             return;
           }
         }
       }
 
-      const teams: Record<number, string[]> = {};
-      const teamNamesById = new Map<number, string>(
-        useBattleStore
-          .getState()
-          .teams.map((team) => [team.id, typeof team.name === 'string' ? team.name.trim() : ''] as const)
-      );
-
-      freshCombatants.forEach((combatant) => {
-        if (!combatant.teamId) return;
-        if (!teams[combatant.teamId]) teams[combatant.teamId] = [];
-        teams[combatant.teamId].push(combatant.data.codename || combatant.data.name);
-      });
-
-      const teamNames: Record<number, string> = {};
-      Object.keys(teams).forEach((key) => {
-        const teamId = Number(key);
-        const name = teamNamesById.get(teamId);
-        if (name) teamNames[teamId] = name;
-      });
-
-      const numericLimit = settings.isArenaHistoryUnlimited ? null : Math.max(1, settings.readArenaHistoryLimit);
-      const arenaHistoryReadLimit = settings.readArenaHistory ? numericLimit ?? null : undefined;
-      const localNarrativeHistory = materializeArenaNarrativeHistoryForRequest(
-        settings,
-        useNarrativeHistoryStore.getState().entries,
-      );
-      const narrativeHistoryReadLimit = localNarrativeHistory.readLimit;
-      const narrativeHistoryForRequest = localNarrativeHistory.entries;
-
-      const generationRequestId = secureRandomUUID();
+      if (!roomAction.inRoom) beforeDispatch();
       const { questionnaireSelections, questionnaires } = buildArenaQuestionnaireRequest(selectedQuestionnaires);
+      const businessInputSnapshot = roomAction.inRoom ? null : buildArenaGenerationInputSnapshot({
+        combatants: freshCombatants,
+        teams: useBattleStore.getState().teams,
+        battleMode, reportFormat, webPackageRef,
+        arenaFreeRankingEnabled, scenario, scenarioDisplayName, auxScenarios, materials,
+        selectedLanguage, settings,
+        narrativeHistoryEntries: useNarrativeHistoryStore.getState().entries,
+        adjudicationEvents, storyLength,
+        customStoryLength: normalizeCustomStoryLength(customStoryLength) || undefined,
+        questionnaireSelections, questionnaires,
+      });
+      const generationScenarioSnapshot = businessInputSnapshot?.scenario
+        ? structuredClone(businessInputSnapshot.scenario) : null;
       const customProviderPayload = buildCustomProviderRequestPayload(userProviderConfig);
       const generationProviderSnapshot = customProviderPayload ? {
         ...customProviderPayload,
@@ -677,62 +726,25 @@ export const useBattleEngine = () => {
         setLastGenerationRepairContext({
           generationId: normalizedGenerationId,
           customProvider: generationProviderSnapshot,
+          scenario: generationScenarioSnapshot,
         });
       };
       let webPackagePromptProjection: WebPackagePromptProjection | undefined;
       if (reportFormat === 'web' && webPackageRef && !isBuiltinWebPackageRef(webPackageRef)) {
         try {
           const base = await resolveWebPackage(webPackageRef);
+          if (!roomAction.inRoom) beforeDispatch();
           webPackagePromptProjection = buildWebPackagePromptProjection(base);
         } catch {
+          if (!canCommit()) return;
           setError('本地 Web 包未加载或已损坏，请重新导入后再生成。');
           return;
         }
       }
       const requestBody = roomAction.inRoom ? null : {
-        generationRequestId,
-        reportFormat,
-        ...(reportFormat === 'web' && webPackageRef ? { webPackageRef } : {}),
+        ...businessInputSnapshot,
+        ...(strictRandomMatch ? { strictRandomMatch: true as const } : {}),
         ...(webPackagePromptProjection ? { webPackagePromptProjection } : {}),
-        combatants: freshCombatants.map((combatant) => ({
-          type: combatant.type,
-          data: combatant.data,
-          isNative: combatant.isValid,
-          isPreset: combatant.isPreset,
-          filename: combatant.isPreset ? combatant.filename : null,
-          teamId: typeof combatant.teamId === 'number' ? combatant.teamId : null,
-          characterGuidance: typeof (combatant as any).characterGuidance === 'string' ? (combatant as any).characterGuidance : null,
-          sourceDataCardId: combatant.sourceDataCardId,
-          sourceDataCardUpdatedAt: combatant.sourceDataCardUpdatedAt,
-        })),
-        mode: battleMode,
-        arenaFreeRankingEnabled,
-        userGuidance: settings.userGuidance,
-        scenario: shouldUseScenario ? scenario.content : undefined,
-        auxScenarios: shouldUseScenario && auxScenarios.length > 0 ? auxScenarios.map((s) => s.content) : undefined,
-        materials: materials.length > 0 ? materials : undefined,
-        scenarioTitle: shouldUseScenario ? scenarioDisplayName : undefined,
-        scenarioFileName: shouldUseScenario ? scenario.fileName : undefined,
-        scenarioSourceDataCardId: shouldUseScenario ? scenario.sourceDataCardId : undefined,
-        scenarioSourceDataCardUpdatedAt: shouldUseScenario ? scenario.sourceDataCardUpdatedAt : undefined,
-        teams: Object.keys(teams).length > 0 ? teams : undefined,
-        teamNames: Object.keys(teamNames).length > 0 ? teamNames : undefined,
-        language: selectedLanguage,
-        readArenaHistory: settings.readArenaHistory,
-        arenaHistoryReadLimit,
-        writeArenaHistory: settings.writeArenaHistory,
-        readCurrentState: settings.readCurrentState,
-        writeCurrentState: settings.writeCurrentState,
-        readNarrativeHistory: settings.readNarrativeHistory,
-        writeNarrativeHistory: settings.writeNarrativeHistory,
-        narrativeHistoryReadLimit,
-        narrativeHistory: narrativeHistoryForRequest,
-        isDowngrade: false,
-        adjudicationEvents,
-        storyLength,
-        customStoryLength: normalizeCustomStoryLength(customStoryLength) || undefined,
-        questionnaireSelections,
-        questionnaires,
         customProvider: customProviderPayload ?? undefined,
       };
 
@@ -859,12 +871,13 @@ export const useBattleEngine = () => {
             ) {
               throw new Error('房间配置或提案列表已变化，请确认最新状态后重试。');
             }
-            await arenaRoomRuntime.controller.publishConfig({
+            const publication = await arenaRoomRuntime.controller.publishConfig({
               expectedRoomEpoch: authority.roomEpoch,
               expectedRevision: authority.revision,
               expectedControlSeq: beforePublishControlSeq,
               sharedConfig: comparison.current.sharedConfig,
             });
+            if (publication.kind !== 'confirmed') throw publication.error;
             const publishedState = arenaRoomRuntime.controller.getSnapshot();
             const publishedAuthority = arenaRoomHostWorkspaceAuthorityFromSession(publishedState.session);
             if (
@@ -874,7 +887,8 @@ export const useBattleEngine = () => {
               || publishedAuthority.roomId !== authority.roomId
               || publishedAuthority.roomEpoch !== authority.roomEpoch
               || publishedAuthority.ownerUserId !== authority.ownerUserId
-              || publishedAuthority.revision !== authority.revision + 1
+              || (publishedAuthority.revision !== authority.revision
+                && publishedAuthority.revision !== authority.revision + 1)
               || !areArenaRoomSharedConfigsEqual(
                 publishedAuthority.sharedConfig,
                 comparison.current.sharedConfig,
@@ -910,7 +924,7 @@ export const useBattleEngine = () => {
           questionnaires ? JSON.stringify(questionnaires) : '',
         ];
         for (const payload of selectedSensitiveTargets) {
-          if (payload && await checkSensitivePayload(payload, { onRedirect: redirectToArrested })) {
+          if (payload && await checkSensitivePayload(payload, { onRedirect: redirectToArrested, canCommit })) {
             return;
           }
         }
@@ -952,16 +966,41 @@ export const useBattleEngine = () => {
         return;
       }
       if (!requestBody) throw new Error('无法构造单人生成请求。');
+      const resultNavigationRequest = { generationRequestId };
+      let resultNavigationSignal: AbortSignal | undefined;
+      let resultNavigationPublished = false;
+      const revealGeneratedResult = () => {
+        if (!canCommit() || resultNavigationSignal?.aborted || resultNavigationPublished) return;
+        resultNavigationPublished = true;
+        useBattleStore.setState({ resultNavigation: { request: resultNavigationRequest, signal: resultNavigationSignal } });
+      };
+      const publishStreamingPreview = (text: string | null) => {
+        if (!canCommit()) return;
+        setStreamingMarkdown(text);
+        // HTML/网页包必须等安全的可预览合同就绪；占位与元数据不算正文。
+        if (useBattleStore.getState().resultReportFormat !== 'web' && text?.trim()) revealGeneratedResult();
+      };
 
-      const authHeader = await authStorage.getAuthHeader();
-      const baseRequestHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (authHeader) baseRequestHeaders.Authorization = authHeader;
-      Object.assign(baseRequestHeaders, await authStorage.getActivityHeaders());
+
+      requestAuth = await authStorage.getOwnedAuthHeaders(initialRequestIdentity!);
+      beforeDispatch();
+      const ownedHeaders = requestAuth.headers;
+      const frozenAuth = Object.freeze({
+        getAuthHeader: async () => ownedHeaders.Authorization ?? null,
+        getActivityHeaders: async () => Object.fromEntries(
+          Object.entries(ownedHeaders).filter(([name]) => name !== 'Authorization'),
+        ),
+      });
+      const requestDependencies = { auth: frozenAuth, beforeDispatch };
+      const baseRequestHeaders: Record<string, string> = { 'Content-Type': 'application/json', ...ownedHeaders };
       const requestHeaders = Object.fromEntries(
         withArenaGenerationActorToken(baseRequestHeaders).entries(),
       );
 
       const applyBattleResult = async (result: BattleApiResponse, origin: 'battle' | 'battle-stream') => {
+        if (!canCommit()) return true;
+        const packageFallback = result.report.reportFormat === 'web' && Boolean(result.report.webPackage)
+          && !hasArenaWebPackageReport({ headline: result.report.headline, winner: result.report.officialReport.winner });
         if (typeof result.generationId === 'string' && result.generationId.trim()) {
           captureGenerationRepairContext(result.generationId);
         }
@@ -991,60 +1030,65 @@ export const useBattleEngine = () => {
             reason: '使用危险符文',
             backupItems,
             onRedirect: redirectToArrested,
+            canCommit,
           })
         ) {
           return true;
         }
 
-        const safeScenarioDisplayName = scenarioDisplayName ? sanitizeTextByShieldWords(scenarioDisplayName) : null;
-
-        const reportWithScenario: NewsReport = {
-          ...(result.report.reportFormat === 'web' ? result.report : sanitizeReportByShieldWords(result.report)),
+        if (!canCommit()) return true;
+        applyResultContextMetadata({
+          mode: result.report.mode,
+          scenarioDisplayName: result.report.scenario,
+        });
+        const reportWithScenario = projectArenaBattleReport({
+          report: result.report,
+          mode: generationResultContext.battleMode ?? '',
+          scenarioDisplayName: generationResultContext.scenarioDisplayName,
           adjudicationResults: result.adjudicationResults,
-        };
-
-        // 仅在情景模式时附加情景标题，避免其它模式复用上一场情景标题
-        if (battleMode === 'scenario' && safeScenarioDisplayName) {
-          reportWithScenario.scenario = safeScenarioDisplayName;
-        } else {
-          // 非情景模式下显式移除 scenario 字段，杜绝旧标题残留
-          delete (reportWithScenario as any).scenario;
-        }
+          sanitizeText: sanitizeTextByShieldWords,
+        });
 
         setResultReportFormat(result.report.reportFormat === 'web' ? 'web' : 'markdown');
         setResultWebPackage(result.report.webPackage ?? null);
         setResultWebReady(result.report.reportFormat === 'web' && (Boolean(result.report.webPackage) || typeof result.report.webHtml === 'string'));
         setNewsReport(reportWithScenario);
-        const normalizedImpacts = normalizeBattleAiImpacts(result.impacts);
+        revealGeneratedResult();
+        const normalizedImpacts = packageFallback ? [] : normalizeBattleAiImpacts(result.impacts, sanitizeTextByShieldWords);
         setLatestAiImpacts(normalizedImpacts.length > 0 ? normalizedImpacts : null);
-        setUpdatedCombatants(result.updatedCombatants);
+        setUpdatedCombatants(packageFallback ? [] : result.updatedCombatants);
         if (result.adjudicationResults) {
           setAdjudicationResults(result.adjudicationResults);
         }
 
-        const updatedRoster = freshCombatants.map((combatant) => {
-          const updated = result.updatedCombatants.find(
-            (item) => (item.codename || item.name) === (combatant.data.codename || combatant.data.name)
-          );
-          return updated ? { ...combatant, data: updated } : combatant;
-        });
-        setCombatants(updatedRoster);
+        if (packageFallback) {
+          setLastGenerationRepairContext(null);
+          setError(ARENA_WEB_PACKAGE_META_ABSENT_MESSAGE);
+        } else {
+          setCombatants(projectArenaUpdatedRoster(freshCombatants, result.updatedCombatants));
+        }
 
         if (settings.writeNarrativeHistory) {
           await appendArenaNarrativeHistoryResult({
-            title: reportWithScenario.headline,
-            contentMarkdown: toBattleReportMarkdown(reportWithScenario),
+            title: packageFallback ? 'Web 战报' : reportWithScenario.headline,
+            contentMarkdown: packageFallback ? reportWithScenario.article.body : toBattleReportMarkdown(reportWithScenario),
             generationId: result.generationId ?? null,
-          });
+          }, canCommit);
         }
 
-        return false;
+        return !canCommit();
       };
 
 	      if (generationMode === 'stream') {
-	        const abortController = new AbortController();
-	        sharedGenerationAbortController?.abort(STREAM_ABORT_REASON_USER);
-	        sharedGenerationAbortController = abortController;
+	        const abortController = requestAbortController!;
+          const draftEvidence = createHostedNarrativeDraftEvidence();
+          const draftCreatedAt = new Date().toISOString();
+          // 传输 finally 会 abort 做资源清理，不能把成功结果误判为取消。
+          // 仅将真正发生在请求期间的取消投影给延后的 DOM 定位。
+          const navigationCancellation = new AbortController();
+          const cancelNavigation = () => navigationCancellation.abort(abortController.signal.reason);
+          abortController.signal.addEventListener('abort', cancelNavigation, { once: true });
+          resultNavigationSignal = navigationCancellation.signal;
 	        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
 		        try {
@@ -1073,10 +1117,15 @@ export const useBattleEngine = () => {
                 placement: 'hono-primary' | 'next-dr';
                 dispatcher: ReturnType<typeof createPinnedGenerationApiSafeReadDispatcher>;
               } | null = null;
+              resumableClientStarted = true;
+              arenaStreamEndpoint = endpoint;
+              arenaStreamRequestBody = requestBody;
               const response = await openArenaGenerationStream({
                   endpoint,
                   body: requestBody,
                   generationRequestId,
+                  abandonCancelledRequestId,
+                  cancelConfirmationTimeoutMs: 10_000,
                   headers: requestHeaders,
                   signal: abortController.signal,
                   fetcher: (input, init, routePin, onRoutePinSelected) => {
@@ -1084,13 +1133,19 @@ export const useBattleEngine = () => {
                       if (pinnedReadDispatcher?.placement !== routePin.placement) {
                         pinnedReadDispatcher = {
                           placement: routePin.placement,
-                          dispatcher: createPinnedGenerationApiSafeReadDispatcher(routePin),
+                          dispatcher: createPinnedGenerationApiSafeReadDispatcher(routePin, requestDependencies),
                         };
                       }
                       return pinnedReadDispatcher.dispatcher.dispatch(input, init);
                     }
                     if (input === endpoint && (init?.method ?? 'GET').toUpperCase() === 'POST') {
-                      generationIntent ??= generationApiIntentLatch.tryAcquire();
+                      generationIntent ??= generationApiIntentLatch.tryAcquire({
+                        ...requestDependencies,
+                        beforeDispatch: () => {
+                          beforeDispatch();
+                          generationDispatchedAt ??= Date.now();
+                        },
+                      });
                       if (!generationIntent) {
                         throw new Error('已有生成请求正在处理中，请勿重复提交。');
                       }
@@ -1100,16 +1155,67 @@ export const useBattleEngine = () => {
                       const dispatched = generationIntent.dispatch(input, init);
                       return unsubscribe ? dispatched.finally(unsubscribe) : dispatched;
                     }
-                    return createGenerationApiIntent().dispatch(input, init);
+                    const method = (init?.method ?? 'GET').toUpperCase();
+                    const isCancel = method === 'DELETE' || (method === 'POST' && input.endsWith('/cancel'));
+                    // 明确停止使用独立 signal；即使原流已 abort，也只按原身份发送取消。
+                    return createGenerationApiIntent({
+                      auth: frozenAuth,
+                      beforeDispatch: isCancel ? ensureRequestIdentityCurrent : beforeDispatch,
+                    }).dispatch(input, init);
                   },
                   isInitialCreateOutcomeAmbiguous: (error) => (
                     isGenerationApiClientErrorCode(error, 'AMBIGUOUS_OPERATION_OUTCOME')
                   ),
                   getInitialRoutePin: () => generationIntent?.getRoutePin() ?? null,
+                  onCancelResponse: (info) => {
+                    if (info.providerStopped) {
+                      confirmedProviderStoppedRequestIdsRef.current.add(info.generationRequestId);
+                    }
+                  },
+                  onRequestIdentity: (requestId) => {
+                    activeGenerationRequestId = requestId;
+                    draftEvidence.onRequestIdentity(requestId);
+                  },
+                  observeResponse: draftEvidence.observeResponse,
+                  onTerminalBoundary: draftEvidence.onTerminalBoundary,
                   onStateChange: (state) => {
                     lastArenaConnectionState = state;
+                    if (['completed', 'failed', 'cancelled', 'producer_lost'].includes(state)) {
+                      generationTerminalObserved = true;
+                    }
+                    if (state === 'cancelling' || state === 'cancelled' || state === 'cancel_unconfirmed') {
+                      if (!isLatestRequest()) return;
+                      if (!isRequestIdentityCurrent()) {
+                        setArenaGenerationConnectionState(null);
+                        setUnconfirmedCancelPrompt(null);
+                        return;
+                      }
+                      const effectiveState = state === 'cancel_unconfirmed'
+                        && confirmedProviderStoppedRequestIdsRef.current.has(activeGenerationRequestId)
+                        ? 'cancelled'
+                        : state;
+                      lastArenaConnectionState = effectiveState;
+                      if (effectiveState === 'cancelled') {
+                        generationTerminalObserved = true;
+                        if (state === 'cancel_unconfirmed') {
+                          settlePersistedArenaGenerationCancel(activeGenerationRequestId);
+                        }
+                        setUnconfirmedCancelPrompt(null);
+                      } else if (effectiveState === 'cancel_unconfirmed') {
+                        setUnconfirmedCancelPrompt((current) => (
+                          current ? { state: 'cancel_unconfirmed', requestId: activeGenerationRequestId } : null
+                        ));
+                      }
+                      useBattleStore.setState({
+                        arenaGenerationConnectionState: effectiveState,
+                        arenaGenerationCancellationRequestId: effectiveState === 'cancelled' ? null : activeGenerationRequestId,
+                      });
+                      setError(null);
+                      return;
+                    }
+                    if (!canCommit()) return;
                     setArenaGenerationConnectionState(state);
-                    if (isArenaGenerationRecoveryState(state) || state === 'cancelling') {
+                    if (isArenaGenerationRecoveryState(state)) {
                       setError(null);
                       return;
                     }
@@ -1118,8 +1224,19 @@ export const useBattleEngine = () => {
                   },
                 });
 
+          if (!canCommit()) {
+            await response.body?.cancel('stale generation identity').catch(() => undefined);
+            return;
+          }
           if (!response.ok) {
+            if (requestBody) {
+              await clearPersistedArenaGenerationSlot({
+                endpoint,
+                body: requestBody,
+              });
+            }
             const text = await response.text();
+            if (!canCommit()) return;
             let json: any = null;
             try {
               json = JSON.parse(text);
@@ -1166,6 +1283,7 @@ export const useBattleEngine = () => {
           if (metaHeader) {
             try {
               const parsed = JSON.parse(decodeURIComponent(metaHeader));
+              applyResultContextMetadata(parsed);
               const contract = parsed?.outputContract;
               authoritativeWebContract = (contract === 'web-document' || contract === 'web-package-target') && parsed?.reportFormat === 'web';
               authoritativePackage = authoritativeWebContract && Boolean(parsed?.webPackageRef);
@@ -1242,6 +1360,9 @@ export const useBattleEngine = () => {
 	          let interruptedMessage: string | null = null;
 	          let sseEndedWithoutDone = false;
           let authoritativeStreamDone = false;
+          let streamUpdateMeta: unknown = null;
+          let missingSseMeta = false;
+          let pendingRanking: GenerationRankingResponse | null = null;
           const presentGeneratedContent = (content: string) => authoritativeWebContract || reportFormat === 'web'
             ? content
             : sanitizeTextByShieldWords(content);
@@ -1265,6 +1386,7 @@ export const useBattleEngine = () => {
 	            idleTimeoutMs: STREAM_READ_IDLE_TIMEOUT_MS,
 	            totalTimeoutMs: STREAM_READ_TOTAL_TIMEOUT_MS,
 	            onSoftTimeout: (event) => {
+	              if (!canCommit()) return;
 	              if (debugSseEnabled) {
 	                console.warn('SSE 调试：读流软超时（仅提示，不切断）', {
 	                  kind: event.kind,
@@ -1293,7 +1415,7 @@ export const useBattleEngine = () => {
           );
           let lastCheckedLength = 0;
 
-          setStreamingMarkdown(accumulatedText);
+          publishStreamingPreview(accumulatedText);
           setIsStreaming(true);
 
           const getIncrementalCheckSlice = (fullText: string): { slice: string; startIndex: number } => {
@@ -1367,6 +1489,7 @@ export const useBattleEngine = () => {
             const handleSensitiveIfNeeded = async () => {
               const { slice: sliceToCheck, startIndex: sliceStartIndex } = getIncrementalCheckSlice(accumulatedText);
               const sensitiveCheck = await quickCheck(sliceToCheck);
+              beforeDispatch();
               if (!sensitiveCheck.hasSensitiveWords) return false;
 
               if (streamBackupItems.length > 0) {
@@ -1396,7 +1519,7 @@ export const useBattleEngine = () => {
               accumulatedText = accumulatedText.slice(0, cutIndex);
               accumulatedText += buildStreamSensitiveArrestWarrantMarkdown('使用危险符文');
 
-              setStreamingMarkdown(presentGeneratedContent(accumulatedText));
+              publishStreamingPreview(presentGeneratedContent(accumulatedText));
 
               shouldAbort = true;
               abortController.abort(STREAM_ABORT_REASON_CONTENT_POLICY);
@@ -1434,6 +1557,7 @@ export const useBattleEngine = () => {
             };
 
             const handleSseEvent = async (event: string, data: string) => {
+              beforeDispatch();
               let payload: any = null;
               try {
                 payload = data ? JSON.parse(data) : null;
@@ -1481,7 +1605,7 @@ export const useBattleEngine = () => {
                 if (chunk) {
                   accumulatedText += chunk;
                   if (await handleSensitiveIfNeeded()) return;
-                  setStreamingMarkdown(presentGeneratedContent(accumulatedText));
+                  publishStreamingPreview(presentGeneratedContent(accumulatedText));
                 }
                 return;
               }
@@ -1497,7 +1621,7 @@ export const useBattleEngine = () => {
                   accumulatedText = mergedMarkdown;
                   lastCheckedLength = 0;
                   if (await handleSensitiveIfNeeded()) return;
-                  setStreamingMarkdown(presentGeneratedContent(mergedMarkdown));
+                  publishStreamingPreview(presentGeneratedContent(mergedMarkdown));
                 }
                 setStreamReasoning(reasoning
                   ? appendReasoningDelta(null, sanitizeTextByShieldWords(reasoning), {
@@ -1518,6 +1642,8 @@ export const useBattleEngine = () => {
               }
 
               if (event === 'meta') {
+                missingSseMeta = false;
+                streamUpdateMeta = payload?.parseOk ? payload?.meta : null;
                 if (payload?.webPackage) {
                   authoritativeWebContract = true;
                   authoritativePackage = true;
@@ -1526,7 +1652,7 @@ export const useBattleEngine = () => {
                 }
                 if (payload?.parseOk && payload?.meta && typeof payload.meta === 'object') {
                   const meta = payload.meta as any;
-                  const impacts = normalizeBattleAiImpacts(meta.impacts);
+                  const impacts = normalizeBattleAiImpacts(meta.impacts, sanitizeTextByShieldWords);
                   metaOverrideFromSse = {
                     ...(meta.report ? { report: meta.report } : {}),
                     ...(impacts.length > 0 ? { impacts } : {}),
@@ -1547,6 +1673,9 @@ export const useBattleEngine = () => {
               }
 
               if (event === 'meta_error') {
+                missingSseMeta = !payload?.raw;
+                streamUpdateMeta = null;
+                if (authoritativePackage) metaOverrideFromSse = undefined;
                 setStreamUpdateMetaDebug({
                   source: 'sse',
                   parseOk: false,
@@ -1560,12 +1689,7 @@ export const useBattleEngine = () => {
 
               if (event === 'ranking') {
                 const ranking = parseGenerationRankingResponse(payload);
-                if (ranking) {
-                  queryClient.setQueryData<GenerationRankingResponse>(
-                    ['arenaGenerationRanking', ranking.generationId],
-                    ranking,
-                  );
-                }
+                if (ranking) pendingRanking = ranking;
                 return;
               }
 
@@ -1637,6 +1761,7 @@ export const useBattleEngine = () => {
 
             while (true) {
               const { value, done } = await readWithTimeout(reader);
+              beforeDispatch();
               if (done) break;
               if (!value) continue;
 
@@ -1652,7 +1777,8 @@ export const useBattleEngine = () => {
               while (idx !== -1) {
                 const block = sseBuffer.slice(0, idx);
                 sseBuffer = sseBuffer.slice(idx + 2);
-                const parsed = parseSseBlock(block);
+                draftEvidence.observeBlock(block);
+              const parsed = parseSseBlock(block);
                 if (parsed) {
                   sseEventsParsed += 1;
                   await handleSseEvent(parsed.event, parsed.data);
@@ -1674,6 +1800,7 @@ export const useBattleEngine = () => {
             while (idx !== -1) {
               const block = sseBuffer.slice(0, idx);
               sseBuffer = sseBuffer.slice(idx + 2);
+              draftEvidence.observeBlock(block);
               const parsed = parseSseBlock(block);
               if (parsed) {
                 sseEventsParsed += 1;
@@ -1708,6 +1835,7 @@ export const useBattleEngine = () => {
 	          } else {
 	            while (true) {
               const { value, done } = await readWithTimeout(reader);
+              beforeDispatch();
               if (done) {
                 break;
               }
@@ -1720,6 +1848,7 @@ export const useBattleEngine = () => {
 
               const { slice: sliceToCheck, startIndex: sliceStartIndex } = getIncrementalCheckSlice(accumulatedText);
               const sensitiveCheck = await quickCheck(sliceToCheck);
+              beforeDispatch();
               if (sensitiveCheck.hasSensitiveWords) {
                 if (streamBackupItems.length > 0) {
                   persistArrestedBackup({
@@ -1749,14 +1878,14 @@ export const useBattleEngine = () => {
                 accumulatedText = accumulatedText.slice(0, cutIndex);
                 accumulatedText += buildStreamSensitiveArrestWarrantMarkdown('使用危险符文');
 
-                setStreamingMarkdown(presentGeneratedContent(accumulatedText));
+                publishStreamingPreview(presentGeneratedContent(accumulatedText));
 
                 shouldAbort = true;
                 abortController.abort(STREAM_ABORT_REASON_CONTENT_POLICY);
                 break;
               }
 
-              setStreamingMarkdown(presentGeneratedContent(accumulatedText));
+              publishStreamingPreview(presentGeneratedContent(accumulatedText));
 
                 if (shouldTerminateByTelemetry(accumulatedText)) {
                   try {
@@ -1772,6 +1901,19 @@ export const useBattleEngine = () => {
               }
 	            }
 	          }
+
+          if (!canCommit()) return;
+          const currentDraftScope = draftScopeMounted.current && sharedGenerationAbortController === abortController;
+          if (isSseResponse && currentDraftScope && narrativeDraftOwner.isCurrent() && !abortController.signal.aborted && !authoritativeWebContract) {
+            const completedRequest = draftEvidence.completedRequest();
+            if (completedRequest) useNarrativeDraftsStore.getState().completeRequest(completedRequest, narrativeDraftOwner.scope);
+            const evidence = draftEvidence.resolve(accumulatedText);
+            const candidate = evidence && createNarrativeDraftCandidate({
+              ...evidence, createdAt: draftCreatedAt, source: 'hosted', acceptedText: sanitizeTextByShieldWords(accumulatedText),
+              reportFormat, generationMode, current: currentDraftScope, cancelled: false, completed: authoritativeStreamDone,
+            });
+            if (candidate) useNarrativeDraftsStore.getState().offerDraft(candidate, autoRetainNarrativeDraft, narrativeDraftOwner.scope);
+          }
 
 	          if (sseEndedWithoutDone) {
 	            setError(arenaGenerationConnectionNotice(lastArenaConnectionState ?? 'unknown')
@@ -1798,7 +1940,7 @@ export const useBattleEngine = () => {
           if (!isSseResponse) {
             // flush TextDecoder：避免最后一个 chunk 以多字节字符结尾时丢字
             accumulatedText += decoder.decode();
-            setStreamingMarkdown(presentGeneratedContent(accumulatedText));
+            publishStreamingPreview(presentGeneratedContent(accumulatedText));
 
             // 流式正文末尾可能包含 HTML 注释 JSON 元数据（用于角色更新的 impacts/currentStateSummary）。
             // 此处尽量提取并修复解析；失败时回退到仅基于 Markdown 的更新逻辑。
@@ -1807,6 +1949,7 @@ export const useBattleEngine = () => {
             try {
               // 先移除并提取系统追加的 telemetry 注释（token/叙事历史读取条数），避免影响后续更新元数据解析。
               const telemetryExtracted = await extractStreamTelemetryMeta(accumulatedText);
+              beforeDispatch();
               if (telemetryExtracted?.meta) {
                 const usage = normalizeUsage(telemetryExtracted.meta.usage ?? null);
                 const narrativeCount =
@@ -1827,9 +1970,12 @@ export const useBattleEngine = () => {
               const allowStreamMeta = settings.writeArenaHistory || settings.writeCurrentState;
 
               if (allowStreamMeta) {
-                const extracted = await extractStreamUpdateMeta(markdownForUi);
+                const extracted = await extractStreamUpdateMeta(markdownForUi)
+                  ?? (reportFormat === 'markdown' ? recoverArenaTrailer(markdownForUi, freshCombatants) : null);
+                beforeDispatch();
+                streamUpdateMeta = extracted?.meta ?? null;
                 if (extracted?.meta && (extracted.meta.report || (extracted.meta.impacts && extracted.meta.impacts.length > 0))) {
-                  const impacts = normalizeBattleAiImpacts(extracted.meta.impacts);
+                  const impacts = normalizeBattleAiImpacts(extracted.meta.impacts, sanitizeTextByShieldWords);
                   metaOverride = {
                     ...(extracted.meta.report ? { report: extracted.meta.report } : {}),
                     ...(impacts.length > 0 ? { impacts } : {}),
@@ -1851,10 +1997,10 @@ export const useBattleEngine = () => {
                   setStreamUpdateMetaDebug({
                     source: 'inline',
                     parseOk: false,
-                    error: '未检测到 MAHOSHOJO_*_META（模型可能漏写或格式不匹配）',
+                    error: (extracted && 'error' in extracted && extracted.error) || '未检测到 MAHOSHOJO_*_META（模型可能漏写或格式不匹配）',
                     meta: null,
-                    raw: null,
-                    rawTruncated: false,
+                    raw: extracted?.rawComment.slice(0, 8000) ?? null,
+                    rawTruncated: (extracted?.rawComment.length ?? 0) > 8000,
                   });
                 }
                 if (extracted && typeof extracted.strippedMarkdown === 'string') {
@@ -1868,6 +2014,7 @@ export const useBattleEngine = () => {
                 }
               }
             } catch (metaError) {
+              if (!canCommit()) return;
               console.warn('解析流式战报元数据失败，将回退到 Markdown 解析更新', metaError);
               if (settings.writeArenaHistory || settings.writeCurrentState) {
                 setStreamUpdateMetaDebug({
@@ -1885,10 +2032,21 @@ export const useBattleEngine = () => {
             const stripped = stripStreamUpdateMetaComment(markdownForUi);
             if (stripped && typeof stripped.strippedMarkdown === 'string') {
               markdownForUi = stripped.strippedMarkdown;
+            } else if (missingSseMeta && !authoritativeWebContract && reportFormat === 'markdown') {
+              // Older producers may have sent the trailer as markdown. Preserve evidence only.
+              const local = recoverArenaTrailer(markdownForUi, freshCombatants);
+              if (local) {
+                markdownForUi = local.strippedMarkdown;
+                setStreamUpdateMetaDebug({
+                  source: 'sse', parseOk: false, meta: null,
+                  error: local.error ?? '服务端未确认元数据，已从正文分离，可手动修复。',
+                  raw: local.rawComment.slice(0, 8000), rawTruncated: local.rawComment.length > 8000,
+                });
+              }
             }
           }
 
-          setStreamingMarkdown(presentGeneratedContent(markdownForUi));
+          publishStreamingPreview(presentGeneratedContent(markdownForUi));
 
           const trimmedForValidation = markdownForUi.trim();
           const allowStreamMeta = settings.writeArenaHistory || settings.writeCurrentState;
@@ -1909,9 +2067,23 @@ export const useBattleEngine = () => {
           }
 
           setResultWebReady(authoritativeWebContract && authoritativeStreamDone);
+          if (authoritativeWebContract && authoritativeStreamDone) revealGeneratedResult();
 
           if (hasMetaImpacts && !trimmedForValidation) {
             setError('⚠️ 战报正文为空，但检测到角色更新元数据，已尝试继续更新角色数据。');
+          }
+
+          const packageFallback = authoritativePackage && !hasArenaWebPackageMeta(streamUpdateMeta);
+          if (packageFallback) {
+            metaOverride = undefined;
+            setLatestAiImpacts(null);
+            setUpdatedCombatants([]);
+            setLastGenerationRepairContext(null);
+            setError(ARENA_WEB_PACKAGE_META_ABSENT_MESSAGE);
+          } else if (pendingRanking) {
+            queryClient.setQueryData<GenerationRankingResponse>(
+              ['arenaGenerationRanking', pendingRanking.generationId], pendingRanking,
+            );
           }
 
           if (settings.writeNarrativeHistory) {
@@ -1921,12 +2093,13 @@ export const useBattleEngine = () => {
                 : extractTitleFromBattleMarkdown(markdownForUi),
               contentMarkdown: markdownForUi,
               generationId: resumableGenerationId ?? null,
-            });
+            }, canCommit);
           }
 
+          if (!canCommit()) return;
           startCooldown();
 
-          if (settings.writeArenaHistory || settings.writeCurrentState) {
+          if (!packageFallback && (settings.writeArenaHistory || settings.writeCurrentState)) {
             try {
               await updateFromMarkdown(
                 markdownForUi,
@@ -1940,8 +2113,10 @@ export const useBattleEngine = () => {
                 shouldUseScenario ? scenario.content : null,
                 metaOverride,
                 resumableGenerationId,
+                { auth: requestAuth, canCommit },
               );
             } catch (updateError) {
+              if (!canCommit()) return;
               const message = updateError instanceof Error ? updateError.message : '发生未知错误，请重试。';
               setError(`⚠️ 流式战报已生成，但角色更新失败：${message}`);
             }
@@ -1956,20 +2131,26 @@ export const useBattleEngine = () => {
               // ignore
             }
           }
+          abortController.signal.removeEventListener('abort', cancelNavigation);
           abortController.abort();
         }
       }
 
-      const generationIntent = generationApiIntentLatch.tryAcquire();
+      const generationIntent = generationApiIntentLatch.tryAcquire(requestDependencies);
       if (!generationIntent) return;
       const response = await generationIntent.dispatch('/api/generate-battle-story', {
         method: 'POST',
         headers: requestHeaders,
         body: JSON.stringify(requestBody),
       });
+      if (!canCommit()) {
+        await response.body?.cancel('stale generation identity').catch(() => undefined);
+        return;
+      }
       captureArenaGenerationActorToken(response);
       if (!response.ok) {
         const text = await response.text();
+        if (!canCommit()) return;
         let json: any = null;
         try {
           json = JSON.parse(text);
@@ -1990,6 +2171,15 @@ export const useBattleEngine = () => {
       }
 
       const result: BattleApiResponse = await response.json();
+      if (!canCommit()) return;
+      const resultMetaHeader = response.headers.get('x-mahoshojo-stream-meta');
+      if (resultMetaHeader) {
+        try {
+          applyResultContextMetadata(JSON.parse(decodeURIComponent(resultMetaHeader)));
+        } catch {
+          // 旧响应无合法显示 metadata 时保留已冻结的请求上下文。
+        }
+      }
 
       if (await applyBattleResult(result, 'battle')) {
         return;
@@ -1997,9 +2187,53 @@ export const useBattleEngine = () => {
 
       startCooldown();
 	    } catch (error) {
+          if (
+            generationMode === 'stream'
+            && !roomAction.inRoom
+            && arenaStreamEndpoint
+            && arenaStreamRequestBody
+            && (
+              generationDispatchedAt === null
+              || error instanceof AuthIdentityChangedError
+              || requestAbortController?.signal.reason === 'auth-identity-changed'
+            )
+            && !(error instanceof Error && error.message === 'ARENA_GENERATION_CANCEL_UNCONFIRMED')
+          ) {
+            await clearPersistedArenaGenerationSlot({
+              endpoint: arenaStreamEndpoint,
+              body: arenaStreamRequestBody,
+            });
+          }
+          if (!canCommit()) return;
+          if (error instanceof Error && error.message === 'ARENA_GENERATION_CANCEL_UNCONFIRMED') {
+            setUnconfirmedCancelPrompt({
+              state: 'cancel_unconfirmed',
+              requestId: activeGenerationRequestId,
+            });
+            setError(null);
+            return;
+          }
+          if (lastArenaConnectionState === 'cancel_unconfirmed') {
+            setError(null);
+            return;
+          }
+          const recoveryError = generationMode === 'stream' && !roomAction.inRoom
+            ? resolveArenaRecoveryErrorMessage(error)
+            : null;
+          if (recoveryError) {
+            if (recoveryError.shouldClearSlot && arenaStreamRequestBody) {
+              await clearPersistedArenaGenerationSlot({
+                endpoint: arenaStreamEndpoint ?? '/api/arena/generate-stream',
+                body: arenaStreamRequestBody,
+              });
+            }
+            setError(recoveryError.message);
+            setNewsReport(null);
+            return;
+          }
 	      const shouldTreatAsInterrupted = generationMode === 'stream' && isStreamInterruptedError(error);
 	      if (shouldTreatAsInterrupted) {
-          const abortReason = sharedGenerationAbortController?.signal.reason;
+          const abortReason = requestAbortController?.signal.reason;
           if (abortReason === STREAM_ABORT_REASON_USER) {
             setError(arenaGenerationConnectionNotice(lastArenaConnectionState ?? 'unknown')
               ?? '停止请求状态尚未确认；生成可能仍在后台继续，请稍后检查。');
@@ -2013,12 +2247,23 @@ export const useBattleEngine = () => {
 	        setNewsReport(null);
 	      }
 	    } finally {
-          sharedGenerationAbortController = null;
-          setArenaGenerationConnectionState(null);
-	      setArenaRoomGenerationPreflight(null);
-	      setIsGenerating(false);
-	      setIsStreaming(false);
-	      setStreamSoftTimeoutWarning(null);
+	          if (sharedGenerationAbortController === requestAbortController) {
+            sharedGenerationAbortController = null;
+            sharedGenerationStop = null;
+          }
+          if (isLatestRequest()) {
+            if ((requestAbortController?.signal.reason !== STREAM_ABORT_REASON_USER
+              && lastArenaConnectionState !== 'cancel_unconfirmed') || !isRequestIdentityCurrent()) {
+              setArenaGenerationConnectionState(null);
+            }
+            if (!isRequestIdentityCurrent()) {
+              setUnconfirmedCancelPrompt(null);
+            }
+            setArenaRoomGenerationPreflight(null);
+            setIsGenerating(false);
+            setIsStreaming(false);
+            setStreamSoftTimeoutWarning(null);
+          }
 	    }
   }, [
     generationApiIntentLatch,
@@ -2033,12 +2278,16 @@ export const useBattleEngine = () => {
     setResultReportFormat,
     setResultWebReady,
     arenaFreeRankingEnabled,
+    strictRandomMatchEnabled,
     combatants,
     scenario,
     auxScenarios,
     materials,
     selectedQuestionnaires,
     userProviderConfig,
+    providerCooldownConfig.currentMode,
+    providerCooldownConfig.customDurationMs,
+    providerCooldownConfig.systemDurationMs,
     settings,
     selectedLanguage,
     storyLength,
@@ -2074,11 +2323,23 @@ export const useBattleEngine = () => {
   ]);
 
   const stopGeneration = useCallback(() => {
-    if (sharedGenerationAbortController) {
-      setArenaGenerationConnectionState('cancelling');
+    sharedGenerationStop?.();
+  }, []);
+
+  const confirmGenerateAfterUnconfirmedCancel = useCallback(() => {
+    const state = useBattleStore.getState();
+    const connectionState = state.arenaGenerationConnectionState;
+    const requestId = state.arenaGenerationCancellationRequestId ?? unconfirmedCancelPrompt?.requestId ?? null;
+    if (
+      (connectionState !== 'cancelling' && connectionState !== 'cancel_unconfirmed' && !unconfirmedCancelPrompt)
+      || !requestId
+    ) {
+      return;
     }
-    sharedGenerationAbortController?.abort(STREAM_ABORT_REASON_USER);
-  }, [setArenaGenerationConnectionState]);
+    setUnconfirmedCancelPrompt(null);
+    setArenaGenerationConnectionState(null);
+    return handleGenerate(requestId);
+  }, [handleGenerate, setArenaGenerationConnectionState, unconfirmedCancelPrompt]);
 
   const handleRetryUpdates = useCallback(async () => {
     const state = useBattleStore.getState();
@@ -2106,26 +2367,41 @@ export const useBattleEngine = () => {
       return;
     }
 
+    const invocation = Symbol();
+    latestRetryInvocation.current = invocation;
+    const initialIdentity = captureAuthIdentity();
+    const resultRequest = latestResultNavigationRequest;
+    let retryAuth: OwnedAuthHeaders | null = null;
+    const isLatestInvocation = () => latestRetryInvocation.current === invocation;
+    const canCommit = () => {
+      if (!isLatestInvocation() || latestResultNavigationRequest !== resultRequest
+        || !(retryAuth?.identity ?? initialIdentity).isCurrent()) return false;
+      if (arenaRoomRuntime?.controller.getSnapshot().session) return false;
+      const currentState = useBattleStore.getState();
+      if (currentState.lastGenerationId?.trim() !== lastGenerationId) return false;
+      if (currentState.repairAppliedGenerationId === lastGenerationId) return false;
+      if (!currentState.isCombatantMutationPending) return false;
+      const currentRoster = currentState.combatants.filter(
+        (item): item is CombatantData => 'data' in item,
+      );
+      return currentRoster.length === roster.length
+        && currentRoster.every((combatant, index) => combatant === roster[index]);
+    };
     setIsRedoingUpdates(true);
     setError(null);
     try {
-      await retryGenerationUpdate(lastGenerationId, roster, () => {
-        if (arenaRoomRuntime?.controller.getSnapshot().session) return false;
-        const currentState = useBattleStore.getState();
-        if (currentState.lastGenerationId?.trim() !== lastGenerationId) return false;
-        if (currentState.repairAppliedGenerationId === lastGenerationId) return false;
-        if (!currentState.isCombatantMutationPending) return false;
-        const currentRoster = currentState.combatants.filter(
-          (item): item is CombatantData => 'data' in item,
-        );
-        return currentRoster.length === roster.length
-          && currentRoster.every((combatant, index) => combatant === roster[index]);
-      });
+      retryAuth = await authStorage.getOwnedAuthHeaders(initialIdentity);
+      if (!canCommit()) return;
+      await retryGenerationUpdate(lastGenerationId, roster, canCommit, retryAuth);
     } catch (error) {
-      setError(`⚠️ 重试角色更新失败：${error instanceof Error ? error.message : '发生未知错误，请重试。'}`);
+      if (canCommit()) {
+        setError(`⚠️ 重试角色更新失败：${error instanceof Error ? error.message : '发生未知错误，请重试。'}`);
+      }
     } finally {
-      useBattleStore.getState().endCombatantMutation();
-      setIsRedoingUpdates(false);
+      if (isLatestInvocation()) {
+        useBattleStore.getState().endCombatantMutation();
+        setIsRedoingUpdates(false);
+      }
     }
   }, [
     arenaRoomRuntime,
@@ -2137,6 +2413,9 @@ export const useBattleEngine = () => {
   return {
     handleGenerate,
     stopGeneration,
+    confirmGenerateAfterUnconfirmedCancel,
+    unconfirmedCancelPrompt,
+    dismissUnconfirmedCancelPrompt,
     handleRetryUpdates,
     isGenerating,
     arenaGenerationConnectionState,

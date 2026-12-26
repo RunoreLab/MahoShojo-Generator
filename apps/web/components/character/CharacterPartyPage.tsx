@@ -1,5 +1,8 @@
 'use client';
 
+import { ImagePreviewModal } from '@mahoshojo/ui-web/modal';
+import { TeamMembersPanel, TeamMergeSettings, TeamResultJson, TeamResultPreview, TeamDraftNotice } from '@mahoshojo/ui-web/team';
+import { useUnsavedPageGuard } from '@mahoshojo/ui-web/client';
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -19,8 +22,8 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { downloadBlob } from '@/lib/client/blobUrl';
 import { randomUUID } from '@/lib/crypto';
 import { mapDataCardSourceMeta, mapPublicDataCardRowToBattleSelectionPayload } from '@/lib/data-card-read-mappers';
-import { COLOR_GRADIENTS, MainColor } from '@/lib/main-color';
-import { inferTemplate, TEMPLATE_LABELS, type InferableTemplate } from '@/lib/data-card-converter';
+import { resolveMagicalGirlGradient } from '@mahoshojo/ui-web/character-card';
+import { inferTemplate, type InferableTemplate } from '@/lib/data-card-converter';
 import { mergeTeamDataCards, type TeamMergeOutputTemplate } from '@/lib/team/merge-team-cards';
 import type { CharacterCardPortraitAsset } from '@/types/visual-asset';
 
@@ -135,6 +138,9 @@ export function CharacterPartyPage() {
   const [isDatabaseMatching, setIsDatabaseMatching] = useState<'character' | 'scenario' | null>(null);
 
   const [pasteText, setPasteText] = useState('');
+  const [exportedSnapshot, setExportedSnapshot] = useState<string | null>(null);
+  const teamSnapshot = useMemo(() => JSON.stringify({ members: members.map(({ label, data }) => ({ label, data })), outputTemplate }), [members, outputTemplate]);
+  useUnsavedPageGuard(() => !!pasteText.trim() || (members.length > 0 && teamSnapshot !== exportedSnapshot), '队伍编排或粘贴内容尚未导出；云端卡片保存不会保存本页编排草稿。确认放弃并离开？');
 
   const [showImageModal, setShowImageModal] = useState(false);
   const [savedImageUrl, setSavedImageUrl] = useState<string | null>(null);
@@ -281,6 +287,7 @@ export function CharacterPartyPage() {
       const exportData = await prepareMergedDataForExport();
       if (!exportData) return;
       downloadJson(exportData, mergedFileName);
+      setExportedSnapshot(teamSnapshot);
     } catch (error) {
       setNotice({ type: 'error', text: `下载失败：${error instanceof Error ? error.message : '未知错误'}` });
     }
@@ -384,12 +391,10 @@ export function CharacterPartyPage() {
   const tachiePrompt = useMemo(() => buildTachiePrompt(mergedData), [mergedData]);
 
   const gradientStyle = useMemo(() => {
-    if (mergedTemplate !== 'magical-girl') return 'linear-gradient(135deg, #ff9a9e 0%, #fecfef 100%)';
-    const appearance = isPlainObject(mergedData.appearance) ? (mergedData.appearance as Record<string, unknown>) : null;
-    const colorScheme = typeof appearance?.colorScheme === 'string' ? appearance.colorScheme : '';
-    const mainColorName = Object.values(MainColor).find((color) => colorScheme.includes(color)) ?? MainColor.Pink;
-    const colors = COLOR_GRADIENTS[mainColorName] ?? COLOR_GRADIENTS[MainColor.Pink];
-    return `linear-gradient(135deg, ${colors.first} 0%, ${colors.second} 100%)`;
+    const appearance = mergedTemplate === 'magical-girl' && isPlainObject(mergedData.appearance)
+      ? (mergedData.appearance as Record<string, unknown>)
+      : null;
+    return resolveMagicalGirlGradient(appearance?.colorScheme);
   }, [mergedTemplate, mergedData]);
 
   const mergedFileName = useMemo(() => {
@@ -488,6 +493,8 @@ export function CharacterPartyPage() {
               把多个角色卡拼接成一张“队伍角色卡”。字符串与数组会自动加上 <code>【角色名/代号】</code> 前缀，缺失字段会被自动忽略。
             </p>
 
+            <TeamDraftNotice />
+
             {notice && (
               <div
                 className={`mt-4 rounded-lg border p-3 text-sm ${notice.type === 'error'
@@ -551,140 +558,15 @@ export function CharacterPartyPage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-gray-200 bg-white/70 p-4">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <div className="text-base font-semibold text-gray-800">队员列表</div>
-                      <div className="mt-1 text-xs text-gray-600">顺序会影响合并结果（数组会按队员顺序依次展开）。</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="rounded-lg border border-gray-200 bg-white px-3 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                      disabled={members.length === 0}
-                      onClick={() => {
-                        setCharacterPortraitAsset(null);
-                        setMembers([]);
-                      }}
-                    >
-                      清空队伍
-                    </button>
-                  </div>
-
-                  {members.length === 0 ? (
-                    <div className="mt-3 text-sm text-gray-600">暂无队员，先从上方添加角色卡吧。</div>
-                  ) : (
-                    <div className="mt-3 overflow-x-auto">
-                      <table className="w-full text-sm">
-                        <thead>
-                          <tr className="text-left text-xs text-gray-500">
-                            <th className="py-2 pr-2">#</th>
-                            <th className="py-2 pr-2">队员标识（用于前缀）</th>
-                            <th className="py-2 pr-2">模板</th>
-                            <th className="py-2 pr-2">来源</th>
-                            <th className="py-2 pr-2">原生性</th>
-                            <th className="py-2 pr-2 text-right">操作</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100">
-                          {members.map((member, index) => (
-                            <tr key={member.id}>
-                              <td className="py-2 pr-2 text-gray-500">{index + 1}</td>
-                              <td className="py-2 pr-2">
-                                <input
-                                  value={member.label}
-                                  onChange={(e) => {
-                                    const next = e.target.value;
-                                    setMembers((prev) => prev.map((item) => item.id === member.id ? { ...item, label: next } : item));
-                                  }}
-                                  className="input-field h-9"
-                                />
-                              </td>
-                              <td className="py-2 pr-2 text-gray-700">
-                                {member.template in TEMPLATE_LABELS ? TEMPLATE_LABELS[member.template as keyof typeof TEMPLATE_LABELS] : '未知'}
-                              </td>
-                              <td className="py-2 pr-2 text-gray-700">{SOURCE_LABELS[member.source]}</td>
-                              <td className="py-2 pr-2 text-gray-700">
-                                {member.isNative === null ? (
-                                  <span className="text-xs text-blue-700">验证中...</span>
-                                ) : member.isNative ? (
-                                  <span className="text-xs font-semibold text-green-700">原生</span>
-                                ) : (
-                                  <span className="text-xs text-gray-500">非原生</span>
-                                )}
-                              </td>
-                              <td className="py-2 pl-2">
-                                <div className="flex justify-end gap-2">
-                                  <button
-                                    type="button"
-                                    className="rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                                    disabled={index === 0}
-                                    onClick={() => moveMember(index, -1)}
-                                  >
-                                    上移
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-                                    disabled={index === members.length - 1}
-                                    onClick={() => moveMember(index, 1)}
-                                  >
-                                    下移
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
-                                    onClick={() => {
-                                      setCharacterPortraitAsset(null);
-                                      setMembers((prev) => prev.filter((item) => item.id !== member.id));
-                                    }}
-                                  >
-                                    移除
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-
-                <div className="rounded-xl border border-gray-200 bg-white/70 p-4">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <div className="text-base font-semibold text-gray-800">合并设置</div>
-                      <div className="mt-1 text-xs text-gray-600">自动：同模板直接拼接；不同模板会自动转为通用角色卡。</div>
-                    </div>
-                    <select
-                      value={outputTemplate}
-                      onChange={(e) => setOutputTemplate(e.target.value as TeamMergeOutputTemplate)}
-                      className="input-field sm:w-64"
-                      disabled={members.length === 0}
-                    >
-                      <option value="auto">自动（推荐）</option>
-                      <option value="general">强制：通用角色卡（Markdown）</option>
-                      <option value="magical-girl">强制：魔法少女（结构化）</option>
-                      <option value="canshou">强制：残兽（结构化）</option>
-                    </select>
-                  </div>
-
-                  {mergedResult.warnings.length > 0 ? (
-                    <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                      <div className="font-semibold">提示</div>
-                      <ul className="mt-2 list-disc space-y-1 pl-5">
-                        {mergedResult.warnings.map((line, idx) => (
-                          <li key={`warn-${idx}`}>{line}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                </div>
+                <TeamMembersPanel members={members.map((member) => ({ ...member, sourceLabel: SOURCE_LABELS[member.source], trustLabel: member.isNative === null ? <span className="text-xs text-blue-700">验证中...</span> : member.isNative ? <span className="text-xs font-semibold text-green-700">原生</span> : <span className="text-xs text-gray-500">非原生</span> }))}
+                  onClear={() => { setCharacterPortraitAsset(null); setMembers([]); }}
+                  onRename={(id, label) => setMembers((prev) => prev.map((item) => item.id === id ? { ...item, label } : item))}
+                  onMove={moveMember} onRemove={(id) => { setCharacterPortraitAsset(null); setMembers((prev) => prev.filter((item) => item.id !== id)); }} />
+                <TeamMergeSettings outputTemplate={outputTemplate} onChange={setOutputTemplate} warnings={mergedResult.warnings} disabled={members.length === 0} />
               </div>
 
               <div className="space-y-6 min-w-0">
-                <div>
-                  <h2 className="text-center text-xl font-bold text-gray-800 mb-4">合并结果预览</h2>
+                <TeamResultPreview>
 
                   {mergedTemplate === 'magical-girl' ? (
                     <MagicalGirlCard
@@ -706,7 +588,7 @@ export function CharacterPartyPage() {
                       portraitAsset={characterPortraitAsset}
                     />
                   )}
-                </div>
+                </TeamResultPreview>
 
                 <div className="card !max-w-none">
                   <div className="text-center">
@@ -759,12 +641,7 @@ export function CharacterPartyPage() {
                         warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
                       />
                     )}
-                    <details className="mt-4 rounded-xl border border-gray-200 bg-white/70 p-3 text-left">
-                      <summary className="cursor-pointer text-sm font-semibold text-gray-700">查看合并后的 JSON（预览不含原生签名）</summary>
-                      <pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-gray-900 p-3 text-xs text-gray-100">
-                        {JSON.stringify(mergedData, null, 2)}
-                      </pre>
-                    </details>
+                    <TeamResultJson data={mergedData} />
                   </div>
                 </div>
 
@@ -781,6 +658,7 @@ export function CharacterPartyPage() {
                     <div className="mt-3">
                       {tachiePrompt.trim() ? (
                         <CharacterPortraitAssetPanel
+                          ownerKey={mergedData}
                           prompt={tachiePrompt}
                           onPortraitAssetChange={setCharacterPortraitAsset}
                         />
@@ -811,25 +689,17 @@ export function CharacterPartyPage() {
         selectedCardIds={selectedDatabaseCardIds}
       />
 
-      {showImageModal && savedImageUrl ? (
-        <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4" onClick={() => setShowImageModal(false)}>
-          <div className="bg-white rounded-lg max-w-lg w-full max-h-[80vh] overflow-auto relative" onClick={(e) => e.stopPropagation()}>
-            <div className="sticky top-0 z-10 bg-white/95 backdrop-blur flex justify-end p-2">
-              <button
-                onClick={() => setShowImageModal(false)}
-                aria-label="关闭"
-                className="text-3xl leading-none text-gray-600 hover:text-gray-900"
-              >
-                ×
-              </button>
-            </div>
-            <div className="px-4 pb-4">
-              <p className="text-center text-sm text-gray-600 mb-2">📱 长按图片保存到相册</p>
-              <img src={savedImageUrl} alt="角色卡片" className="w-full h-auto rounded-lg" />
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <ImagePreviewModal
+        isOpen={showImageModal}
+        imageUrl={savedImageUrl}
+        onClose={() => setShowImageModal(false)}
+        imageAlt="角色卡片"
+        imageWidth="full"
+        hint="📱 长按图片保存到相册"
+        closeOnBackdrop={true}
+        closeButtonAriaLabel="关闭"
+        deferToOtherModals
+      />
     </>
   );
 }

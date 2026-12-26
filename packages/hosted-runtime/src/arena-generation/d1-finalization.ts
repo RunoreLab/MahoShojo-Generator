@@ -1,10 +1,12 @@
+import { hasArenaWebPackageMeta, hasArenaWebPackageReport } from '@mahoshojo/ai-core/arena-generation';
 import type {
   ArenaGenerationRejectedTerminalRecorder,
+  ArenaGenerationNoProviderCancellationRecorder,
   ArenaGenerationRejectedTerminalRecordInput,
   ArenaGenerationTerminalRecord,
   ArenaGenerationTerminalStore,
 } from '@mahoshojo/hosted-api/arena-generation/service';
-import { ARENA_OUTPUT_NOT_ARCHIVED_WARNING } from '@mahoshojo/hosted-api/arena-generation/service';
+import { ARENA_OUTPUT_NOT_ARCHIVED_WARNING, isRoomGenerationAdmission, roomGenerationLegacyPayloadHash } from '@mahoshojo/hosted-api/arena-generation/service';
 import { extractArenaMultiplayerParticipation, type ArenaMultiplayerParticipation } from '@mahoshojo/contracts/arena-room';
 import { persistArenaGenerationParticipants } from './participants';
 import type {
@@ -22,6 +24,7 @@ import { isWebArenaOutputContract } from './output-contract';
 import { canArchivePartialOutput, completionDiagnostics } from './completion';
 import { normalizeUsage } from '../node-runtime/usage';
 import type { NodeDataD1Client } from '../node-runtime/data-ports';
+import { parseArenaRatingEntityBinding } from './rating-entity-binding';
 
 const OUTPUT_KIND = 'battle_report_generation_output';
 const LOCAL_RECONCILIATION_MAX_BYTES = 64 * 1_024;
@@ -218,6 +221,76 @@ VALUES (?, ?, ?, ?, 'failed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   },
 });
 
+/** Terminal-only cancellation writer. The caller must hold the trusted Room
+ * fence and prove either never-bound ownership or an atomic reserved cancel. */
+export const createNodeArenaNoProviderCancellationRecorder = (
+  options: Pick<NodeArenaGenerationPersistenceOptions, 'getD1Client' | 'now'>,
+): ArenaGenerationNoProviderCancellationRecorder => Object.freeze<ArenaGenerationNoProviderCancellationRecorder>({
+  async record(input) {
+    const client = options.getD1Client();
+    if (!client) return { kind: 'unavailable' };
+    const admission = input.admission;
+    if (!isRoomGenerationAdmission(admission)) return { kind: 'conflict' };
+    let payloadHash: string;
+    try { payloadHash = roomGenerationLegacyPayloadHash(admission); } catch { return { kind: 'conflict' }; }
+    const acceptedHashes = new Set([payloadHash, ...(input.acceptedPayloadHashes ?? [])]);
+    if ([...acceptedHashes].some((hash) => !/^[a-f0-9]{64}$/u.test(hash))) return { kind: 'conflict' };
+    const ownerHash = await sha256(`pvp-room:${admission.roomId}`);
+    const endedAt = (options.now ?? (() => new Date()))();
+    const extraJson = JSON.stringify({
+      generationRequestId: admission.generationRequestId,
+      generationOwnerHash: ownerHash,
+      generationPayloadHash: payloadHash,
+      generationTerminalStatus: 'cancelled',
+      finalizationCompleted: true,
+      errorCode: 'USER_CANCELLED',
+      resultRef: null,
+      cancelledBeforeProvider: 'room-generation-no-provider-cancel-v1',
+    });
+    const reconcile = async (): Promise<Awaited<ReturnType<ArenaGenerationNoProviderCancellationRecorder['record']>>> => {
+      try {
+        const result = await client.prepare(`
+SELECT id, status, extra_json
+FROM battle_report_generations
+WHERE id = ?
+LIMIT 1
+        `.trim()).bind(admission.generationId).all({ retry: 'safe-read' });
+        const row = result.results[0];
+        if (!row) return { kind: 'unknown' };
+        const extra = parseExtra(row.extra_json);
+        if (row.id !== admission.generationId || !extra || extra.generationOwnerHash !== ownerHash
+          || extra.generationRequestId !== admission.generationRequestId
+          || typeof extra.generationPayloadHash !== 'string' || !acceptedHashes.has(extra.generationPayloadHash)) return { kind: 'conflict' };
+        if (extra.finalizationCompleted !== true) return { kind: 'pending' };
+        const terminal = logicalTerminalStatus(row, extra);
+        if (!terminal) return { kind: 'pending' };
+        return terminal === 'cancelled' && row.status === 'aborted'
+          && extra.cancelledBeforeProvider === 'room-generation-no-provider-cancel-v1'
+          && extra.errorCode === 'USER_CANCELLED'
+          ? { kind: 'recorded' } : { kind: 'already-terminal' };
+      } catch { return { kind: 'unknown' }; }
+    };
+    try {
+      const inserted = await client.prepare(`
+INSERT OR IGNORE INTO battle_report_generations (
+  id, started_at, ended_at, duration_ms, status, generation_mode, endpoint,
+  mode, user_id, pvp_room_id, pvp_match_id, pvp_round_id, output_chars, output_bytes,
+  extra_json, created_at, updated_at
+)
+VALUES (?, ?, ?, ?, 'aborted', 'stream', 'api/arena/generate-stream', ?, NULL, ?, ?, 'attempt-1', 0, 0, ?, ?, ?)
+      `.trim()).bind(
+        admission.generationId, admission.startedAt, endedAt.toISOString(),
+        Math.max(0, endedAt.getTime() - Date.parse(admission.startedAt)), admission.mode,
+        admission.roomId, admission.generationId, extraJson, endedAt.toISOString(), endedAt.toISOString(),
+      ).run({ retry: 'none' });
+      if (inserted.success && (numberOf(inserted.meta.changes) ?? 0) > 0) return { kind: 'recorded' };
+    } catch {
+      // The write may have committed. Its exact identity is the only retry proof.
+    }
+    return reconcile();
+  },
+});
+
 const streamReport = (metadata: Record<string, unknown>): Record<string, unknown> | null => {
   const streamMeta = recordOf(metadata.streamMeta);
   return recordOf(streamMeta?.meta)?.report as Record<string, unknown> | null
@@ -380,6 +453,7 @@ const buildExtraJson = async (
     indexes.push(combatant.sortIndex);
     impactRosterQueues.set(key, indexes);
   }
+  const reportOnly = Boolean(input.metadata.webPackageRef) && !hasArenaWebPackageMeta(input.metadata.streamMeta);
   const reconciliationCandidate = {
     report: {
       headline: boundedString(report?.headline, 300) ?? (isWebArenaOutputContract(input.metadata.outputContract) ? null : headlineFromMarkdown(input.markdown)) ?? '',
@@ -424,16 +498,21 @@ const buildExtraJson = async (
       title: boundedString(scenario?.title, 300) ?? boundedString(scenario?.name, 300),
       isNative: serverContext?.scenarioNative === true,
     },
-    writeArenaHistory: input.payload.writeArenaHistory === true,
-    writeCurrentState: input.payload.writeCurrentState === true,
+    writeArenaHistory: !reportOnly && input.payload.writeArenaHistory === true,
+    writeCurrentState: !reportOnly && input.payload.writeCurrentState === true,
   };
-  const localCardReconciliation = jsonBytes(reconciliationCandidate) <= LOCAL_RECONCILIATION_MAX_BYTES
+  const localCardReconciliation = reportOnly
+    ? { available: false, reason: 'metadata_unavailable' }
+    : jsonBytes(reconciliationCandidate) <= LOCAL_RECONCILIATION_MAX_BYTES
     ? reconciliationCandidate
     : {
       available: false,
       reason: 'manifest_budget_exceeded',
     };
   const authority = {
+    // Server-owned admission evidence stays bounded and survives compact fallback.
+    ratingEntityBinding: parseArenaRatingEntityBinding(serverContext?.ratingEntityBinding),
+    arenaFreeRankingEnabled: !reportOnly && input.payload.arenaFreeRankingEnabled === true,
     arenaMultiplayer: extractArenaMultiplayerParticipation(input.payload.multiplayerGenerationSnapshot, input.actorKey),
     generationRequestId: boundedString(input.generationRequestId, 128),
     generationOwnerHash: await sha256(input.actorKey),
@@ -441,6 +520,8 @@ const buildExtraJson = async (
     generationTerminalStatus: input.status,
     finalizationCompleted: false,
     completion: completionDiagnostics(input.telemetry),
+    ...(input.errorCode === 'AI_OUTPUT_TRUNCATED' && input.metadata.metadataTruncated === true
+      ? { metadataTruncated: true } : {}),
     usageDetails: normalizeUsage(input.telemetry.usage),
     partialOutput: canArchivePartialOutput(input) && Boolean(input.markdown.trim()),
     resultRef: boundedString(input.resultRef, 512),
@@ -449,8 +530,7 @@ const buildExtraJson = async (
   };
   const candidate = {
     ...authority,
-    arenaStrictPolicy: seasonAuthorityAvailable ? '1+3:v1' : null,
-    arenaFreeRankingEnabled: input.payload.arenaFreeRankingEnabled === true,
+    arenaStrictPolicy: seasonAuthorityAvailable && serverContext?.strictRandomMatch === true ? 'random:v1' : 'free:v1',
     seasonId: seasonAuthorityAvailable ? boundedString(season?.seasonId, 128) : null,
     seasonMode: seasonAuthorityAvailable && boundedString(season?.mode, 64) !== 'classic'
       ? boundedString(season?.mode, 64)
@@ -828,6 +908,7 @@ const materializeStoredTerminal = async (input: {
         cachedTokens: input.row.cached_tokens,
       }),
     },
+    ...(extra.metadataTruncated === true && markdown.trim() ? { metadataTruncated: true } : {}),
     errorCode: stableErrorCodeOf(extra.finalizationFailureCode)
       ?? stableErrorCodeOf(extra.errorCode)
       ?? stableErrorCodeOf(extra.rejectionCode),
@@ -1219,7 +1300,7 @@ export const createNodeArenaGenerationTerminalStore = (
     actorKey: string;
   }) {
     const client = options.getD1Client();
-    if (!client) return { kind: 'not-found' as const };
+    if (!client) throw new Error('ARENA_D1_UNAVAILABLE');
     const row = await readStoredTerminalRow(client, input.generationId);
     if (!row) return { kind: 'not-found' as const };
     const extra = parseExtra(row.extra_json);
@@ -1294,7 +1375,9 @@ export const createNodeArenaGenerationTerminalStore = (
           extra,
           createdAt: input.updatedAt,
         });
-        if (status === 'completed') {
+        const packageReportOnly = Boolean(parseBattleReportRenderSnapshotV1(extra.battleReportRenderSnapshotV1)?.webPackage)
+          && !hasArenaWebPackageReport({ headline: existing.headline, winner: existing.winner });
+        if (status === 'completed' && !packageReportOnly) {
           await options.settleRatings?.({
             generationId: input.generationId,
             idempotencyKey: buildArenaTerminalEffectIdempotencyKey(

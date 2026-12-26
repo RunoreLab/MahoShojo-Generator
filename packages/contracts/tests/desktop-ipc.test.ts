@@ -47,6 +47,7 @@ import {
   DesktopBeginWebPackageInstanceResponseSchema,
   DesktopOpenWebPackageInstanceRequestSchema,
   DesktopOpenWebPackageInstanceResponseSchema,
+  DesktopWebContentKindSchema,
   DesktopWebPackageInstanceErrorCodeSchema,
   DesktopWebPackageInstanceErrorSchema,
   DesktopWebPackageInstanceIdSchema,
@@ -504,6 +505,7 @@ describe('Desktop 本地库维护 IPC 契约（D2.2）', () => {
     expect(Object.keys(parsed).sort()).toEqual([
       'blobMetadataCount',
       'findings',
+      'imageAssetCount',
       'referencedBlobCount',
       'schemaVersion',
       'webPackageCount',
@@ -566,6 +568,8 @@ interface WebpkgFixture {
   webviewLabelExample: string;
   entryUrlExample: string;
   windowsEntryUrlExample: string;
+  contentKinds: string[];
+  defaultContentKind: string;
   commands: { begin: string; append: string; open: string };
   headers: { instanceId: string; resourcePath: string; resourceOffset: string };
   budgets: {
@@ -581,7 +585,7 @@ interface WebpkgFixture {
   errorCodes: string[];
   responseHeaders: {
     base: [string, string][];
-    htmlContentSecurityPolicy: string;
+    htmlSandboxDirective: string;
     charsetRules: { prefixes: string[]; exact: string[]; suffixes: string[] };
     contentTypeCases: { mediaType: string; contentType: string }[];
   };
@@ -644,6 +648,13 @@ describe('Desktop Web Package 受限 webview IPC 契约（D4b）', () => {
     expect(MAX_DESKTOP_WEBPKG_TITLE_LENGTH).toBe(webpkgFixture.budgets.maxTitleLength);
   });
 
+  it('固定内容类型与旧包默认值同 native fixture 对齐', () => {
+    expect(DesktopWebContentKindSchema.options).toEqual(webpkgFixture.contentKinds);
+    expect(webpkgFixture.defaultContentKind).toBe('web-package');
+    expect(DesktopWebContentKindSchema.parse(webpkgFixture.defaultContentKind)).toBe('web-package');
+    expect(webpkgFixture.responseHeaders.htmlSandboxDirective).toBe('sandbox allow-scripts');
+  });
+
   it('错误码集合与 native 侧一致且顺序稳定', () => {
     expect(DesktopWebPackageInstanceErrorCodeSchema.options).toEqual(webpkgFixture.errorCodes);
     expect(
@@ -703,6 +714,56 @@ describe('Desktop Web Package 受限 webview IPC 契约（D4b）', () => {
     ).toEqual(webpkgFixture.openResponseExample);
   });
 
+  it('旧 begin 请求保留省略 contentKind 的 wire 形状，由 native 采用包默认值', () => {
+    const parsed = DesktopBeginWebPackageInstanceRequestSchema.parse(webpkgFixture.beginRequestExample);
+    expect(parsed).toStrictEqual(webpkgFixture.beginRequestExample);
+    expect(parsed).not.toHaveProperty('contentKind');
+    expect(parsed.contentKind).toBeUndefined();
+  });
+
+  it('begin 显式接受两种固定内容类型，拒绝未知类型和 null', () => {
+    const example = DesktopBeginWebPackageInstanceRequestSchema.parse(webpkgFixture.beginRequestExample);
+    for (const contentKind of webpkgFixture.contentKinds) {
+      expect(DesktopBeginWebPackageInstanceRequestSchema.parse({ ...example, contentKind }))
+        .toStrictEqual({ ...example, contentKind });
+    }
+    for (const contentKind of ['', 'native', 'FREE-HTML', 'web-package ', null, 1, {}, []]) {
+      expect(
+        DesktopBeginWebPackageInstanceRequestSchema.safeParse({ ...example, contentKind }).success,
+        JSON.stringify(contentKind),
+      ).toBe(false);
+    }
+  });
+
+  it('begin 与 open 均拒绝自定义 CSP、URL 和联网策略字段', () => {
+    const example = DesktopBeginWebPackageInstanceRequestSchema.parse(webpkgFixture.beginRequestExample);
+    for (const override of [
+      { csp: 'default-src *' },
+      { contentSecurityPolicy: 'default-src *' },
+      { url: 'https://example.com' },
+      { networkPolicy: 'unrestricted' },
+      { allowNetwork: true },
+    ]) {
+      expect(
+        DesktopBeginWebPackageInstanceRequestSchema.safeParse({ ...example, ...override }).success,
+        JSON.stringify(override),
+      ).toBe(false);
+      expect(
+        DesktopOpenWebPackageInstanceRequestSchema.safeParse({ ...webpkgFixture.openRequestExample, ...override }).success,
+        JSON.stringify(override),
+      ).toBe(false);
+    }
+  });
+
+  it('open 不能覆写 begin 时冻结的内容类型，包括合法枚举值', () => {
+    for (const contentKind of [...webpkgFixture.contentKinds, 'native', null]) {
+      expect(
+        DesktopOpenWebPackageInstanceRequestSchema.safeParse({ ...webpkgFixture.openRequestExample, contentKind }).success,
+        JSON.stringify(contentKind),
+      ).toBe(false);
+    }
+  });
+
   it('begin 请求拒绝未声明 entry、非 html entry、重复路径与越界字节表', () => {
     const example = webpkgFixture.beginRequestExample as {
       entry: string; title: string; files: { path: string; mediaType: string; byteLength: number }[];
@@ -757,5 +818,177 @@ describe('Desktop Web Package 受限 webview IPC 契约（D4b）', () => {
     expect(DesktopWebPackageInstanceWebviewLabelSchema.safeParse('wpk-7').success).toBe(false);
     expect(DesktopWebPackageInstanceIdSchema.safeParse('wpk-0').success).toBe(false);
     expect(DesktopWebPackageInstanceIdSchema.safeParse('wpk-99999999999999999').success).toBe(false);
+  });
+});
+
+
+describe('公开库持久缓存命令（D5.1-K1）', () => {
+  it('策略推送只接受三个已登记字段与合法域', () => {
+    const { DesktopPublicCachePolicySchema } = desktopIpc;
+    expect(DesktopPublicCachePolicySchema.safeParse({
+      captureEnabled: true,
+      maxBytes: 268435456,
+      whenFull: 'pause',
+    }).success).toBe(true);
+    expect(DesktopPublicCachePolicySchema.safeParse({
+      captureEnabled: false,
+      maxBytes: 'unlimited',
+      whenFull: 'evict-least-recently-used',
+    }).success).toBe(true);
+
+    // 0 / 负数 / 非整数 / 未知字符串都不是「无限」——按非法推送拒绝。
+    for (const maxBytes of [0, -1, 1.5, '512MiB', 'Infinite', null]) {
+      expect(DesktopPublicCachePolicySchema.safeParse({
+        captureEnabled: true,
+        maxBytes,
+        whenFull: 'pause',
+      }).success, JSON.stringify(maxBytes)).toBe(false);
+    }
+    expect(DesktopPublicCachePolicySchema.safeParse({
+      captureEnabled: true,
+      maxBytes: 268435456,
+      whenFull: 'evict',
+    }).success).toBe(false);
+    expect(DesktopPublicCachePolicySchema.safeParse({
+      captureEnabled: true,
+      maxBytes: 268435456,
+      whenFull: 'pause',
+      origin: 'https://evil.example.com',
+    }).success).toBe(false);
+  });
+
+  it('统计与清理结果的 envelope 形状', () => {
+    const {
+      DesktopPublicCacheStatsSchema,
+      DesktopPublicCacheClearResultSchema,
+      DesktopPublicCacheErrorSchema,
+    } = desktopIpc;
+    const policy = { captureEnabled: true, maxBytes: 268435456, whenFull: 'pause' };
+    for (const status of ['empty', 'ready', 'unavailable', 'unsupported-schema']) {
+      expect(DesktopPublicCacheStatsSchema.safeParse({
+        status,
+        path: '/data/public-read-cache.sqlite',
+        usageBytes: 1024,
+        entryCount: 3,
+        summaryCount: 2,
+        bodyCount: 1,
+        withdrawnCount: 0,
+        appliedPolicy: policy,
+      }).success, status).toBe(true);
+    }
+    expect(DesktopPublicCacheStatsSchema.safeParse({
+      status: 'corrupt',
+      path: '/data/public-read-cache.sqlite',
+      usageBytes: 0,
+      entryCount: 0,
+      summaryCount: 0,
+      bodyCount: 0,
+      withdrawnCount: 0,
+      appliedPolicy: policy,
+    }).success).toBe(false);
+    expect(DesktopPublicCacheClearResultSchema.safeParse({
+      removedEntries: 5,
+      freedBytes: 9999,
+    }).success).toBe(true);
+    expect(DesktopPublicCacheClearResultSchema.safeParse({
+      removedEntries: 5,
+      freedBytes: 9999,
+      path: 'C:/anywhere',
+    }).success).toBe(false);
+    expect(DesktopPublicCacheErrorSchema.safeParse({
+      code: 'storage-unavailable',
+      message: 'cache db open failed',
+    }).success).toBe(true);
+    expect(DesktopPublicCacheErrorSchema.safeParse({
+      code: 'config-conflict',
+      message: 'not a cache error code',
+    }).success).toBe(false);
+  });
+});
+
+describe('公开库持久缓存读取命令（D5.1-K2）', () => {
+  it('摘要查询请求只接受已登记字段与合法域', () => {
+    const { DesktopPublicCacheQueryRequestSchema } = desktopIpc;
+    const base = { type: 'character', limit: 24, offset: 0, sortBy: 'likes' };
+    expect(DesktopPublicCacheQueryRequestSchema.safeParse(base).success).toBe(true);
+    expect(DesktopPublicCacheQueryRequestSchema.safeParse({
+      ...base,
+      search: '魔法',
+      tagIds: ['tag-1', 'tag-2'],
+      tagMatch: 'all',
+      author: 'user-a',
+      minLikes: '10',
+      maxUsage: '500',
+      roleType: 'magical-girl',
+      recommendedOnly: true,
+      nativeAllowedOnly: true,
+    }).success).toBe(true);
+
+    for (const bad of [
+      { type: 'weapon' },
+      { limit: 0 },
+      { limit: 101 },
+      { offset: -1 },
+      { sortBy: 'random' },
+      { tagMatch: 'some' },
+      { roleType: 'npc' },
+      { tagIds: [] },
+      { nativeOnly: true }, // 缓存投影没有 isNative，renderer 不得透传
+      { sql: 'DROP TABLE cards' },
+    ]) {
+      expect(
+        DesktopPublicCacheQueryRequestSchema.safeParse({ ...base, ...bad }).success,
+        JSON.stringify(bad),
+      ).toBe(false);
+    }
+  });
+
+  it('摘要查询结果与正文结果的 envelope 形状', () => {
+    const {
+      DesktopPublicCacheQueryResultSchema,
+      DesktopPublicCacheCardRequestSchema,
+      DesktopPublicCacheCardResultSchema,
+    } = desktopIpc;
+    expect(DesktopPublicCacheQueryResultSchema.safeParse({
+      status: 'ready',
+      entries: [{
+        card: { id: 'c1', name: 'x', is_public: 1 },
+        hasBody: true,
+        lastSuccessAt: '2026-10-01T00:00:00Z',
+        summaryUpdatedAt: '2026-09-30T12:00:00Z',
+        bodyUpdatedAt: '2026-09-30T12:00:00Z',
+      }],
+      total: 5,
+      bodyCount: 3,
+    }).success).toBe(true);
+    expect(DesktopPublicCacheQueryResultSchema.safeParse({
+      status: 'empty', entries: [], total: 0, bodyCount: 0,
+    }).success).toBe(true);
+    expect(DesktopPublicCacheQueryResultSchema.safeParse({
+      status: 'ready', entries: 'not-array', total: 0, bodyCount: 0,
+    }).success).toBe(false);
+    // card 投影是记录对象，不允许裸字符串/数组混入正文面。
+    expect(DesktopPublicCacheQueryResultSchema.safeParse({
+      status: 'ready',
+      entries: [{ card: 'raw-json-string', hasBody: false, lastSuccessAt: null, summaryUpdatedAt: null, bodyUpdatedAt: null }],
+      total: 1, bodyCount: 0,
+    }).success).toBe(false);
+
+    expect(DesktopPublicCacheCardRequestSchema.safeParse({ cardId: 'abc' }).success).toBe(true);
+    expect(DesktopPublicCacheCardRequestSchema.safeParse({ cardId: '' }).success).toBe(false);
+    expect(DesktopPublicCacheCardRequestSchema.safeParse({ cardId: 'a', path: '/tmp/x' }).success).toBe(false);
+
+    for (const availability of ['full', 'summary-only', 'absent', 'withdrawn']) {
+      expect(DesktopPublicCacheCardResultSchema.safeParse({
+        status: 'ready',
+        availability,
+        entry: availability === 'full'
+          ? { card: { id: 'c1', data: '{}' }, bodyUpdatedAt: null, lastSuccessAt: '2026-10-01T00:00:00Z' }
+          : null,
+      }).success, availability).toBe(true);
+    }
+    expect(DesktopPublicCacheCardResultSchema.safeParse({
+      status: 'ready', availability: 'gone', entry: null,
+    }).success).toBe(false);
   });
 });

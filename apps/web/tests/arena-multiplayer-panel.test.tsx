@@ -1,5 +1,6 @@
 import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { RoomGenerationResult } from '@mahoshojo/ui-web/arena-room';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -17,6 +18,10 @@ const readyState: ArenaRoomControllerState = {
   unknownOperation: null,
   proposalOperation: null,
   proposalResultUnknown: false,
+  configPublishPending: false,
+  configPublishResultUnknown: false,
+  managementOperation: null,
+  managementResultUnknown: false,
   generation: {
     mirror: null,
     phase: 'idle',
@@ -27,11 +32,28 @@ const readyState: ArenaRoomControllerState = {
     gap: null,
     finalAuthoritative: false,
     generationRecordId: null,
+    result: null,
     errorCode: null,
     pendingRequestId: null,
     startResultUnknown: false,
   },
 };
+
+it('Web current-generation adapter delegates the result shell and retry to the shared view', () => {
+  const onRetryRecovery = vi.fn();
+  const resultRef = React.createRef<HTMLElement>();
+  const state: ArenaRoomControllerState = {
+    ...readyState,
+    generation: { ...readyState.generation, phase: 'completed', markdown: '# 预览', generationRecordId: 'record-1' },
+  };
+  const element = ArenaRoomGenerationResult({ state, onRetryRecovery, resultRef });
+  expect(element.type).toBe(RoomGenerationResult);
+  expect(element.props.generation).toBe(state.generation);
+  expect(element.props.onRetry).toBe(onRetryRecovery);
+  expect(element.props.resultRef).toBe(resultRef);
+  expect(element.props.report.props.report).toMatchObject({ content: '# 预览', webReady: false, isStreaming: false });
+  expect(onRetryRecovery).not.toHaveBeenCalled();
+});
 
 const session = {
   protocolVersion: 1 as const,
@@ -52,6 +74,7 @@ const session = {
     controlSeq: 0,
     sharedConfig: {
       battleMode: 'classic' as const,
+      reportFormat: 'markdown' as const,
       combatants: [{
         key: 'host-local:character:1',
         displayName: '角色',
@@ -264,7 +287,7 @@ describe('Arena multiplayer panel accessibility/permissions', () => {
     expect(memberHtml).not.toContain('个待处理');
   });
 
-  it('显示多人生成预览，并明确区分权威终态与结果未知', () => {
+  it('等待多人战报展示加载完成，并明确区分权威终态与结果未知', async () => {
     const completedState: ArenaRoomControllerState = {
       ...readyState,
       phase: 'connected',
@@ -291,14 +314,23 @@ describe('Arena multiplayer panel accessibility/permissions', () => {
         },
       },
     };
-    const completed = renderToStaticMarkup(
+    const preview = renderToStaticMarkup(<ArenaRoomGenerationResult state={completedState} />);
+    expect(preview).toContain('正在加载战报卡片');
+    expect(preview).toContain('最终战报');
+    expect(preview).toContain('导出正文');
+
+    // 静态渲染不会等待 Suspense；完整战报断言必须等真实的按需展示模块就绪。
+    const completedStream = await renderToReadableStream(
       <ArenaRoomGenerationResult state={completedState} />,
     );
+    await completedStream.allReady;
+    const completed = await new Response(completedStream).text();
     expect(completed).toContain('房间战报');
     expect(completed).toContain('战报已完成');
     expect(completed).toContain('data-arena-battle-result-presentation="v1"');
     expect(completed).toContain('最终战报');
     expect(completed).toContain('房间记者');
+    expect(completed).not.toContain('正在加载战报卡片');
     expect(completed).toContain('战后角色变化');
     expect(completed).not.toContain('重做角色更新');
     expect(completed).not.toContain('应用手动修改');
@@ -443,4 +475,19 @@ describe('Arena multiplayer panel accessibility/permissions', () => {
     expect(joinUnknown).toContain('不会重复加入');
     expect(joinUnknown).toContain('重新确认加入结果');
   });
+});
+
+it.each(['missing-session', 'member', 'revoked-host'] as const)('%s 的配置跟踪入口独立于 session/host Drawer', (scope) => {
+  const trackingSession = scope === 'missing-session' ? null : { ...session, self: { ...session.self,
+    role: scope === 'member' ? 'member' as const : 'host' as const,
+    membershipState: scope === 'revoked-host' ? 'revoked' as const : 'active' as const } };
+  const html = render({ ...readyState, session: trackingSession, configPublishResultUnknown: true,
+    configTracking: { id: 'original-scope', phase: 'unknown', target: null, observation: 'scope-changed', checking: false } },
+  { hostConfigContent: <div aria-label="配置发布跟踪">保留原配置跟踪控件</div> });
+  expect(html).toContain('data-arena-config-tracking-independent="true"');
+  expect(html).toContain('保留原配置跟踪控件');
+  const cleared = render({ ...readyState, session: trackingSession, configTracking: null },
+    { hostConfigContent: <div aria-label="配置发布跟踪">保留原配置跟踪控件</div> });
+  expect(cleared).not.toContain('data-arena-config-tracking-independent');
+  expect(cleared).not.toContain('保留原配置跟踪控件');
 });

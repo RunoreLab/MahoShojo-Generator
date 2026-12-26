@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ArenaRoomSessionResponse } from '@mahoshojo/contracts/arena-room';
+import * as authIdentity from '@/lib/auth-identity';
 
 import {
   ArenaRoomClientError,
@@ -252,6 +254,7 @@ const createHarness = (overrides: HarnessOverrides = {}) => {
   const scheduledDelays: number[] = [];
   const controller = createArenaRoomController({
     client,
+    identity: { epoch: 0, isCurrent: () => true },
     createSocket: vi.fn((url, protocol) => {
       expect(url).toMatch(/^wss:\/\/room\.test\/ws\?ticket=ticket-/u);
       expect(protocol).toEqual(['mahoshojo.arena-room.presence.v1', 'mahoshojo.arena-room.v1']);
@@ -1019,7 +1022,7 @@ describe('Arena Room browser controller', () => {
     expect(synced?.snapshot.proposals).toEqual([]);
   });
 
-  it('Proposal 结果未知时冻结重复 mutation，等待 WSS/snapshot 对账', async () => {
+  it('Proposal 在途冻结重复 mutation，精确 WSS 先于 unknown 也能确认进入房间', async () => {
     const { client, controller, sockets } = createHarness();
     const memberSession = {
       ...session,
@@ -1080,38 +1083,23 @@ describe('Arena Room browser controller', () => {
       type: 'proposal.submitted',
       payload: { proposal },
     }));
+    await controller.submitProposal(intent);
     rejectMutation(new ArenaRoomClientError(
       'ROOM_RESULT_UNKNOWN',
       503,
       '请求可能已提交，请先确认房间状态，不要重复提交',
     ));
     await mutation;
-    await controller.submitProposal(intent);
 
     expect(client.submitProposal).toHaveBeenCalledOnce();
     expect(controller.getSnapshot()).toMatchObject({
       phase: 'connected',
       proposalOperation: null,
-      proposalResultUnknown: true,
-      notice: '请求可能已提交，请先确认房间状态，不要重复提交',
+      proposalResultUnknown: false,
+      notice: '已确认提案进入房间',
     });
     expect(sockets[0]!.close).not.toHaveBeenCalled();
 
-    vi.mocked(client.getSession).mockResolvedValueOnce({
-      ...memberSession,
-      snapshot: {
-        ...memberSession.snapshot,
-        controlSeq: 1,
-        proposals: [proposal],
-      },
-    });
-    controller.reconnect();
-    await vi.waitFor(() => expect(client.getSession).toHaveBeenCalledWith('room-1'));
-    await vi.waitFor(() => expect(controller.getSnapshot()).toMatchObject({
-      proposalResultUnknown: false,
-      session: { snapshot: { controlSeq: 1, proposals: [{ proposalId: 'proposal-stable' }] } },
-    }));
-    expect(client.issueTicket).toHaveBeenCalledTimes(2);
   });
 
   it('config publish 重做 host/epoch/revision fence，并拒绝 stale intent', async () => {
@@ -1184,7 +1172,9 @@ describe('Arena Room browser controller', () => {
     });
 
     resolvePublish(published);
-    await Promise.all([first, concurrent]);
+    const [confirmed, blocked] = await Promise.all([first, concurrent]);
+    expect(confirmed).toEqual({ kind: 'confirmed', session: published });
+    expect(blocked).toMatchObject({ kind: 'rejected' });
     expect(controller.getSnapshot()).toMatchObject({
       configPublishPending: false,
       configPublishResultUnknown: false,
@@ -1194,7 +1184,7 @@ describe('Arena Room browser controller', () => {
     });
   });
 
-  it.each(['http', 'event', 'snapshot', 'reconnect'] as const)('latest publish 通过 %s 确认正常升级后的意图', async (transport) => {
+  it.each(['http', 'event', 'snapshot', 'reconnect'] as const)('latest publish 的 %s 只由原 HTTP 回执确认，其余路径只观察目标', async (transport) => {
     const { client, controller, sockets } = createHarness();
     const config = (versionToken: string) => ({
       ...sharedConfig,
@@ -1217,10 +1207,10 @@ describe('Arena Room browser controller', () => {
     } else if (transport === 'reconnect') {
       vi.mocked(client.getSession).mockResolvedValueOnce(published);
       controller.reconnect();
-      await vi.waitFor(() => expect(controller.getSnapshot().configPublishResultUnknown).toBe(false));
+      await vi.waitFor(() => expect(controller.getSnapshot().session?.snapshot.revision).toBe(1));
     }
     expect(controller.getSnapshot()).toMatchObject({
-      configPublishPending: false, configPublishResultUnknown: false, error: null,
+      configPublishPending: false, configPublishResultUnknown: transport !== 'http', error: null,
       session: { snapshot: { revision: 1, sharedConfig: config('v2') } },
     });
   });
@@ -1271,13 +1261,13 @@ describe('Arena Room browser controller', () => {
       payload: { revision: 1, sharedConfig: desired },
     }));
     expect(controller.getSnapshot()).toMatchObject({
-      configPublishResultUnknown: false,
-      notice: '房间配置已更新',
+      configPublishResultUnknown: true,
+      configTracking: { phase: 'unknown', observation: 'target-matches' },
       session: { snapshot: { revision: 1, sharedConfig: desired } },
     });
   });
 
-  it('幂等 config publish 响应丢失且无事件时主动拉取权威 session 解锁', async () => {
+  it('幂等 config publish 响应丢失且无事件时只读核对保留 unknown', async () => {
     const { client, controller, sockets } = createHarness();
     vi.mocked(client.publishConfig).mockRejectedValueOnce(new ArenaRoomClientError(
       'ROOM_RESULT_UNKNOWN',
@@ -1303,7 +1293,7 @@ describe('Arena Room browser controller', () => {
     await vi.waitFor(() => expect(client.getSession).toHaveBeenCalledWith('room-1'));
     await vi.waitFor(() => expect(controller.getSnapshot()).toMatchObject({
       configPublishPending: false,
-      configPublishResultUnknown: false,
+      configPublishResultUnknown: true,
       session: { roomEpoch: 'epoch-1', snapshot: { revision: 0, sharedConfig } },
     }));
     expect(client.issueTicket).toHaveBeenCalledTimes(2);
@@ -1339,6 +1329,279 @@ describe('Arena Room browser controller', () => {
 
       expect(controller.getSnapshot().session?.snapshot.revision ?? 0).toBe(0);
     }
+  });
+
+  describe('Proposal unknown 只读核对', () => {
+    const proposal = {
+      proposalVersion: 1 as const, proposalId: 'proposal-observed', roomId: 'room-1',
+      authorUserId: 'user-member', baseRevision: 0, status: 'submitted' as const,
+      changes: [{ changeId: 'guidance-1', type: 'setUserGuidance' as const,
+        value: '成员建议', expectedBase: { kind: 'value' as const, value: '' } }],
+      createdAt: '2026-08-28T00:01:00.000Z',
+    };
+    const member = { userId: 'user-member', role: 'member' as const,
+      displayName: '成员', membershipState: 'active' as const };
+    const memberSession = { ...session, self: member,
+      snapshot: { ...snapshot, members: [...snapshot.members, member] } };
+    const intent = { proposalId: proposal.proposalId, expectedRoomEpoch: 'epoch-1',
+      baseRevision: 0, changes: proposal.changes };
+    const unknown = () => new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '结果未知');
+    const event = (type: string, payload: unknown, controlSeq = 1, roomEpoch = 'epoch-1') => JSON.stringify({
+      protocolVersion: 1, roomId: 'room-1', roomEpoch, controlSeq,
+      timestamp: '2026-08-28T00:02:00.000Z', type, payload,
+    });
+    const submitUnknown = async () => {
+      const h = createHarness();
+      vi.mocked(h.client.join).mockResolvedValueOnce(memberSession);
+      vi.mocked(h.client.submitProposal).mockRejectedValueOnce(unknown());
+      await h.controller.join('room-1', '成员'); h.sockets[0]!.open();
+      await h.controller.submitProposal(structuredClone(intent));
+      return h;
+    };
+
+    it.each(['snapshot', 'GET'])('%s 缺少目标提案不能解锁重复提交', async (source) => {
+      const h = await submitUnknown();
+      if (source === 'snapshot') h.sockets[0]!.message(event('room.snapshot', memberSession.snapshot, 0));
+      else {
+        vi.mocked(h.client.getSession).mockResolvedValueOnce(memberSession);
+        h.controller.reconnect();
+        await vi.waitFor(() => expect(h.client.issueTicket).toHaveBeenCalledTimes(2));
+      }
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+      await h.controller.submitProposal(intent);
+      expect(h.client.submitProposal).toHaveBeenCalledOnce();
+    });
+
+    it.each(['author', 'baseRevision', 'changes'])('同 ID 的 %s 不符不能认领 submit', async (field) => {
+      const h = await submitUnknown();
+      const different = structuredClone(proposal);
+      if (field === 'author') different.authorUserId = 'other-author';
+      if (field === 'baseRevision') different.baseRevision = 1;
+      if (field === 'changes') different.changes[0]!.value = '不同内容';
+      h.sockets[0]!.message(event('proposal.submitted', { proposal: different }));
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+      h.sockets[0]!.message(event('proposal.resolved', { proposalId: proposal.proposalId, status: 'accepted' }, 2));
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+    });
+
+    it('只有同 ID terminal、没有完整原提案关联时保留 unknown', async () => {
+      const h = await submitUnknown();
+      h.sockets[0]!.message(event('proposal.resolved', { proposalId: proposal.proposalId, status: 'withdrawn' }));
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+    });
+
+    it('旧 epoch 的目标不能被新 epoch 同 ID snapshot 认领', async () => {
+      const h = await submitUnknown();
+      h.sockets[0]!.message(event('room.snapshot', {
+        ...memberSession.snapshot, roomEpoch: 'epoch-2', proposals: [proposal],
+      }, 0, 'epoch-2'));
+      expect(h.controller.getSnapshot().session?.roomEpoch).toBe('epoch-2');
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+    });
+
+    it.each(['snapshot', 'GET'])('%s 精确原意图可以确认 submit', async (source) => {
+      const h = await submitUnknown();
+      const authority = { ...memberSession, snapshot: { ...memberSession.snapshot, proposals: [proposal] } };
+      if (source === 'snapshot') h.sockets[0]!.message(event('room.snapshot', authority.snapshot, 0));
+      else {
+        vi.mocked(h.client.getSession).mockResolvedValueOnce(authority);
+        h.controller.reconnect();
+        await vi.waitFor(() => expect(h.client.issueTicket).toHaveBeenCalledTimes(2));
+      }
+      h.sockets.at(-1)!.open();
+      expect(h.controller.getSnapshot()).toMatchObject({ proposalResultUnknown: false, proposalTracking: null,
+        proposalOutcome: '已确认提案进入房间' });
+      expect(h.client.submitProposal).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      ['reject', 'rejected', '提案已拒绝'],
+      ['reject', 'accepted', '实际裁决结果与本次操作不同'],
+      ['accept-selected', 'accepted', '提案已全量接受'],
+      ['accept-selected', 'partially_accepted', '具体裁决范围无法核对'],
+    ] as const)('%s 的可信 terminal %s 结束等待并呈现真实结果', async (resolution, status, notice) => {
+      const h = createHarness();
+      vi.mocked(h.client.create).mockResolvedValueOnce({ ...session, snapshot: { ...snapshot, proposals: [proposal] } });
+      vi.mocked(h.client.resolveProposal).mockRejectedValueOnce(unknown());
+      await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+      h.sockets[0]!.open();
+      await h.controller.resolveProposal(proposal.proposalId, { expectedRoomEpoch: 'epoch-1', resolution,
+        ...(resolution === 'accept-selected' ? { selectedChangeIds: ['guidance-1'] } : {}) });
+      h.sockets[0]!.message(event('proposal.resolved', { proposalId: proposal.proposalId, status }));
+      expect(h.controller.getSnapshot()).toMatchObject({ proposalResultUnknown: false, proposalTracking: null });
+      expect(h.controller.getSnapshot().notice).toContain(notice);
+      expect(h.client.resolveProposal).toHaveBeenCalledOnce();
+    });
+
+    it('GET 确认提交后再收到 terminal 不持续声称仍在等待处理', async () => {
+      const h = await submitUnknown();
+      vi.mocked(h.client.getSession).mockResolvedValueOnce({ ...memberSession,
+        snapshot: { ...memberSession.snapshot, proposals: [proposal] } });
+      h.controller.reconnect();
+      await vi.waitFor(() => expect(h.client.issueTicket).toHaveBeenCalledTimes(2));
+      h.sockets[1]!.open();
+      h.sockets[1]!.message(event('proposal.resolved', { proposalId: proposal.proposalId, status: 'rejected' }));
+      expect(h.controller.getSnapshot()).toMatchObject({
+        proposalOutcome: '已确认提案进入房间', notice: '提案已拒绝', proposalResultUnknown: false,
+      });
+      expect(h.controller.getSnapshot().proposalOutcome).not.toContain('等待');
+      expect(h.controller.getSnapshot().session?.snapshot.proposals).toEqual([]);
+    });
+
+    it('GET terminal 的真实结局在 socket open 后仍保留，换 epoch 清除', async () => {
+      const h = createHarness();
+      vi.mocked(h.client.join).mockResolvedValueOnce({ ...memberSession, snapshot: { ...memberSession.snapshot, proposals: [proposal] } });
+      vi.mocked(h.client.withdrawProposal).mockRejectedValueOnce(unknown());
+      await h.controller.join('room-1', '成员'); h.sockets[0]!.open();
+      await h.controller.withdrawProposal(proposal.proposalId);
+      vi.mocked(h.client.getSession).mockResolvedValueOnce({ ...memberSession,
+        snapshot: { ...memberSession.snapshot, proposals: [{ ...proposal, status: 'rejected' }] } });
+      h.controller.reconnect();
+      await vi.waitFor(() => expect(h.client.issueTicket).toHaveBeenCalledTimes(2));
+      h.sockets[1]!.open();
+      expect(h.controller.getSnapshot()).toMatchObject({ proposalResultUnknown: false, proposalOutcome: '提案已拒绝' });
+      h.sockets[1]!.message(event('room.snapshot', { ...memberSession.snapshot, roomEpoch: 'epoch-2' }, 0, 'epoch-2'));
+      expect(h.controller.getSnapshot().proposalOutcome).toBeNull();
+    });
+
+    it('全选 frozen 身份收到异体 updated 后不能再用 ID-only terminal 认领', async () => {
+      const h = createHarness();
+      vi.mocked(h.client.create).mockResolvedValueOnce({ ...session, snapshot: { ...snapshot, proposals: [proposal] } });
+      vi.mocked(h.client.resolveProposal).mockRejectedValueOnce(unknown());
+      await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+      h.sockets[0]!.open();
+      await h.controller.resolveProposal(proposal.proposalId, { expectedRoomEpoch: 'epoch-1', resolution: 'reject' });
+      h.sockets[0]!.message(event('proposal.updated', { proposal: { ...proposal, baseRevision: 1 } }));
+      h.sockets[0]!.message(event('proposal.resolved', { proposalId: proposal.proposalId, status: 'rejected' }, 2));
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+    });
+
+    it('已关联 terminal 先于 POST unknown 也结束等待', async () => {
+      const h = createHarness();
+      vi.mocked(h.client.join).mockResolvedValueOnce({ ...memberSession, snapshot: { ...memberSession.snapshot, proposals: [proposal] } });
+      let reject!: (error: unknown) => void;
+      vi.mocked(h.client.withdrawProposal).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+      await h.controller.join('room-1', '成员'); h.sockets[0]!.open();
+      const pending = h.controller.withdrawProposal(proposal.proposalId);
+      h.sockets[0]!.message(event('proposal.resolved', { proposalId: proposal.proposalId, status: 'withdrawn' }));
+      reject(unknown()); await pending;
+      expect(h.controller.getSnapshot()).toMatchObject({ proposalResultUnknown: false, proposalTracking: null });
+      expect(h.controller.getSnapshot().notice).toContain('撤回');
+    });
+
+    it('显式结束不重发、不取消，fresh GET 前继续冻结新写', async () => {
+      const h = await submitUnknown();
+      const id = h.controller.getSnapshot().proposalTracking!.id;
+      h.controller.endProposalTracking('stale-tracking-id');
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+      h.controller.endProposalTracking(id);
+      expect(h.controller.getSnapshot()).toMatchObject({ proposalResultUnknown: false,
+        proposalTracking: { id, phase: 'ended-needs-read' } });
+      await h.controller.submitProposal(intent);
+      expect(h.client.submitProposal).toHaveBeenCalledOnce();
+      expect(h.client.getSession).not.toHaveBeenCalled();
+      expect(h.client.withdrawProposal).not.toHaveBeenCalled();
+      vi.mocked(h.client.getSession).mockResolvedValueOnce(memberSession);
+      h.controller.reconnect();
+      await vi.waitFor(() => expect(h.controller.getSnapshot().proposalTracking).toBeNull());
+      await h.controller.submitProposal(intent);
+      expect(h.client.submitProposal).toHaveBeenCalledTimes(2);
+    });
+
+    it('结束跟踪之前发出的 GET 不满足结束后 fresh read 围栏', async () => {
+      const h = await submitUnknown();
+      let complete!: (value: ArenaRoomSessionResponse) => void;
+      vi.mocked(h.client.getSession).mockImplementationOnce(() => new Promise((resolve) => { complete = resolve; }));
+      h.controller.reconnect();
+      h.controller.endProposalTracking(h.controller.getSnapshot().proposalTracking!.id);
+      complete(memberSession);
+      await vi.waitFor(() => expect(h.client.issueTicket).toHaveBeenCalledTimes(2));
+      expect(h.controller.getSnapshot().proposalTracking?.phase).toBe('ended-needs-read');
+      await h.controller.submitProposal(intent);
+      expect(h.client.submitProposal).toHaveBeenCalledOnce();
+    });
+
+    it('请求中的 epoch 与当前房间不符时不派发也不制造 unknown', async () => {
+      const h = createHarness();
+      vi.mocked(h.client.join).mockResolvedValueOnce(memberSession);
+      await h.controller.join('room-1', '成员');
+      await h.controller.submitProposal({ ...intent, expectedRoomEpoch: 'old-epoch' });
+      expect(h.client.submitProposal).not.toHaveBeenCalled();
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(false);
+      expect(h.controller.getSnapshot().error).toContain('房间会话已变化');
+    });
+
+    it('凭据换代后的旧结果不能复活 unknown 或影响新控制器', async () => {
+      let current = true;
+      const h = createHarness({ identity: { epoch: 1, isCurrent: () => current } });
+      vi.mocked(h.client.join).mockResolvedValueOnce(memberSession);
+      let reject!: (error: unknown) => void;
+      vi.mocked(h.client.submitProposal).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+      await h.controller.join('room-1', '成员');
+      const pending = h.controller.submitProposal(intent);
+      current = false;
+      const newer = await submitUnknown();
+      reject(unknown()); await pending;
+      expect(h.controller.getSnapshot()).toMatchObject({ phase: 'unauthenticated', proposalResultUnknown: false });
+      expect(newer.controller.getSnapshot().proposalResultUnknown).toBe(true);
+    });
+
+    it('提交参数深冻结；调用方改写原对象不能改变核对意图或发送体', async () => {
+      const h = createHarness();
+      vi.mocked(h.client.join).mockResolvedValueOnce(memberSession);
+      let reject!: (error: unknown) => void;
+      vi.mocked(h.client.submitProposal).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+      await h.controller.join('room-1', '成员'); h.sockets[0]!.open();
+      const input = structuredClone(intent);
+      const pending = h.controller.submitProposal(input);
+      input.changes[0]!.value = '后来修改';
+      reject(unknown()); await pending;
+      expect(vi.mocked(h.client.submitProposal).mock.calls[0]![1].changes[0]).toEqual(proposal.changes[0]);
+      h.sockets[0]!.message(event('proposal.submitted', { proposal }));
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(false);
+    });
+
+    it('旧 epoch 请求的 finally 不能释放显式重新读取后新请求的 busy', async () => {
+      const h = createHarness();
+      vi.mocked(h.client.join).mockResolvedValueOnce(memberSession);
+      let rejectOld!: (error: unknown) => void;
+      let rejectNew!: (error: unknown) => void;
+      vi.mocked(h.client.submitProposal)
+        .mockImplementationOnce(() => new Promise((_, fail) => { rejectOld = fail; }))
+        .mockImplementationOnce(() => new Promise((_, fail) => { rejectNew = fail; }));
+      await h.controller.join('room-1', '成员'); h.sockets[0]!.open();
+      const old = h.controller.submitProposal(intent);
+      const next = { ...memberSession, roomEpoch: 'epoch-2', snapshot: { ...memberSession.snapshot, roomEpoch: 'epoch-2' } };
+      h.sockets[0]!.message(event('room.snapshot', next.snapshot, 0, 'epoch-2'));
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+      h.controller.endProposalTracking(h.controller.getSnapshot().proposalTracking!.id);
+      vi.mocked(h.client.getSession).mockResolvedValueOnce(next);
+      h.controller.reconnect();
+      await vi.waitFor(() => expect(h.controller.getSnapshot().proposalTracking).toBeNull());
+      const newIntent = { ...intent, expectedRoomEpoch: 'epoch-2' };
+      const newer = h.controller.submitProposal(newIntent);
+      rejectOld(unknown()); await old;
+      expect(h.controller.getSnapshot().proposalOperation).toBe('submit');
+      await h.controller.submitProposal(newIntent);
+      expect(h.client.submitProposal).toHaveBeenCalledTimes(2);
+      rejectNew(unknown()); await newer;
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+    });
+
+    it('withdraw 仍 pending 时 GET 不解除防重发', async () => {
+      const h = createHarness();
+      const pending = { ...memberSession, snapshot: { ...memberSession.snapshot, proposals: [proposal] } };
+      vi.mocked(h.client.join).mockResolvedValueOnce(pending);
+      vi.mocked(h.client.withdrawProposal).mockRejectedValueOnce(unknown());
+      await h.controller.join('room-1', '成员'); h.sockets[0]!.open();
+      await h.controller.withdrawProposal(proposal.proposalId);
+      vi.mocked(h.client.getSession).mockResolvedValueOnce(pending);
+      h.controller.reconnect();
+      await vi.waitFor(() => expect(h.client.issueTicket).toHaveBeenCalledTimes(2));
+      expect(h.controller.getSnapshot().proposalResultUnknown).toBe(true);
+      await h.controller.withdrawProposal(proposal.proposalId);
+      expect(h.client.withdrawProposal).toHaveBeenCalledOnce();
+    });
   });
 
   it('Proposal unknown 只由同一 proposal 的权威事件解锁', async () => {
@@ -1423,6 +1686,8 @@ describe('Arena Room browser controller', () => {
     expect(submit.controller.getSnapshot().proposalResultUnknown).toBe(false);
 
     const resolve = createHarness();
+    vi.mocked(resolve.client.create).mockResolvedValueOnce({ ...session, snapshot: { ...snapshot,
+      proposals: [proposal('proposal-resolve-target')] } });
     vi.mocked(resolve.client.resolveProposal).mockRejectedValueOnce(unknown());
     await resolve.controller.create({
       displayName: '房主',
@@ -1441,7 +1706,8 @@ describe('Arena Room browser controller', () => {
     expect(resolve.controller.getSnapshot().proposalResultUnknown).toBe(false);
 
     const withdraw = createHarness();
-    vi.mocked(withdraw.client.join).mockResolvedValueOnce(memberSession);
+    vi.mocked(withdraw.client.join).mockResolvedValueOnce({ ...memberSession, snapshot: { ...memberSession.snapshot,
+      proposals: [proposal('proposal-withdraw-target')] } });
     vi.mocked(withdraw.client.withdrawProposal).mockRejectedValueOnce(unknown());
     await withdraw.controller.join('room-1', '成员');
     withdraw.sockets[0]!.open();
@@ -1883,9 +2149,9 @@ describe('Arena Room browser controller', () => {
     });
     await vi.waitFor(() => expect(controller.getSnapshot().generation).toMatchObject({
       phase: 'running',
-      markdown: '权威全文',
+      markdown: '权威全文继续跳号',
       authoritativeMarkdown: '权威全文',
-      storyCursor: { generationId: 'generation-1', chunkSeq: 3 },
+      storyCursor: { generationId: 'generation-1', chunkSeq: 4 },
       gap: null,
     }));
   });
@@ -1929,6 +2195,433 @@ describe('Arena Room browser controller', () => {
       markdown: '已生成基线',
       storyCursor: { generationId: 'generation-1', chunkSeq: 1 },
     }));
+  });
+
+  const sendStory = (socket: FakeSocket, chunkSeq: number, delta: string,
+    scope: { generationId?: string; roomEpoch?: string } = {}) => socket.message(JSON.stringify({
+    protocolVersion: 1, type: 'story.delta', roomId: 'room-1',
+    roomEpoch: scope.roomEpoch ?? 'epoch-1', generationId: scope.generationId ?? 'generation-1',
+    chunkSeq, timestamp: '2026-08-28T00:02:00.000Z', payload: { delta },
+  }));
+
+  const delayedBaseline = async () => {
+    const h = createHarness({ recoveryDelayMs: () => 0 });
+    type View = Awaited<ReturnType<ArenaRoomClient['getGenerationView']>>;
+    const reads: Array<(view: View) => void> = [];
+    const rejects: Array<(error: unknown) => void> = [];
+    vi.mocked(h.client.getGenerationView).mockImplementation(() => new Promise((resolve, reject) => {
+      reads.push(resolve); rejects.push(reject);
+    }));
+    await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+    h.sockets[0]!.open();
+    sendGenerationControlEvent(h.sockets[0]!, 'generation.started', 1);
+    return { ...h, reads, rejects, socket: h.sockets[0]! };
+  };
+
+  it('首字前 GET 延迟时保留所有按序在途分片，不制造新的 gap', async () => {
+    const h = await delayedBaseline();
+    sendStory(h.socket, 0, 'A'); sendStory(h.socket, 1, 'B');
+    expect(h.controller.getSnapshot().generation).toMatchObject({ phase: 'resyncing', markdown: '' });
+    h.reads.shift()!({ ...generationView, markdown: '', nextChunkSeq: 0 });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'running', markdown: 'AB', authoritativeMarkdown: '', gap: null,
+      storyCursor: { generationId: 'generation-1', chunkSeq: 1 },
+    }));
+    sendStory(h.socket, 2, 'C');
+    expect(h.controller.getSnapshot().generation.markdown).toBe('ABC');
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(1);
+    expect(h.client.startGeneration).not.toHaveBeenCalled();
+    h.controller.dispose();
+  });
+
+  it('GET 基线覆盖在途前缀后只拼接未覆盖后缀，重复帧不重复追加', async () => {
+    const h = await delayedBaseline();
+    sendStory(h.socket, 0, 'A'); sendStory(h.socket, 1, 'B');
+    sendStory(h.socket, 2, 'C'); sendStory(h.socket, 2, 'C');
+    h.reads.shift()!({ ...generationView, markdown: 'AB', nextChunkSeq: 2 });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'running', markdown: 'ABC', authoritativeMarkdown: 'AB', gap: null,
+      storyCursor: { generationId: 'generation-1', chunkSeq: 2 },
+    }));
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it('真实缺口沿用 safe GET 退避并从覆盖缺口的新基线接回后缀', async () => {
+    const h = await delayedBaseline();
+    sendStory(h.socket, 0, 'A'); sendStory(h.socket, 2, 'C');
+    h.reads.shift()!({ ...generationView, markdown: '', nextChunkSeq: 0 });
+    await vi.waitFor(() => expect(h.queued).toHaveLength(1));
+    expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'resyncing', markdown: 'A', gap: { expectedChunkSeq: 1, receivedChunkSeq: 2 },
+    });
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(1);
+    await h.runNextTimer(); sendStory(h.socket, 3, 'D');
+    h.reads.shift()!({ ...generationView, markdown: 'AB', nextChunkSeq: 2 });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'running', markdown: 'ABCD', gap: null,
+      storyCursor: { generationId: 'generation-1', chunkSeq: 3 },
+    }));
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(2);
+    expect(h.client.startGeneration).not.toHaveBeenCalled();
+    h.controller.dispose();
+  });
+
+  it('始终过旧的 GET 最多读取四次，不能形成无限快速恢复循环', async () => {
+    const h = await delayedBaseline(); sendStory(h.socket, 1, '缺少前缀');
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      h.reads.shift()!({ ...generationView, markdown: '', nextChunkSeq: 0 });
+      if (attempt < 4) {
+        await vi.waitFor(() => expect(h.queued).toHaveLength(1)); await h.runNextTimer();
+      }
+    }
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation.phase).toBe('unavailable'));
+    expect(h.queued).toHaveLength(0);
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(4);
+    expect(h.client.startGeneration).not.toHaveBeenCalled();
+    h.controller.dispose();
+  });
+
+  it.each(['gap', 'transport'] as const)('%s 耗尽后手动恢复保留已知分片或缺口', async (kind) => {
+    const h = await delayedBaseline();
+    sendStory(h.socket, kind === 'gap' ? 1 : 0, kind === 'gap' ? 'B' : 'A');
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      const resolve = h.reads.shift()!;
+      const reject = h.rejects.shift()!;
+      if (kind === 'gap') resolve({ ...generationView, markdown: '', nextChunkSeq: 0 });
+      else reject(new ArenaRoomClientError('ROOM_UNAVAILABLE', 503, '暂不可用'));
+      if (attempt < 4) {
+        await vi.waitFor(() => expect(h.queued).toHaveLength(1)); await h.runNextTimer();
+      }
+    }
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation.phase).toBe('unavailable'));
+    const manual = h.controller.retryGenerationRecovery();
+    h.reads.shift()!({ ...generationView, markdown: '', nextChunkSeq: 0 });
+    if (kind === 'gap') {
+      await vi.waitFor(() => expect(h.queued).toHaveLength(1));
+      expect(h.controller.getSnapshot().generation.gap).toMatchObject({ expectedChunkSeq: 0, receivedChunkSeq: 1 });
+      await h.runNextTimer();
+      h.reads.shift()!({ ...generationView, markdown: 'A', nextChunkSeq: 1 });
+    }
+    await manual;
+    expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'running', gap: null, markdown: kind === 'gap' ? 'AB' : 'A',
+    });
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(kind === 'gap' ? 6 : 5);
+    expect(h.client.startGeneration).not.toHaveBeenCalled();
+    h.controller.dispose();
+  });
+
+  it('缓存溢出时保持缺口直到新基线覆盖丢失高水位', async () => {
+    const h = await delayedBaseline();
+    for (let seq = 0; seq <= 128; seq += 1) sendStory(h.socket, seq, 'A');
+    h.reads.shift()!({ ...generationView, markdown: '', nextChunkSeq: 0 });
+    await vi.waitFor(() => expect(h.queued).toHaveLength(1));
+    expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'resyncing', markdown: '', gap: { expectedChunkSeq: 0, receivedChunkSeq: 128 },
+    });
+    await h.runNextTimer();
+    h.reads.shift()!({ ...generationView, markdown: 'A'.repeat(129), nextChunkSeq: 129 });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation.phase).toBe('running'));
+    sendStory(h.socket, 129, 'B');
+    expect(h.controller.getSnapshot().generation.markdown).toBe('A'.repeat(129) + 'B');
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(2);
+    h.controller.dispose();
+  });
+
+  it('权威终态直接覆盖缓存 preview，终态后迟到分片无效', async () => {
+    const h = await delayedBaseline(); sendStory(h.socket, 0, '临时正文');
+    h.reads.shift()!({
+      ...generationView, generation: { ...generationMirror, state: 'completed' },
+      status: 'completed', markdown: '最终正文', nextChunkSeq: 0, finalAuthoritative: true,
+      generationRecordId: 'generation-1', result: generationResult,
+    });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'completed', markdown: '最终正文', finalAuthoritative: true, storyCursor: null,
+    }));
+    sendStory(h.socket, 1, '迟到分片');
+    expect(h.controller.getSnapshot().generation.markdown).toBe('最终正文');
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it('新 generation 隔离旧缓存与迟到 GET', async () => {
+    const h = await delayedBaseline(); sendStory(h.socket, 0, '旧正文');
+    sendGenerationControlEvent(h.socket, 'generation.started', 2, {
+      generationRequestId: 'request-22222222', generationId: 'generation-2',
+    });
+    sendStory(h.socket, 0, '新正文', { generationId: 'generation-2' });
+    h.reads.shift()!({ ...generationView, markdown: '旧基线', nextChunkSeq: 0 });
+    h.reads.shift()!({ ...generationView,
+      generation: { ...generationMirror, generationRequestId: 'request-22222222', generationId: 'generation-2' },
+      markdown: '', nextChunkSeq: 0,
+    });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'running', markdown: '新正文', mirror: { generationId: 'generation-2' },
+      storyCursor: { generationId: 'generation-2', chunkSeq: 0 },
+    }));
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(2);
+    h.controller.dispose();
+  });
+
+  it('同 generation 的新 snapshot 围栏保留等待补读时收到的新分片', async () => {
+    const h = await delayedBaseline(); sendStory(h.socket, 0, '旧分片');
+    h.socket.message(JSON.stringify({
+      protocolVersion: 1, type: 'room.snapshot', roomId: 'room-1', roomEpoch: 'epoch-1',
+      controlSeq: 2, timestamp: '2026-08-28T00:02:00.000Z',
+      payload: { ...snapshot, controlSeq: 2, activeGeneration: generationMirror },
+    }));
+    sendStory(h.socket, 0, '新分片');
+    h.reads.shift()!({ ...generationView, markdown: '过期基线', nextChunkSeq: 0 });
+    await vi.waitFor(() => expect(h.client.getGenerationView).toHaveBeenCalledTimes(2));
+    h.reads.shift()!({ ...generationView, markdown: '', nextChunkSeq: 0 });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'running', markdown: '新分片', storyCursor: { generationId: 'generation-1', chunkSeq: 0 },
+    }));
+    h.controller.dispose();
+  });
+
+  it.each(['epoch', 'attempt'] as const)('新 %s 的 snapshot 不继承旧缓冲与旧 GET', async (change) => {
+    const h = await delayedBaseline(); sendStory(h.socket, 0, '旧缓冲');
+    const roomEpoch = change === 'epoch' ? 'epoch-2' : 'epoch-1';
+    const generation = { ...generationMirror, attempt: change === 'attempt' ? 2 : 1 };
+    h.socket.message(JSON.stringify({
+      protocolVersion: 1, type: 'room.snapshot', roomId: 'room-1', roomEpoch,
+      controlSeq: 2, timestamp: '2026-08-28T00:02:00.000Z',
+      payload: { ...snapshot, roomEpoch, controlSeq: 2, activeGeneration: generation },
+    }));
+    sendStory(h.socket, 0, '新缓冲', { roomEpoch });
+    if (change === 'epoch') sendStory(h.socket, 1, '旧 epoch 迟到帧');
+    h.reads.shift()!({ ...generationView, markdown: '旧 GET', nextChunkSeq: 0 });
+    h.reads.shift()!({ ...generationView, roomEpoch, generation, markdown: '', nextChunkSeq: 0 });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'running', markdown: '新缓冲', mirror: { attempt: generation.attempt },
+      storyCursor: { generationId: 'generation-1', chunkSeq: 0 }, gap: null,
+    }));
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(2);
+    h.controller.dispose();
+  });
+
+  it.each(['access', 'membership'] as const)('%s 失效清空缓冲，迟到 GET 不再恢复旧正文', async (cause) => {
+    const h = await delayedBaseline(); sendStory(h.socket, 0, '私有旧正文');
+    if (cause === 'access') h.controller.setAccess({ enabled: true, authenticated: false });
+    else h.socket.closed(1008, 'membership-revoked');
+    h.reads.shift()!({ ...generationView, markdown: '迟到旧 GET', nextChunkSeq: 0 });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().session).toBeNull());
+    expect(h.controller.getSnapshot().generation.markdown).toBe('');
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it.each([false, true])('start POST 晚回包保留同一生成已收到正文，GET 已完成=%s', async (getFinished) => {
+    const h = createHarness();
+    type View = Awaited<ReturnType<ArenaRoomClient['getGenerationView']>>;
+    let resolveStart!: (view: View) => void;
+    let resolveGet!: (view: View) => void;
+    vi.mocked(h.client.startGeneration).mockImplementation(() => new Promise((resolve) => { resolveStart = resolve; }));
+    vi.mocked(h.client.getGenerationView).mockImplementation(() => new Promise((resolve) => { resolveGet = resolve; }));
+    await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+    h.sockets[0]!.open();
+    const start = h.controller.startGeneration(generationStartRequest);
+    sendGenerationControlEvent(h.sockets[0]!, 'generation.started', 1);
+    sendStory(h.sockets[0]!, 0, 'A'); sendStory(h.sockets[0]!, 1, 'B');
+    if (getFinished) {
+      resolveGet({ ...generationView, markdown: '', nextChunkSeq: 0 });
+      await vi.waitFor(() => expect(h.controller.getSnapshot().generation.phase).toBe('running'));
+    }
+    resolveStart({ ...generationView, markdown: '', nextChunkSeq: 0 });
+    await start;
+    if (!getFinished) resolveGet({ ...generationView, markdown: '旧 GET', nextChunkSeq: 0 });
+    sendStory(h.sockets[0]!, 2, 'C');
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation).toMatchObject({
+      phase: 'running', markdown: 'ABC', gap: null,
+      storyCursor: { generationId: 'generation-1', chunkSeq: 2 },
+    }));
+    expect(h.client.startGeneration).toHaveBeenCalledTimes(1);
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it('rejects a confirmation captured for an earlier target instead of cancelling the replacement', async () => {
+    const h = createHarness();
+    await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+    h.sockets[0]!.open(); sendGenerationControlEvent(h.sockets[0]!, 'generation.started', 1);
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation.phase).toBe('running'));
+    const session = h.controller.getSnapshot().session!;
+    const target = { roomId: session.roomId, roomEpoch: session.roomEpoch, selfUserId: session.self.userId, generationId: generationMirror.generationId, attempt: generationMirror.attempt };
+    await h.controller.cancelGeneration({ ...target, generationId: 'earlier-generation' });
+    await h.controller.cancelGeneration({ ...target, attempt: target.attempt + 1 });
+    expect(h.client.cancelGeneration).not.toHaveBeenCalled();
+    await h.controller.cancelGeneration(target); expect(h.client.cancelGeneration).toHaveBeenCalledOnce(); h.controller.dispose();
+  });
+  it.each(['reserved', 'running', 'finalizing'] as const)(
+    '晚到的 %s start POST 不能将已观察终态改回活跃态', async (status) => {
+      const h = createHarness();
+      type View = Awaited<ReturnType<ArenaRoomClient['getGenerationView']>>;
+      let resolveStart!: (view: View) => void;
+      vi.mocked(h.client.startGeneration).mockImplementation(() => new Promise((resolve) => { resolveStart = resolve; }));
+      vi.mocked(h.client.getGenerationView).mockImplementation(() => new Promise(() => {}));
+      await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+      h.sockets[0]!.open();
+      const start = h.controller.startGeneration(generationStartRequest);
+      sendGenerationControlEvent(h.sockets[0]!, 'generation.completed', 1, { generationRecordId: 'generation-1' });
+      resolveStart({ ...generationView, status,
+        generation: { ...generationMirror, state: status === 'reserved' ? 'starting' : 'running' }, markdown: '' });
+      await start;
+      expect(h.controller.getSnapshot().generation).toMatchObject({
+        mirror: { state: 'completed' }, status: 'completed', phase: 'resyncing', finalAuthoritative: false,
+      });
+      expect(h.client.startGeneration).toHaveBeenCalledTimes(1);
+      h.controller.dispose();
+    },
+  );
+
+  it('reserved start POST 晚于 running 事件时保留在途 GET 和缓存', async () => {
+    const h = createHarness();
+    type View = Awaited<ReturnType<ArenaRoomClient['getGenerationView']>>;
+    let resolveStart!: (view: View) => void;
+    let resolveGet!: (view: View) => void;
+    vi.mocked(h.client.startGeneration).mockImplementation(() => new Promise((resolve) => { resolveStart = resolve; }));
+    vi.mocked(h.client.getGenerationView).mockImplementation(() => new Promise((resolve) => { resolveGet = resolve; }));
+    await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+    h.sockets[0]!.open();
+    const start = h.controller.startGeneration(generationStartRequest);
+    sendGenerationControlEvent(h.sockets[0]!, 'generation.started', 1);
+    sendStory(h.sockets[0]!, 0, 'A');
+    resolveStart({ ...generationView, generation: { ...generationMirror, state: 'starting' }, status: 'reserved', markdown: '' });
+    await start;
+    expect(h.controller.getSnapshot().generation.phase).toBe('resyncing');
+    resolveGet({ ...generationView, markdown: '', nextChunkSeq: 0 });
+    await vi.waitFor(() => expect(h.controller.getSnapshot().generation).toMatchObject({ phase: 'running', markdown: 'A' }));
+    sendStory(h.sockets[0]!, 1, 'B');
+    expect(h.controller.getSnapshot().generation.markdown).toBe('AB');
+    expect(h.client.startGeneration).toHaveBeenCalledTimes(1);
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it.each((['completed', 'failed', 'cancelled', 'producer_lost'] as const).flatMap((status) =>
+    [false, true].map((pending) => ({ status, pending }))))(
+    '合法 $status start POST 可在终态 GET 失败后收敛，pendingRequestId 保留=$pending', async ({ status, pending }) => {
+      const h = createHarness();
+      type View = Awaited<ReturnType<ArenaRoomClient['getGenerationView']>>;
+      let resolveStart!: (view: View) => void;
+      vi.mocked(h.client.startGeneration).mockImplementation(() => new Promise((resolve) => { resolveStart = resolve; }));
+      vi.mocked(h.client.getGenerationView).mockRejectedValue(new ArenaRoomClientError('ROOM_UNAVAILABLE', 503, '临时失败'));
+      await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+      h.sockets[0]!.open();
+      const start = h.controller.startGeneration(generationStartRequest);
+      const mirrorState = status === 'producer_lost' ? 'failed' : status;
+      if (pending) {
+        h.sockets[0]!.message(JSON.stringify({
+          protocolVersion: 1, type: 'room.snapshot', roomId: 'room-1', roomEpoch: 'epoch-1',
+          controlSeq: 1, timestamp: '2026-08-28T00:02:00.000Z',
+          payload: { ...snapshot, controlSeq: 1, activeGeneration: { ...generationMirror, state: mirrorState } },
+        }));
+      } else {
+        sendGenerationControlEvent(h.sockets[0]!, status === 'completed' ? 'generation.completed' : 'generation.failed', 1,
+          status === 'completed' ? { generationRecordId: 'generation-1' } : { errorCode: 'generation-failed' });
+      }
+      expect(h.controller.getSnapshot().generation.pendingRequestId).toBe(pending ? generationStartRequest.generationRequestId : null);
+      await vi.waitFor(() => expect(h.queued).toHaveLength(1));
+      resolveStart({ ...generationView, generation: { ...generationMirror, state: mirrorState }, status,
+        markdown: '终态权威正文', finalAuthoritative: status === 'completed',
+        ...(status === 'completed' ? { generationRecordId: 'generation-1', result: generationResult } : {}),
+      });
+      await start;
+      expect(h.controller.getSnapshot().generation).toMatchObject({
+        status, phase: mirrorState, markdown: '终态权威正文', authoritativeMarkdown: '终态权威正文',
+        finalAuthoritative: status === 'completed', pendingRequestId: null,
+      });
+      expect(h.queued).toHaveLength(0);
+      expect(h.client.startGeneration).toHaveBeenCalledTimes(1);
+      expect(h.client.getGenerationView).toHaveBeenCalledTimes(1);
+      h.controller.dispose();
+    },
+  );
+
+  it.each([false, true])('新请求 POST 仅在仍有 pending intent 时覆盖旧 generation，pending=%s', async (pending) => {
+    const h = createHarness();
+    type View = Awaited<ReturnType<ArenaRoomClient['getGenerationView']>>;
+    let resolveStart!: (view: View) => void;
+    vi.mocked(h.client.startGeneration).mockImplementation(() => new Promise((resolve) => { resolveStart = resolve; }));
+    vi.mocked(h.client.getGenerationView).mockImplementation(() => new Promise(() => {}));
+    await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+    h.sockets[0]!.open();
+    const other = { ...generationMirror, generationId: 'generation-other', generationRequestId: 'request-other000' };
+    if (pending) {
+      h.sockets[0]!.message(JSON.stringify({
+        protocolVersion: 1, type: 'room.snapshot', roomId: 'room-1', roomEpoch: 'epoch-1',
+        controlSeq: 1, timestamp: '2026-08-28T00:02:00.000Z',
+        payload: { ...snapshot, controlSeq: 1, activeGeneration: { ...other, state: 'completed' } },
+      }));
+    }
+    const start = h.controller.startGeneration(generationStartRequest);
+    if (!pending) sendGenerationControlEvent(h.sockets[0]!, 'generation.started', 1, {
+      generationId: other.generationId, generationRequestId: other.generationRequestId,
+    });
+    expect(h.controller.getSnapshot().generation.pendingRequestId).toBe(pending ? generationStartRequest.generationRequestId : null);
+    resolveStart({ ...generationView, generation: { ...generationMirror, state: 'completed' }, status: 'completed',
+      markdown: '本次权威正文', finalAuthoritative: true, generationRecordId: 'generation-1', result: generationResult });
+    await start;
+    expect(h.controller.getSnapshot().session?.snapshot.activeGeneration?.generationId).toBe(pending ? 'generation-1' : 'generation-other');
+    expect(h.controller.getSnapshot().generation.markdown).toBe(pending ? '本次权威正文' : '');
+    expect(h.client.startGeneration).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it.each(['reserved', 'running', 'finalizing'] as const)(
+    '终态 GET 已安装后迟到的 %s cancel HTTP 不得复活生成或重挂管理锁', async (status) => {
+      const h = createHarness();
+      type View = Awaited<ReturnType<ArenaRoomClient['getGenerationView']>>;
+      let resolveCancel!: (view: View) => void;
+      vi.mocked(h.client.cancelGeneration).mockImplementation(() => new Promise((resolve) => { resolveCancel = resolve; }));
+      await h.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+      h.sockets[0]!.open();
+      sendGenerationControlEvent(h.sockets[0]!, 'generation.started', 1);
+      await vi.waitFor(() => expect(h.controller.getSnapshot().generation.phase).toBe('running'));
+      const cancel = h.controller.cancelGeneration();
+      vi.mocked(h.client.getGenerationView).mockResolvedValue({
+        ...generationView, generation: { ...generationMirror, state: 'completed' }, status: 'completed',
+        markdown: '最终正文', finalAuthoritative: true, generationRecordId: 'generation-1', result: generationResult,
+      });
+      sendGenerationControlEvent(h.sockets[0]!, 'generation.completed', 2, { generationRecordId: 'generation-1' });
+      await vi.waitFor(() => expect(h.controller.getSnapshot().generation.phase).toBe('completed'));
+      resolveCancel({ ...generationView, status,
+        generation: { ...generationMirror, state: status === 'reserved' ? 'starting' : 'running' }, markdown: '' });
+      await cancel;
+      expect(h.controller.getSnapshot()).toMatchObject({
+        generation: { phase: 'completed', markdown: '最终正文', finalAuthoritative: true },
+        managementOperation: null, managementResultUnknown: false,
+      });
+      expect(h.client.cancelGeneration).toHaveBeenCalledTimes(1);
+      expect(h.client.startGeneration).not.toHaveBeenCalled();
+      h.controller.dispose();
+    },
+  );
+
+  it('cancel HTTP 已确认终态后迟到的 running GET 不得复活生成或暂存正文', async () => {
+    const h = await delayedBaseline(); sendStory(h.socket, 0, '待取消正文');
+    vi.mocked(h.client.cancelGeneration).mockResolvedValue({
+      ...generationView, generation: { ...generationMirror, state: 'cancelled' },
+      status: 'cancelled', markdown: '', nextChunkSeq: 0, finalAuthoritative: false,
+    });
+    await h.controller.cancelGeneration();
+    expect(h.controller.getSnapshot().generation.phase).toBe('cancelled');
+    h.reads.shift()!({ ...generationView, markdown: '迟到运行中正文', nextChunkSeq: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(h.controller.getSnapshot().generation).toMatchObject({ phase: 'cancelled', markdown: '' });
+    expect(h.client.cancelGeneration).toHaveBeenCalledTimes(1);
+    expect(h.client.getGenerationView).toHaveBeenCalledTimes(1);
+    h.controller.dispose();
+  });
+
+  it('dispose 后暂存分片与迟到基线均不再发布', async () => {
+    const h = await delayedBaseline(); sendStory(h.socket, 0, '待丢弃');
+    const observed = vi.fn(); h.controller.subscribe(observed); h.controller.dispose(); observed.mockClear();
+    h.reads.shift()!({ ...generationView, markdown: '迟到基线', nextChunkSeq: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(observed).not.toHaveBeenCalled();
   });
 
   it('generation GET 临时失败时只对 safe-read 有界重试，并在恢复后安装权威视图', async () => {
@@ -2719,9 +3412,10 @@ describe('Arena Room browser controller', () => {
       markdown: 'dispose 后不得写入',
     });
     await Promise.resolve();
-    expect(controller.getSnapshot().generation).toMatchObject({
-      mirror: { generationId: 'generation-2' },
-      markdown: '',
+    expect(controller.getSnapshot()).toMatchObject({
+      phase: 'closed',
+      session: null,
+      generation: { mirror: null, markdown: '' },
     });
   });
 
@@ -3855,5 +4549,569 @@ describe('Room controller ephemeral presence', () => {
     expect(controller.getSnapshot().session?.snapshot.members).toEqual(snapshot.members);
     expect(controller.getSnapshot().session?.snapshot.controlSeq).toBe(80);
     controller.dispose();
+  });
+});
+
+
+describe('房间配置发布拒绝与权威恢复', () => {
+  const openHostRoom = async () => {
+    const harness = createHarness();
+    await harness.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+    harness.sockets[0]!.open();
+    return harness;
+  };
+  const publishRequest = {
+    expectedRoomEpoch: 'epoch-1', expectedRevision: 0, expectedControlSeq: 0,
+    sharedConfig: { ...sharedConfig, userGuidance: '本地未发布草稿' },
+  };
+
+  it.each([
+    ['ROOM_CONFLICT', 409, '房间配置已发生变化'],
+    ['ROOM_REFERENCE_STALE', 409, '房间配置引用的数据卡已更新，请重新选择'],
+    ['ROOM_REFERENCE_DENIED', 403, '房间配置引用的数据卡当前不可读取'],
+  ])('明确返回 %s 拒绝，不把错误包装成未知结果或重放发布', async (code, status, message) => {
+    const { controller, client } = await openHostRoom();
+    const error = new ArenaRoomClientError(code, status, message);
+    vi.mocked(client.publishConfig).mockRejectedValueOnce(error);
+    expect(await controller.publishConfig(publishRequest)).toEqual({ kind: 'rejected', error });
+    expect(controller.getSnapshot()).toMatchObject({
+      error: message, configPublishPending: false, configPublishResultUnknown: false,
+      session: { snapshot: { revision: 0, sharedConfig } },
+    });
+    expect(client.publishConfig).toHaveBeenCalledOnce();
+    expect(client.getSession).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it('同配置发布保持 revision 时返回确认，而不是拒绝或未知', async () => {
+    const { controller } = await openHostRoom();
+    expect(await controller.publishConfig({ ...publishRequest, sharedConfig })).toEqual({ kind: 'confirmed', session });
+    expect(controller.getSnapshot().configPublishResultUnknown).toBe(false);
+    controller.dispose();
+  });
+
+  it('本地 controlSeq 已前进时拒绝旧请求，不发送可预知冲突的 POST', async () => {
+    const { controller, client, sockets } = await openHostRoom();
+    sockets[0]!.message(JSON.stringify({ protocolVersion: 1, roomId: 'room-1', roomEpoch: 'epoch-1',
+      controlSeq: 1, timestamp: '2026-10-11T15:00:00.000Z', type: 'room.snapshot', payload: { ...snapshot, controlSeq: 1 } }));
+    expect(await controller.publishConfig(publishRequest)).toMatchObject({ kind: 'rejected', error: { code: 'ROOM_CONFLICT' } });
+    expect(client.publishConfig).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+
+  it('完整发布响应收敛期间到达的控制事件，并推进复制游标', async () => {
+    const { controller, client, sockets, runNextTimer } = await openHostRoom();
+    let resolve!: (value: typeof session) => void;
+    vi.mocked(client.publishConfig).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const pending = controller.publishConfig(publishRequest);
+    const member = { userId: 'new-member', role: 'member' as const, displayName: '新成员', membershipState: 'active' as const };
+    sockets[0]!.message(JSON.stringify({ protocolVersion: 1, roomId: 'room-1', roomEpoch: 'epoch-1',
+      controlSeq: 1, timestamp: '2026-10-11T15:00:00.000Z', type: 'room.member.joined', payload: { member } }));
+    const authoritative = { ...session, snapshot: { ...snapshot, revision: 1, controlSeq: 2,
+      sharedConfig: publishRequest.sharedConfig, members: [...snapshot.members, member] } };
+    resolve(authoritative);
+    expect(await pending).toEqual({ kind: 'confirmed', session: authoritative });
+    controller.reconnect();
+    await runNextTimer();
+    expect(client.issueTicket).toHaveBeenLastCalledWith('room-1', expect.objectContaining({ reconnect: { control: { roomEpoch: 'epoch-1', controlSeq: 2 } } }));
+    controller.dispose();
+  });
+
+  it('读取并安装最新完整 session，随后发布由用户重新发起', async () => {
+    const { controller, client } = await openHostRoom();
+    const error = new ArenaRoomClientError('ROOM_CONFLICT', 409, '房间配置已发生变化');
+    vi.mocked(client.publishConfig).mockRejectedValueOnce(error);
+    await controller.publishConfig(publishRequest);
+    const authoritative = { ...session, snapshot: { ...snapshot, revision: 2, controlSeq: 4,
+      sharedConfig: { ...sharedConfig, userGuidance: '服务器最新配置' } } };
+    vi.mocked(client.getSession).mockResolvedValueOnce(authoritative);
+    expect(await controller.refreshSession()).toEqual(authoritative);
+    expect(controller.getSnapshot()).toMatchObject({ session: authoritative, error: null, configPublishResultUnknown: false });
+    expect(client.getSession).toHaveBeenCalledWith('room-1');
+    expect(client.publishConfig).toHaveBeenCalledOnce();
+    controller.dispose();
+  });
+
+  it('未知结果经只读 session 核对仍未知，不重放原发布请求', async () => {
+    const { controller, client } = await openHostRoom();
+    const error = new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '结果未知');
+    vi.mocked(client.publishConfig).mockRejectedValueOnce(error);
+    expect(await controller.publishConfig(publishRequest)).toEqual({ kind: 'unknown', error });
+    expect(controller.getSnapshot().configPublishResultUnknown).toBe(true);
+    await controller.refreshSession();
+    // GET 描述当前配置，不能裁定先前 POST 的结果。
+    expect(controller.getSnapshot()).toMatchObject({ configPublishResultUnknown: true, configPublishPending: false });
+    expect(client.publishConfig).toHaveBeenCalledOnce();
+    controller.dispose();
+  });
+
+  it('同 revision 的完整 session 刷新控制序号与成员，并以新游标恢复复制', async () => {
+    const { controller, client, runNextTimer } = await openHostRoom();
+    const member = { userId: 'new-member', role: 'member' as const, displayName: '新成员', membershipState: 'active' as const };
+    const authoritative = { ...session, snapshot: { ...snapshot, controlSeq: 4, members: [...snapshot.members, member] } };
+    vi.mocked(client.getSession).mockResolvedValueOnce(authoritative);
+    await controller.refreshSession();
+    expect(controller.getSnapshot().session).toEqual(authoritative);
+    controller.reconnect();
+    await runNextTimer();
+    expect(client.issueTicket).toHaveBeenLastCalledWith('room-1', expect.objectContaining({ reconnect: { control: { roomEpoch: 'epoch-1', controlSeq: 4 } } }));
+    controller.dispose();
+  });
+
+  it('读取在途时 WSS 已安装更新配置，较旧 GET 不回退状态', async () => {
+    const { controller, client, sockets } = await openHostRoom();
+    let resolve!: (value: typeof session) => void;
+    vi.mocked(client.getSession).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const pending = controller.refreshSession();
+    const newer = { ...snapshot, revision: 1, controlSeq: 2, sharedConfig: publishRequest.sharedConfig };
+    sockets[0]!.message(JSON.stringify({ protocolVersion: 1, roomId: 'room-1', roomEpoch: 'epoch-1',
+      controlSeq: 2, timestamp: '2026-10-11T15:00:00.000Z', type: 'room.snapshot', payload: newer }));
+    resolve(session);
+    expect((await pending).snapshot).toEqual(newer);
+    expect(controller.getSnapshot().session?.snapshot).toEqual(newer);
+    controller.dispose();
+  });
+
+  it.each(['room', 'self', 'membership', 'same-revision-config', 'crossed-cursors'] as const)('拒绝无效 refresh authority：%s', async (fault) => {
+    const { controller, client } = await openHostRoom();
+    const authoritative = {
+      ...session,
+      ...(fault === 'room' ? { roomId: 'different-room' } : {}),
+      self: { ...session.self, ...(fault === 'self' ? { userId: 'other-host' } : {}),
+        ...(fault === 'membership' ? { membershipState: 'revoked' as const } : {}) },
+      snapshot: { ...snapshot,
+        ...(fault === 'same-revision-config' ? { sharedConfig: publishRequest.sharedConfig } : {}),
+        ...(fault === 'crossed-cursors' ? { revision: 1, controlSeq: -1 } : {}) },
+    };
+    vi.mocked(client.getSession).mockResolvedValueOnce(authoritative);
+    await expect(controller.refreshSession()).rejects.toBeInstanceOf(ArenaRoomClientError);
+    expect(controller.getSnapshot().session).toEqual(session);
+    controller.dispose();
+  });
+
+  it('session 读取失败保留旧状态与发布未知标记', async () => {
+    const { controller, client } = await openHostRoom();
+    vi.mocked(client.publishConfig).mockRejectedValueOnce(new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '结果未知'));
+    await controller.publishConfig(publishRequest);
+    const error = new ArenaRoomClientError('ROOM_UNAVAILABLE', 503, '读取失败');
+    vi.mocked(client.getSession).mockRejectedValueOnce(error);
+    await expect(controller.refreshSession()).rejects.toBe(error);
+    expect(controller.getSnapshot()).toMatchObject({ configPublishResultUnknown: true, session });
+    controller.dispose();
+  });
+
+  it.each(['reset', 'dispose', 'access'] as const)('读取期间 %s 后不安装旧身份响应', async (action) => {
+    const { controller, client } = await openHostRoom();
+    let resolve!: (value: typeof session) => void;
+    vi.mocked(client.getSession).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const pending = controller.refreshSession();
+    const failure = expect(pending).rejects.toBeInstanceOf(ArenaRoomClientError);
+    if (action === 'access') controller.setAccess({ enabled: true, authenticated: false });
+    else controller[action]();
+    const before = controller.getSnapshot();
+    resolve({ ...session, snapshot: { ...snapshot, revision: 1, controlSeq: 1, sharedConfig: publishRequest.sharedConfig } });
+    await failure;
+    expect(controller.getSnapshot()).toEqual(before);
+    controller.dispose();
+  });
+
+  it('读取期间有新的配置发布，不以 GET 覆盖发布或清除其围栏', async () => {
+    const { controller, client } = await openHostRoom();
+    let resolve!: (value: typeof session) => void;
+    vi.mocked(client.getSession).mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+    const pending = controller.refreshSession();
+    const failure = expect(pending).rejects.toMatchObject({ code: 'ROOM_CONFLICT' });
+    const published = { ...session, snapshot: { ...snapshot, revision: 1, controlSeq: 1, sharedConfig: publishRequest.sharedConfig } };
+    vi.mocked(client.publishConfig).mockResolvedValueOnce(published);
+    await controller.publishConfig(publishRequest);
+    resolve(session);
+    await failure;
+    expect(controller.getSnapshot().session).toEqual(published);
+    controller.dispose();
+  });
+
+  it('refresh 接受服务器恢复的新 epoch，并重建 socket 复制通道', async () => {
+    const { controller, client, sockets } = await openHostRoom();
+    const authoritative = { ...session, roomEpoch: 'epoch-2', snapshot: { ...snapshot, roomEpoch: 'epoch-2', revision: 0, controlSeq: 0 } };
+    vi.mocked(client.getSession).mockResolvedValueOnce(authoritative);
+    await controller.refreshSession();
+    await vi.waitFor(() => expect(client.issueTicket).toHaveBeenCalledTimes(2));
+    expect(controller.getSnapshot().session).toEqual(authoritative);
+    expect(sockets[0]!.onmessage).toBeNull();
+    expect(client.issueTicket).toHaveBeenLastCalledWith('room-1', expect.objectContaining({ reconnect: { control: { roomEpoch: 'epoch-2', controlSeq: 0 } } }));
+    controller.dispose();
+  });
+  it('结束跟踪必须匹配原 ID，普通 GET 不开写门，专用 fresh read 后才允许显式新发布', async () => {
+    const { controller, client } = await openHostRoom();
+    vi.mocked(client.publishConfig).mockRejectedValueOnce(new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '未知'));
+    await controller.publishConfig(publishRequest);
+    const id = controller.getSnapshot().configTracking!.id;
+    controller.endConfigPublishTracking('stale-id');
+    expect(controller.getSnapshot().configTracking).toMatchObject({ id, phase: 'unknown' });
+    await controller.checkConfigPublish();
+    expect(controller.getSnapshot().configTracking).toMatchObject({ id, phase: 'unknown', observation: 'target-differs', checking: false });
+    controller.endConfigPublishTracking(id);
+    expect(controller.getSnapshot().configTracking).toMatchObject({ id, phase: 'ended-needs-read' });
+    await controller.refreshSession();
+    expect(await controller.publishConfig(publishRequest)).toMatchObject({ kind: 'unknown' });
+    expect(client.publishConfig).toHaveBeenCalledOnce();
+    await controller.readConfigAfterEnd('stale-id');
+    expect(controller.getSnapshot().configTracking?.phase).toBe('ended-needs-read');
+    await controller.readConfigAfterEnd(id);
+    expect(controller.getSnapshot().configTracking).toBeNull();
+    expect(client.publishConfig).toHaveBeenCalledOnce();
+    vi.mocked(client.publishConfig).mockResolvedValueOnce({ ...session, snapshot: { ...snapshot, revision: 1, controlSeq: 1, sharedConfig: publishRequest.sharedConfig } });
+    expect(await controller.publishConfig(publishRequest)).toMatchObject({ kind: 'confirmed' });
+    controller.dispose();
+  });
+
+  it('结束前的在途核对不能替代结束后 fresh read，旧 ID 不能结束新跟踪', async () => {
+    const { controller, client } = await openHostRoom();
+    vi.mocked(client.publishConfig).mockRejectedValue(new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '未知'));
+    await controller.publishConfig(publishRequest);
+    const oldId = controller.getSnapshot().configTracking!.id;
+    let resolve!: (value: typeof session) => void;
+    vi.mocked(client.getSession).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const checking = controller.checkConfigPublish();
+    controller.endConfigPublishTracking(oldId);
+    resolve(session);
+    await checking;
+    expect(controller.getSnapshot().configTracking).toMatchObject({ id: oldId, phase: 'ended-needs-read' });
+    await controller.readConfigAfterEnd(oldId);
+    await controller.publishConfig(publishRequest);
+    const newId = controller.getSnapshot().configTracking!.id;
+    expect(newId).not.toBe(oldId);
+    controller.endConfigPublishTracking(oldId);
+    expect(controller.getSnapshot().configTracking).toMatchObject({ id: newId, phase: 'unknown' });
+    controller.dispose();
+  });
+
+  it('旧目标迟到的 WSS 只观察当前配置，不清新跟踪或冒认新请求成功', async () => {
+    const { controller, client, sockets } = await openHostRoom();
+    vi.mocked(client.publishConfig).mockRejectedValue(new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '未知'));
+    await controller.publishConfig(publishRequest);
+    const oldId = controller.getSnapshot().configTracking!.id;
+    controller.endConfigPublishTracking(oldId);
+    await controller.readConfigAfterEnd(oldId);
+    const nextRequest = { ...publishRequest, sharedConfig: { ...publishRequest.sharedConfig, userGuidance: '新的显式目标' } };
+    await controller.publishConfig(nextRequest);
+    const newId = controller.getSnapshot().configTracking!.id;
+    sockets[0]!.message(JSON.stringify({ protocolVersion: 1, roomId: 'room-1', roomEpoch: 'epoch-1',
+      controlSeq: 1, timestamp: '2026-10-15T18:00:00.000Z', type: 'room.config.updated',
+      payload: { revision: 1, sharedConfig: publishRequest.sharedConfig } }));
+    expect(controller.getSnapshot()).toMatchObject({ configPublishResultUnknown: true,
+      configTracking: { id: newId, phase: 'unknown', observation: 'target-differs', target: { request: nextRequest } } });
+    expect(client.publishConfig).toHaveBeenCalledTimes(2);
+    controller.dispose();
+  });
+
+  it('旧 check 结算不能清除结束后 fresh read 的 busy 或挂旧错误', async () => {
+    const { controller, client } = await openHostRoom();
+    vi.mocked(client.publishConfig).mockRejectedValueOnce(new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '未知'));
+    await controller.publishConfig(publishRequest);
+    const id = controller.getSnapshot().configTracking!.id;
+    let finishCheck!: (value: typeof session) => void;
+    let finishRead!: (value: typeof session) => void;
+    vi.mocked(client.getSession)
+      .mockImplementationOnce(() => new Promise(resolve => { finishCheck = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+    const checking = controller.checkConfigPublish();
+    controller.endConfigPublishTracking(id);
+    const reading = controller.readConfigAfterEnd(id);
+    finishCheck(session);
+    await checking;
+    expect(controller.getSnapshot()).toMatchObject({ error: null,
+      configTracking: { id, phase: 'ended-needs-read', checking: true } });
+    finishRead(session);
+    await reading;
+    expect(controller.getSnapshot().configTracking).toBeNull();
+    controller.dispose();
+  });
+
+  it('保留草稿标志不由 GET 清除，只接受匹配权威的显式同步完成', async () => {
+    const { controller, client } = await openHostRoom();
+    vi.mocked(client.publishConfig).mockRejectedValueOnce(new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '未知'));
+    await controller.publishConfig(publishRequest);
+    controller.acknowledgeConfigDraftSync(session);
+    expect(controller.getSnapshot().configDraftPreserved).toBe(true);
+    const id = controller.getSnapshot().configTracking!.id;
+    controller.endConfigPublishTracking(id);
+    await controller.readConfigAfterEnd(id);
+    await controller.refreshSession();
+    expect(controller.getSnapshot().configDraftPreserved).toBe(true);
+    controller.acknowledgeConfigDraftSync({ ...session, roomEpoch: 'stale-epoch' });
+    expect(controller.getSnapshot().configDraftPreserved).toBe(true);
+    controller.acknowledgeConfigDraftSync(session);
+    expect(controller.getSnapshot().configDraftPreserved).toBe(false);
+    controller.dispose();
+  });
+
+  it('结束后的 fresh read 身份失效不得恢复写门或认领旧目标', async () => {
+    let current = true;
+    const { controller, client } = createHarness({ identity: { epoch: 1, isCurrent: () => current } });
+    await controller.join('room-1', '房主');
+    vi.mocked(client.publishConfig).mockRejectedValueOnce(new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '未知'));
+    await controller.publishConfig(publishRequest);
+    const id = controller.getSnapshot().configTracking!.id;
+    controller.endConfigPublishTracking(id);
+    let resolve!: (value: typeof session) => void;
+    vi.mocked(client.getSession).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const reading = controller.readConfigAfterEnd(id);
+    current = false;
+    resolve(session);
+    await reading;
+    expect(controller.getSnapshot()).toMatchObject({ session: null, configTracking: null });
+    controller.dispose();
+  });
+});
+
+
+describe('配置 unknown 的只读观察边界', () => {
+  const paths = ['room.snapshot', 'room.config.updated', 'reconcileUnknownMutations', 'refreshSession'] as const;
+  const observations = ['same-target', 'different-target', 'original-revision'] as const;
+  const desired = { ...sharedConfig, userGuidance: '待确认的发布目标' };
+  const request = {
+    expectedRoomEpoch: 'epoch-1', expectedRevision: 0, expectedControlSeq: 0,
+    sharedConfig: desired,
+  };
+  const openRoom = async () => {
+    const harness = createHarness();
+    await harness.controller.create({ displayName: '房主', directory: { title: '测试房', visibility: 'public' }, sharedConfig });
+    harness.sockets[0]!.open();
+    return harness;
+  };
+  const observe = async (
+    harness: ReturnType<typeof createHarness>,
+    path: typeof paths[number],
+    authoritative: typeof session,
+  ) => {
+    if (path === 'refreshSession') {
+      vi.mocked(harness.client.getSession).mockResolvedValueOnce(authoritative);
+      await harness.controller.refreshSession();
+    } else if (path === 'reconcileUnknownMutations') {
+      vi.mocked(harness.client.getSession).mockResolvedValueOnce(authoritative);
+      harness.controller.reconnect();
+      await vi.waitFor(() => expect(harness.client.issueTicket).toHaveBeenCalledTimes(2));
+    } else {
+      harness.sockets[0]!.message(JSON.stringify({
+        protocolVersion: 1, roomId: 'room-1', roomEpoch: 'epoch-1',
+        controlSeq: authoritative.snapshot.controlSeq, timestamp: '2026-10-15T18:00:00.000Z',
+        type: path,
+        payload: path === 'room.snapshot' ? authoritative.snapshot : {
+          revision: authoritative.snapshot.revision, sharedConfig: authoritative.snapshot.sharedConfig,
+        },
+      }));
+    }
+  };
+
+  it.each(paths.flatMap((path) => observations
+    // config.updated 表示新配置 revision；原 revision 的合法观察走 snapshot 或 GET。
+    .filter((observation) => path !== 'room.config.updated' || observation !== 'original-revision')
+    .map((observation) => ({ path, observation }))))(
+    '$path 观察 $observation 只更新房间状态，不能裁定原 POST', async ({ path, observation }) => {
+      const harness = await openRoom();
+      const { controller, client } = harness;
+      const error = new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '发布结果仍未知，请勿重复提交');
+      vi.mocked(client.publishConfig).mockRejectedValueOnce(error);
+      try {
+        expect(await controller.publishConfig(request)).toEqual({ kind: 'unknown', error });
+        expect(controller.getSnapshot().configPublishResultUnknown).toBe(true);
+        const authoritative = { ...session, snapshot: {
+          ...snapshot,
+          revision: observation === 'original-revision' ? 0 : 1,
+          controlSeq: 1,
+          sharedConfig: observation === 'same-target' ? desired
+            : observation === 'different-target' ? { ...sharedConfig, userGuidance: '另一发布者的当前配置' } : sharedConfig,
+        } };
+        const notices: Array<string | null> = [];
+        const unsubscribe = controller.subscribe(() => notices.push(controller.getSnapshot().notice));
+        await observe(harness, path, authoritative);
+        unsubscribe();
+        expect(controller.getSnapshot().session?.snapshot).toEqual(authoritative.snapshot);
+        expect(client.publishConfig).toHaveBeenCalledOnce();
+        expect.soft(controller.getSnapshot()).toMatchObject({ configPublishPending: false, configPublishResultUnknown: true });
+        expect.soft(notices.filter((notice) => /已确认配置同步完成|配置同步未生效|房间配置已更新/u.test(notice ?? ''))).toEqual([]);
+      } finally {
+        controller.dispose();
+      }
+    },
+  );
+
+  it.each(['room.snapshot', 'room.config.updated', 'refreshSession'] as const)(
+    '%s 无 unknown 时仍正常同步权威配置', async (path) => {
+      const harness = await openRoom();
+      try {
+        const authoritative = { ...session, snapshot: { ...snapshot, revision: 1, controlSeq: 1, sharedConfig: desired } };
+        await observe(harness, path, authoritative);
+        expect(harness.controller.getSnapshot()).toMatchObject({
+          session: authoritative, configPublishPending: false, configPublishResultUnknown: false,
+        });
+        expect(harness.client.publishConfig).not.toHaveBeenCalled();
+      } finally {
+        harness.controller.dispose();
+      }
+    },
+  );
+});
+
+describe('Arena Room identity invalidation', () => {
+  it.each(['logout', 'account-switch'] as const)('%s 后旧配置目标和跟踪对新身份不可见', async (change) => {
+    const key = authIdentity.AUTH_STORAGE_KEY;
+    const previous = localStorage.getItem(key);
+    localStorage.setItem(key, 'tracking-owner-a');
+    const first = createHarness({ identity: authIdentity.captureAuthIdentity() });
+    try {
+      await first.controller.join('room-1', '房主');
+      vi.mocked(first.client.publishConfig).mockRejectedValueOnce(new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', 503, '未知'));
+      await first.controller.publishConfig({ expectedRoomEpoch: 'epoch-1', expectedRevision: 0, expectedControlSeq: 0,
+        sharedConfig: { ...sharedConfig, userGuidance: '账号 A 原目标，不得泄漏给新身份' } });
+      expect(first.controller.getSnapshot().configTracking?.target).not.toBeNull();
+      if (change === 'logout') localStorage.removeItem(key);
+      else localStorage.setItem(key, 'tracking-owner-b');
+      expect(first.controller.getSnapshot()).toMatchObject({ session: null, configTracking: null,
+        configPublishResultUnknown: false, configDraftPreserved: false });
+      await first.controller.checkConfigPublish();
+      expect(first.client.getSession).not.toHaveBeenCalled();
+      const next = createHarness({ identity: authIdentity.captureAuthIdentity() });
+      expect(next.controller.getSnapshot()).toMatchObject({ session: null, configTracking: null,
+        configPublishResultUnknown: false, configDraftPreserved: false });
+      next.controller.dispose();
+    } finally {
+      first.controller.dispose();
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+    }
+  });
+
+  it('只读 snapshot 不持有身份订阅，真正激活后 dispose 释放监听器', () => {
+    const actualSubscribe = authIdentity.subscribeAuthIdentity;
+    const unsubscribed = vi.fn();
+    const subscribe = vi.spyOn(authIdentity, 'subscribeAuthIdentity').mockImplementation((listener) => {
+      const stop = actualSubscribe(listener);
+      return () => { unsubscribed(); stop(); };
+    });
+    let current = true;
+    const discarded = createHarness({ identity: { epoch: 1, isCurrent: () => current } });
+    discarded.controller.getSnapshot();
+    discarded.controller.getSnapshot();
+    expect(subscribe).not.toHaveBeenCalled();
+    current = false;
+    expect(discarded.controller.getSnapshot()).toMatchObject({ phase: 'unauthenticated', session: null });
+    expect(subscribe).not.toHaveBeenCalled();
+    discarded.controller.dispose();
+
+    const active = createHarness();
+    const stop = active.controller.subscribe(vi.fn());
+    active.controller.getSnapshot();
+    active.controller.setAccess({ enabled: true, authenticated: true });
+    expect(subscribe).toHaveBeenCalledOnce();
+    stop();
+    active.controller.dispose();
+    expect(unsubscribed).toHaveBeenCalledOnce();
+    subscribe.mockRestore();
+  });
+
+  it.each(['action', 'socket'] as const)('raw storage 变化后的纯 snapshot 不触发清理，随后 %s 边界安全清理', async (boundary) => {
+    const storageKey = authIdentity.AUTH_STORAGE_KEY;
+    const previousAuth = localStorage.getItem(storageKey);
+    localStorage.setItem(storageKey, 'account-a');
+    const { controller, client, sockets, queued } = createHarness({ identity: authIdentity.captureAuthIdentity() });
+    const listener = vi.fn();
+    controller.subscribe(listener);
+    try {
+      await controller.join('room-1', '房主');
+      const socket = sockets[0]!;
+      socket.open();
+      const onmessage = socket.onmessage!;
+      listener.mockClear();
+      localStorage.setItem(storageKey, 'account-b');
+      // 不派发 storage event，也不调用 capture/observe：getter 自己返回稳定 fail-closed 投影。
+      const rejected = controller.getSnapshot();
+      expect(rejected).toMatchObject({ phase: 'unauthenticated', session: null, generation: { mirror: null } });
+      expect(controller.getSnapshot()).toBe(rejected);
+      expect(controller.getSnapshot()).toBe(rejected);
+      expect(socket.close).not.toHaveBeenCalled();
+      expect(listener).not.toHaveBeenCalled();
+
+      if (boundary === 'action') await controller.leave();
+      else onmessage({ data: 'old frame must not be processed' });
+      expect(client.leave).not.toHaveBeenCalled();
+      expect(client.join).toHaveBeenCalledOnce();
+      expect(client.issueTicket).toHaveBeenCalledOnce();
+      expect(socket.close).toHaveBeenCalledOnce();
+      expect(listener).toHaveBeenCalledOnce();
+      expect(queued).toHaveLength(0);
+      expect(controller.getSnapshot()).toBe(rejected);
+    } finally {
+      controller.dispose();
+      if (previousAuth === null) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, previousAuth);
+    }
+  });
+
+  it('旧 controller 操作清空权威且不会用新身份退出同一房间', async () => {
+    let current = true;
+    const { controller, client, sockets } = createHarness({ identity: { epoch: 1, isCurrent: () => current } });
+    await controller.join('room-1', '房主');
+    sockets[0]!.open();
+    current = false;
+    await controller.leave();
+    expect(client.leave).not.toHaveBeenCalled();
+    expect(sockets[0]!.close).toHaveBeenCalled();
+    expect(controller.getSnapshot()).toMatchObject({ phase: 'unauthenticated', session: null });
+    controller.setAccess({ enabled: true, authenticated: true });
+    controller.reset();
+    await controller.join('room-1', '新身份');
+    expect(client.join).toHaveBeenCalledOnce();
+    expect(controller.getSnapshot().session).toBeNull();
+    controller.dispose();
+  });
+
+  it('join 晚响应不再申请 ticket 或打开 socket', async () => {
+    let current = true;
+    let complete!: (value: ArenaRoomSessionResponse) => void;
+    const { controller, client, sockets } = createHarness({ identity: { epoch: 1, isCurrent: () => current } });
+    vi.mocked(client.join).mockReturnValue(new Promise((resolve) => { complete = resolve; }));
+    const pending = controller.join('room-1', '房主');
+    current = false;
+    complete(session);
+    await pending;
+    expect(client.issueTicket).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(0);
+    expect(controller.getSnapshot().session).toBeNull();
+    controller.dispose();
+  });
+
+  it('ticket 晚响应与已经捕获的 socket 回调都被身份围栏拒绝', async () => {
+    let current = true;
+    const first = createHarness({ identity: { epoch: 1, isCurrent: () => current } });
+    await first.controller.join('room-1', '房主');
+    const socket = first.sockets[0]!;
+    const onopen = socket.onopen!;
+    const onmessage = socket.onmessage!;
+    const onclose = socket.onclose!;
+    const onerror = socket.onerror!;
+    current = false;
+    onopen();
+    onmessage({ data: 'invalid old frame' });
+    onerror();
+    onclose({ code: 1006, reason: 'old transport' });
+    expect(first.controller.getSnapshot().session).toBeNull();
+    expect(first.queued).toHaveLength(0);
+    expect(socket.close).toHaveBeenCalled();
+    first.controller.dispose();
+
+    current = true;
+    let complete!: (value: ReturnType<typeof ticket>) => void;
+    const second = createHarness({ identity: { epoch: 2, isCurrent: () => current } });
+    vi.mocked(second.client.issueTicket).mockReturnValue(new Promise((resolve) => { complete = resolve; }));
+    const pending = second.controller.join('room-1', '房主');
+    await Promise.resolve();
+    current = false;
+    complete(ticket('late-ticket'));
+    await pending;
+    expect(second.sockets).toHaveLength(0);
+    expect(second.controller.getSnapshot().session).toBeNull();
+    second.controller.dispose();
   });
 });

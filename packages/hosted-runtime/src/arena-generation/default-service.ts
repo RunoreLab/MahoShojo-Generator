@@ -5,6 +5,7 @@ import {
   type ArenaGenerationExecutor,
   type ArenaGenerationObserver,
   type ArenaGenerationRejectedTerminalRecorder,
+  type ArenaGenerationNoProviderCancellationRecorder,
   type ArenaGenerationTerminalStore,
   type GenerationReplayStore,
 } from '@mahoshojo/hosted-api/arena-generation/service';
@@ -14,6 +15,7 @@ import {
   type NodeArenaGenerationExecutorOptions,
 } from './node-executor';
 import { createEnvSignatureService } from '../node-runtime/env-signature';
+import { createAuthenticationResolver } from '../node-runtime/authenticated-user';
 import { silentLogger } from '../node-runtime/logger';
 import type { NodeDataD1Client } from '../node-runtime/data-ports';
 import type { SignatureService } from '../signature';
@@ -60,6 +62,7 @@ export type NodeArenaGenerationServiceOptions = {
   store: GenerationReplayStore;
   terminalStore?: ArenaGenerationTerminalStore;
   rejectedTerminalRecorder?: ArenaGenerationRejectedTerminalRecorder;
+  noProviderCancellationRecorder?: ArenaGenerationNoProviderCancellationRecorder;
   env?: Readonly<Record<string, string | undefined>>;
   fetch?: typeof fetch;
   now?: () => Date;
@@ -125,6 +128,10 @@ export const createNodeArenaGenerationService = (
       fetch: options.fetch,
       signatureService: signatures,
       pvpSignatureService: pvpSignatures,
+      getD1Client: options.getD1Client,
+      resolveRatingAuthentication: options.executorOptions?.resolveRatingAuthentication
+        ?? createAuthenticationResolver({ env, fetch: options.fetch, signatures,
+          getD1Client: options.getD1Client, now: options.now, allowActivityToken: false }),
       observer: options.observer,
     });
   }
@@ -138,6 +145,7 @@ export const createNodeArenaGenerationService = (
     now: options.now ?? (() => new Date()),
     observer: options.observer,
     ...(options.terminalStore ? { terminalStore: options.terminalStore } : {}),
+    ...(options.noProviderCancellationRecorder ? { noProviderCancellationRecorder: options.noProviderCancellationRecorder } : {}),
     ...(options.rejectedTerminalRecorder
       ? { rejectedTerminalRecorder: options.rejectedTerminalRecorder }
       : {}),

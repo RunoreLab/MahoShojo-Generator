@@ -10,6 +10,7 @@ import {
   createArenaPvpGenerationAuthority,
   createNodeArenaGenerationFinalizationPorts,
   createNodeArenaRejectedTerminalRecorder,
+  createNodeArenaNoProviderCancellationRecorder,
   createNodeArenaGenerationService,
   createNodeArenaGenerationTerminalStore,
   readOwnedNodeArenaGenerationProvenance,
@@ -28,6 +29,7 @@ import {
 import type { ArenaTerminalEffectInput } from '@mahoshojo/hosted-runtime/arena-generation';
 import { recordUserActivityFromRequest } from '@mahoshojo/hosted-runtime/node-runtime/data-ports';
 import { createEnvSignatureService } from '@mahoshojo/hosted-runtime/node-runtime/env-signature';
+import { GENERATED_ARENA_ROOM_PRESETS } from '../arena-room/generated/arena-room-preset-registry';
 import { getHonoPrimaryD1Client } from '#/d1/provider';
 import type { RedisRuntime } from '#/redis/runtime';
 import {
@@ -102,6 +104,7 @@ export const configureHonoArenaGenerationRuntime = (
     store: redis.getGenerationReplayStore(),
     terminalStore,
     rejectedTerminalRecorder: createNodeArenaRejectedTerminalRecorder({ getD1Client }),
+    noProviderCancellationRecorder: createNodeArenaNoProviderCancellationRecorder({ getD1Client }),
     getD1Client,
     signatures,
     pvpSignatures,
@@ -109,6 +112,7 @@ export const configureHonoArenaGenerationRuntime = (
     resolveCreateActor: actorResolvers.resolveCreateActor,
     observer: options.observer,
     executorOptions: {
+      strictPreset: (id) => GENERATED_ARENA_ROOM_PRESETS.find(entry => entry.kind === 'character' && entry.id === id)?.payload,
       finalizer,
       readSeasonContext,
       requireSeasonAuthority: true,
@@ -132,7 +136,7 @@ export const configureHonoArenaGenerationRuntime = (
       },
     },
   });
-  configureArenaGenerationService(generationService);
+  configureArenaGenerationService(generationService, { expectedUserIdAssertionInstalled: true });
   const repairMetaService = createNodeArenaRepairMetaService({
     resolveActor: actorResolvers.resolveActor,
     readProvenance: async (input) => {

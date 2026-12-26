@@ -2,7 +2,7 @@
 
 MahoShojo Generator 的本地桌面客户端 runtime。它是独立 app，不是远端网站壳；产品页面、主题与业务能力按共享 package 与 Web 共源，而非直接 import `apps/web`。
 
-当前阶段（2026-10-04）：**D1 执行核、D1.5、D2.0–D2.2、D2.3a/b/c 的存储/归档桥、D2.5a/D2.5b 的共源壳与路由接线、D2.3d 的归档产品 UI，以及 D3.0 首页与离线百科已落地**。首页复用 `@mahoshojo/ui-web/home` 的共源切片，展示已交付的问卷、百科、本地库与设置入口；`/encyclopedia` 与 `/encyclopedia/$slug` 复用共源百科视图，离线可读全部 53 篇产品文档；`/local-library` 提供整库导出与导入，D0 的运行时自述与 Provider 面板移入 `/settings`。`/details` 已接入 D3.1b/c 默认问卷、Direct 生成、草稿恢复与本地保存；真实 Provider 和 Tauri 完整旅程仍待验收。
+当前阶段（2026-10-04）：**D1 执行核、D1.5、D2.0–D2.2、D2.3a/b/c 的存储/归档桥、D2.5a/D2.5b 的共源壳与路由接线、D2.3d 的归档产品 UI，以及 D3.0 首页与离线百科已落地**。首页复用 `@mahoshojo/ui-web/home` 的共源切片，展示已交付的问卷、百科、本地库与设置入口；`/encyclopedia` 与 `/encyclopedia/$slug` 复用共源百科视图，离线可读全部 52 篇产品文档；`/local-library` 提供整库导出与导入，D0 的运行时自述与 Provider 面板移入 `/settings`。`/details` 已接入 D3.1b/c 默认问卷、Direct 生成、草稿恢复与本地保存；真实 Provider 和 Tauri 完整旅程仍待验收。
 
 仍然开放、不记为 PASS 的门禁：`<input type="file">` 在真实 Tauri WebView 中打开原生文件对话框；D2.3 的真实 WebView 内存/响应性与 raw IPC 4 MiB 吞吐/回退；D2.5b 的返回/前进手感与原生窗口关闭（全部路由证据来自 jsdom）；D1 真实 Provider 端点与取消/流。D2.4 整库备份与重启恢复已接入 `/local-library`，并有一次 Explorer 取消、恢复、导入与重启闭环实测；磁盘失败注入、大库性能基线与断电耐久性仍开放。D3.2a 已在 `/local-library` 接入共源本地数据卡列表、详情与回收站（软删/恢复/彻底删除）；D3.2b 已在 `/character-manager` 接入角色/情景卡的本地编辑与单个 JSON 导入（共源字段编辑器），编辑草稿只在页面内存中。
 
@@ -56,6 +56,11 @@ MahoShojo Generator 的本地桌面客户端 runtime。它是独立 app，不是
   secretRef 事务，Profile 落盘失败不会让旧配置静默换用新 Key。
   `DESKTOP_DIRECT_ADAPTERS = { openai-compatible }` 是宿主执行能力注入点，
   编辑器可表达能力由独立的 `DESKTOP_EDITABLE_PROFILE_ADAPTERS` 决定。
+- **2026-10-19 预设端点修订**：`AiDirectWireEvidence.baseUrl` 允许已核验 Direct wire 与
+  `baseUrl` 分属同一供应商的不同协议面；`google-cloudflare` 迁移为 Google 官方端点
+  （Hosted 走 Gemini 原生 `…/v1beta`，客户端 Direct 走官方 OpenAI-compat `…/v1beta/openai`），
+  客户端供应商下拉只展示当前执行位置可用的预设——`mystery` 等仅服务器 BYOK 项不再占位，
+  共享目录与服务器 BYOK 兼容不变。
 
 ## 权威边界
 
@@ -114,6 +119,31 @@ pnpm --filter @mahoshojo/desktop run dev:tauri
 ```bash
 pnpm --filter @mahoshojo/desktop run dev
 ```
+
+## 打包与版本
+
+本 app 的版本号是 Desktop 独立序列的**唯一权威来源**（`apps/desktop/package.json`
+的 `version`）；`tauri.conf.json`、`Cargo.toml`、`Cargo.lock` 三处派生版本由
+`scripts/sync-desktop-version.mjs` 同步，`pnpm run check:desktop-version` 校验
+（已并入 `workspace:checks`）。修改版本号时先改 package.json 再运行
+`pnpm run sync:desktop-version`，不要单独手改派生文件。
+
+```bash
+# 产出 Windows NSIS 安装包（需通过环境变量提供 Tauri 更新签名密钥与口令）
+pnpm build:desktop
+# 产物：apps/desktop/src-tauri/target/release/bundle/nsis/*.exe 及 .sig
+```
+
+安装包为按当前用户安装的 NSIS（无需管理员），界面语言简体中文/英文随系统，
+WebView2 缺失时在线下载引导。内部跨设备验收清单与升级/数据红线见
+[Desktop 安装包构建与内部验收](../../docs/runbooks/2026-10-19_201500_Desktop安装包构建与内部验收.md)；
+内部打包使用 `.github/workflows/desktop-package.yml`，通过临时配置关闭签名产物，
+无需发布密钥；正式签名候选使用 `desktop-release-candidate.yml`。两者均仅手动触发，普通 push 不打包，
+也不会自动创建 GitHub Release。具体密钥管理、候选整理与手动发布步骤见
+[Desktop 正式版候选与发布](../../docs/runbooks/2026-10-26_220000_Desktop正式版候选与发布.md)。
+
+正式构建会生成并打包 JS / Windows Rust 第三方许可清单，可在设置页离线查看。
+0.1.0 起“设置 → 高级”提供手动签名更新；Beta 首次升级仍需手动下载安装包。
 
 ## 类型检查口径
 
@@ -186,11 +216,30 @@ D5.0a 起，预设/连接语义在 `@mahoshojo/ai-core`：`provider-catalog` 区
 
 已知边界：
 
-- `thinking` 字段当前被 native 的 `deny_unknown_fields` 拒绝，尚未映射到 Provider 参数；
+- `thinking` 按 Native 可信预设和模型能力映射。ChatGPT 订阅按当前连接返回的模型档位校验，自定义连接不猜测推理能力。跟随默认时省略推理字段；
 - `anthropic` / `google` adapter 显式拒绝，不会按 OpenAI 语义静默发起请求；
 - 真实 Ollama / LM Studio / 公网端点尚未实测，端到端证据来自进程内自建的
   OpenAI-compatible SSE 服务（含"取消真正中止上游 body"的断连观测）。这是 D1 退出门禁
   唯一未闭合的一条，且只能由人在真实 Provider 上确认。
+
+### 本机 AI 发现与会话启动（LOCAL-1 / LOCAL-2 首片）
+
+设置页可显式检查 Ollama / LM Studio、选择模型并保存连接。Windows 官方已安装 Ollama CLI
+另提供“为本次使用启动 Ollama”：不安装软件或下载模型，仅开放本机接口；已有服务只接入，
+由生成器启动的服务可显式停止，或在退出生成器时清理。关闭设置不停止已就绪服务。
+未识别的安装、LM Studio 与其他平台继续提供手动指引。
+
+实现边界见 [DESK-035](../../docs/specs/2026-09-30_160000_Desktop客户端实施规格.md#desk-035-本次会话启动已安装-ollamalocal-2-首片)。
+合成进程与 HTTP / DOM 自动化不代表真实 Windows 系统信任、安装更新、Job / GPU 子进程和
+GUI 关闭旅程已验收；整体 LOCAL-2 和后继安装/下载引导仍未完成。
+
+### ChatGPT 订阅（Windows）
+
+在「设置 → AI 连接 → ChatGPT 订阅」打开系统浏览器授权，返回后选择「使用此连接」和模型。符合条件的账户使用其 ChatGPT 用量，生成请求由桌面端直接发送至 OpenAI。可从连接栏管理用量、刷新账户模型目录或断开连接。
+
+已有客户端文本生成共用该目标。茶会开启自动摘要时需确认额外订阅用量，授权仅用于当前本机茶会与连接。凭据由 Native 使用 Windows 用户 DPAPI 加密保存，模型选择使用本地 AI 偏好 v6。使用 v6 偏好的旧版客户端会报告配置版本不兼容。
+
+执行与权限约束见 [DESK-030d / DESK-040](../../docs/specs/2026-09-30_160000_Desktop客户端实施规格.md)。
 
 ## 本地库（D2.0 / D2.1 / D2.2a）
 
@@ -375,6 +424,66 @@ Rust 侧在编译期 `include_str!` 同一份 fixture，两侧测试同时消费
   pnpm --filter @mahoshojo/desktop run check:rust -- --ignored
   ```
 
+## 人工配置（config.json）
+
+Desktop 的人工配置文件位于应用配置目录下的 `config.json`（`DESK-SET-004`/`005`，
+D5.1-S2）。它是**给人看的**：UTF-8 JSON、顶层 `version: 1`、两空格缩进，设置页
+显示真实路径并可手工编辑后「重新加载」生效。
+
+分工刻意不对称：
+
+- **域语义在 TypeScript**（`@mahoshojo/contracts/desktop-config`）：字段登记、
+  默认值、非法值降级与诊断定位——设置页与手工修改经同一个
+  `parseDesktopConfigText` 解析；
+- **native 只做窄面**：固定路径、64 KiB 有界读（内容只在确认不越界时驻留
+  内存，revision 的 SHA-256 分块流式计算）、信封级检查（JSON 对象 +
+  `version: 1`）、内容级 `sha256:` revision 复核、临时文件 + sync + 原子
+  replace（正常替换路径目标全程存在旧版或新版之一）。临时文件已
+  `sync_all`，但未做父目录 fsync——崩溃口径是「进程崩溃不留下半写的
+  主文件」，不宣称对突然掉电具备完整 durable transaction 保证。
+
+`config.json.bak` 只保留**上一个有效文件**（过同一信封检查的版本）；
+被显式覆盖的不可读文件（fatal/invalid-utf8/oversized）隔离为
+`config.json.invalid` 供手工打捞，不顶替真正的恢复路径——该恢复先把
+原始字节隔离，窗口内主路径可能短暂缺失但字节不丢；落位与缺失首写同为
+no-clobber 创建（目标存在即失败，按当前目标平台的底层文件系统语义
+实现，不宣称跨平台原子事务），隔离期间外部重建的 `config.json` 按
+`config-conflict` 让位而不被覆盖；落位发生非冲突型存储失败时不回搬
+`.invalid`——宁可主路径暂缺并报错，也不覆盖隔离窗口里外部可能重建
+的新文件（读取经 `invalidPresent` 如实回显隔离位）。缺失文件的首次
+写入走 no-clobber 创建，`expectedRevision: null` 语义不靠
+check-then-create 窗口。
+
+renderer 可用的命令只有三条，没有任何路径参数（均为 async command +
+`spawn_blocking`，文件 I/O 不占主线程）：
+
+```text
+desktop_config_read()
+desktop_config_write(request)        # expectedRevision 复核，冲突返回 config-conflict
+desktop_config_open_directory()
+```
+
+行为口径：
+
+- 文件缺失按默认值生效，不写空壳文件；`version != 1`（含未来版本）与 JSON
+  语法错误是 fatal——默认值生效、原文不丢，只能显式「恢复默认」覆盖（真实
+  revision 仍要复核）；
+- 非法字段值按字段规则降级（外链确认→`true`、公告策略→`on-launch`）并进入
+  诊断列表；未登记键原样保留、写回时不丢，但同样列诊断；
+- 应用内写入与磁盘内容复核：外部修改返回 `config-conflict`，磁盘版本立即
+  成为生效值；应用内未落盘的修改收拢为字段级 delta 草稿（`conflictedFields`），
+  不自动重放，可显式「基于最新内容重新应用」或放弃——不静默覆盖任何一方；
+- 文件里**不存 secret**——凭据只走操作系统 secret store，Provider Profile 与
+  SQLite 不迁入、不双写（DESK-SET-003/006）。
+
+当前已登记字段（其余如 `desktop.escapeMenu.enabled`、`publicLibraryCache.*`
+归各自消费切片，落地前不出现在设置页）：
+
+| 键 | 值域 | 默认 | 消费者 |
+| --- | --- | --- | --- |
+| `announcements.checkPolicy` | `on-launch` / `manual` | `on-launch` | 启动公告刷新 |
+| `externalLinks.confirmContentLinks` | boolean | `true` | 内容外链确认弹窗 |
+
 ## 已知边界
 
 - GUI 交互行为无法在无头 CI 中验证，涉及"实际运行结果"的检查在文档中记为未验证并附复现步骤。
@@ -385,8 +494,69 @@ Rust 侧在编译期 `include_str!` 同一份 fixture，两侧测试同时消费
   都不会放进 iframe；该能力属于 D4 的独立零 capability webview。
 - 审计、GC 与 Web 包归档读取已有 `async fn` + `spawn_blocking`；这不代表所有 I/O 或 renderer 工作都不会阻塞。`zipSync` 仍是同步组装，真实响应性尚未验收；D2.4a 备份已通过 async command + spawn_blocking 执行，维护锁的等待也在 blocking worker 内；实际 WebView 响应性仍需真机验收。
 
+## Creator 问卷动作维护
+
+Creator 的选项和快捷答案按 Web 语义前进；灵感提示仅填入。末题真实用户动作复用正常生成入口，保留 Provider 准备、覆盖确认、single-flight 与 uncertain 警告；草稿恢复、条件流对账和重渲染不得派发生成。实现遵循[页面交互共源 ADR](../../docs/decisions/2026-10-09_072800_现有页面交互共源与草稿恢复修订.md)。
+
+点选写入与提交可能处于同一 React 批次，因此必须从 session 的同步答案重建条件流，并以同一快照收集提交答案、题数和原生资格，不能读取上一帧闭包。导航同时更新题目 key 锚点与 index；按钮/选项提示复用 `getQuestionnaireQuestionPresentation`。改动这些接缝时运行 `tests/creator-page.test.tsx` 与 `tests/creator-session.test.ts`。
+
 ## 问卷草稿与保存范围
 
 默认问卷与花名数据以根 `content/` 为权威来源。草稿由单个 DetailsSession 持有，通过 WebView localStorage 保存版本化回答、输出语言、结果和已接收部分正文；上限为序列化后 4 Mi 字符，不存 Provider 凭据、不恢复上游请求。旧草稿需明确恢复或清除；读写失败显式报告，在途生成/保存和未持久化内容阻止路由离开、刷新及原生关闭。
 
 只有点击保存到本地卡库的角色进入 SQLite，并参与 portable archive 与整库备份；页面草稿、未保存结果和部分输出均不在这些备份中。相同摘要采用原子 putIfAbsent，不覆写既有记录或自动恢复墓碑。当前只开放 OpenAI-compatible Direct，在线问卷和其他问卷类型仍待迁移。
+
+## 名字生成服务器通道
+
+`/name` 保留 Direct，服务器执行只使用现有名字 JSON 路由的系统默认配置；页面约束不改其他页的供应商偏好。原始签名响应与 unsigned 展示卡分开，未知结果不自动重试。服务器冷却与 Web 共源，准备失败不计冷却，Direct 不受影响。
+
+请求、签名和验收边界见[唯一 Desktop 计划的经典名字生成段](../../docs/plans/2026-09-30_160100_Desktop客户端阶段实施计划.md)。
+
+## 酒馆转换服务器通道
+
+当前另支持 Hosted 流式，隔离宿主验收见下节；下述为既有 JSON 通道边界。
+
+通用角色与通用情景支持非流式 Direct / Hosted JSON。Hosted 只使用固定 Next 路由 `/api/tavern/convert`，系统配置和目录预设 BYOK 由 Native 注入；自定义连接仍只允许 Direct。原始卡、占位符偏好和 PNG 底图不上传，结果从冻结本机原件补回 `_tavern.raw`，始终未签名。
+
+附件正文单件及合计限 1 MiB，最多 10 件；请求 JSON 在注入前后均限 8 MiB，成功响应仍限 4 MiB，Tavern 错误正文限 64 KiB。Desktop 另对 sourceName、附件 name/type 等非正文字段设有限上限，超限拒绝而不静默截断。未知结果不自动重发；准备期账号变化要求重新确认。设备草稿不授予新账号云保存权限；云端保存需当前已验证账号重新确认。
+
+Tavern 规则结果与已完成 AI 卡可显式新建云端副本或替换当前账号的已有卡。三档裁剪与作者注入大小预估和 Web 共源，云副本不含 `_tavern.raw`，轻量/极简可能损失正文；完整原件、本地结果与草稿不变。未知写入先核对“我的云端卡”，不会自动重发；核对期间保留原输入/裁剪选择，仍可导出本地原件。超限不自动降档，未完成 AI 文本不可入云。Windows/Tauri 与真实账号写入仍需独立验收。
+
+### Tavern Hosted 流式隔离宿主验收
+
+`scripts/desktop-tavern-acceptance.mjs` 用固定合成卡与 loopback mock 驱动正式 Tavern 页面、Native 与 Channel；不调用模型或真实账号。Node 合同测试不代表 Windows/Tauri/WebView2 已验收。
+
+在 Windows 上准备两个**独立、clean、同一 Git tree** 的 checkout，且测试副本已有项目要求的 pnpm/Rust/前端依赖及离线 Cargo 缓存。入口不会安装工具或依赖；缺条件即停止。以下在原 checkout 的 PowerShell 执行，路径按实际修改；state 父目录须已存在，state 自身须不存在：
+
+```powershell
+$Copy = 'C:\acceptance\tavern-copy'
+$State = 'C:\acceptance\tavern-state'
+node scripts/desktop-tavern-acceptance.mjs preflight --test-tree $Copy --state-root $State --origin http://127.0.0.1:24185
+node scripts/desktop-tavern-acceptance.mjs prepare --test-tree $Copy --state-root $State --origin http://127.0.0.1:24185
+node scripts/desktop-tavern-acceptance.mjs build --state-root $State
+node scripts/desktop-tavern-acceptance.mjs launch --state-root $State
+```
+
+仅一次性副本固定 Cloud/Arena origin、独立 AppData identifier、WebView 与 SecretStore namespace，并拒绝 release。不要启动日常安装版或导入私有资料；在新窗口酒馆页仅导入 `$State\synthetic-tavern.json`，选通用角色、系统默认、服务器流式。
+
+同次启动内在终端输入 `scenario stop|slow|eof|disconnect|length|rate-limit|probe-mismatch` 切换下次请求；必须等待当前 stream 关闭，冷却仍按正式页面执行。`observe` 输出有界服务端观察，`stop` 只结束本次隔离进程。手动检查：
+
+- `stop`：正文逐步显示，只有正常终态且 invoke settle 后可保存；本地保存、草稿恢复和导出保持原件
+- `slow`：收到前缀后手动取消，保留部分正文且不能保存为完成卡；取消后不可自动重发
+- `eof`、`disconnect`、`length`：保留部分正文但不可当作完成；`rate-limit` 显示冷却
+- `probe-mismatch`：明确拒绝，`observe` 中该场景没有业务 POST
+
+`mock-trace.json` 只记录有限路由/状态/事件数量/故障/提前连接关闭；连接关闭不证明 UI 或 IPC 取消正确。真实窗口行为须另行观察，不以这些文件宣称实机通过。build/launch 单次使用；失败或退出后保留隔离目录，重新验收使用新副本与 state，不清理日常环境。
+
+## Arena 账号凭据边界
+
+Native 登录以 Web origin 的会话 cookie 调用 `/api/auth/verify`，将返回的
+`activityToken` 与 `authKey` 一起保存在原系统凭据槽；旧会话缺字段时按需补取。
+Hono 托管生成使用 activity token，多人房间 HTTP 使用 `Authorization: Bearer <authKey>`，
+两者保留各自的账号断言，不向 Hono 发送 Web cookie，也不放宽 Room 的
+`allowActivityToken: false`。Web origin 的预检、战报与对账仍使用 cookie。
+
+派生凭据回填不改变账号或房间租约身份；回填与迟到响应都必须复验原账号代次和
+cookie/用户身份。activity token 的到期字段只用于下一次显式请求前的刷新提示，
+不是本地验签或授权依据；服务端仍负责认证。换证失败不会发送原业务请求，
+已经发出的生成或房间写操作不会因刷新而自动重放。凭据不进入 IPC、导出或日志。

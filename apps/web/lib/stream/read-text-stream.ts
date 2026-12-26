@@ -11,7 +11,7 @@ export type ReadTextStreamFromResponseOptions = {
   idleTimeoutMs?: number;
   totalTimeoutMs?: number;
   /**
-   * hard（默认）：超时切断；soft：仅回调提示，继续等待。
+   * 空闲超时默认切断，soft 仅提示。总时长始终只提示。
    */
   timeoutMode?: StreamReadTimeoutMode;
   onSoftTimeout?: (event: StreamSoftTimeoutEvent) => void;
@@ -34,6 +34,7 @@ export async function readTextStreamFromResponse(
     const readWithTimeout = createStreamReadWithTimeout({
       label: options.label,
       mode: timeoutMode,
+      totalTimeoutMode: 'soft',
       idleTimeoutMs: options.idleTimeoutMs ?? STREAM_READ_IDLE_TIMEOUT_MS,
       totalTimeoutMs: options.totalTimeoutMs ?? STREAM_READ_TOTAL_TIMEOUT_MS,
       onTimeout: () => {

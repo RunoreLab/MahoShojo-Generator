@@ -40,9 +40,11 @@ import {
   type ArenaRoomHttpErrorCode,
   type ArenaRoomLegacyHttpErrorCode,
 } from '@mahoshojo/contracts/arena-room';
+import { DesktopRoomGenerationCancelReceiptSchema, DesktopRoomGenerationStartReceiptSchema, DesktopRoomStartingGenerationCancelRequestSchema } from '@mahoshojo/contracts/desktop-room-session';
 import { ARENA_RESOURCE_BUDGET } from '@mahoshojo/hosted-api/arena-generation/resource-budget';
 
 import type { HonoAppVariables } from '#/middleware/request-metadata';
+import { createDesktopRoomSessionAdapter } from './desktop-room-session';
 import {
   ArenaRoomMembershipError,
   type ArenaRoomMembershipService,
@@ -722,6 +724,20 @@ const readBoundedBody = async (
   }
 };
 
+const desktopRoomSession = createDesktopRoomSessionAdapter({
+  readBody: readBoundedBody,
+  isBodyTooLarge: (error) => error instanceof ArenaRoomRequestError && error.kind === 'too-large',
+});
+
+const readOperationBody = (
+  context: ArenaRoomHttpContext,
+  maxBytes = MAX_CONTROL_MESSAGE_BYTES,
+  tooLargeIssue?: ArenaRoomRequestIssue,
+): Promise<unknown> => {
+  const prepared = desktopRoomSession.requestBody(context);
+  return prepared ? Promise.resolve(prepared.value) : readBoundedBody(context.req.raw, maxBytes, tooLargeIssue);
+};
+
 const parseRoomId = (context: ArenaRoomHttpContext): string | Response => {
   const raw = context.req.param('roomId');
   const parsed = OpaqueKeySchema.safeParse(raw);
@@ -833,6 +849,9 @@ const authenticateAndLimit = async (
     };
   }
 
+  const ownerFailure = desktopRoomSession.authenticate(context, authentication.userId);
+  if (ownerFailure) return { accepted: false, response: ownerFailure };
+
   const rateLimitResponse = await consumeRateLimit(
     context,
     dependencies,
@@ -876,6 +895,7 @@ export const registerArenaRoomHttpRoutes = (
   };
   app.use(ARENA_ROOM_HTTP_BASE_PATH, applyNoStore);
   app.use(`${ARENA_ROOM_HTTP_BASE_PATH}/*`, applyNoStore);
+  app.use(`${ARENA_ROOM_HTTP_BASE_PATH}/*`, desktopRoomSession.middleware);
 
   app.get(ARENA_ROOM_HTTP_ROUTES.collection, async (context) => {
     const authorization = await authenticateAndLimit(
@@ -900,6 +920,7 @@ export const registerArenaRoomHttpRoutes = (
     if (!parsed.success) return invalidRequest(context);
     try {
       noStore(context);
+      desktopRoomSession.enterBusiness(context);
       return context.json(RoomDirectoryPageSchema.parse(
         await dependencies.directory.discoverPublic(parsed.data),
       ), 200);
@@ -919,10 +940,12 @@ export const registerArenaRoomHttpRoutes = (
     try {
       const request = parseRequest(
         ArenaRoomCreateRequestSchema,
-        await readBoundedBody(context.req.raw),
+        await readOperationBody(context),
         'config',
       );
-      const existingReceipt = await dependencies.memberships.hasCreationReceipt({
+      desktopRoomSession.enterBusiness(context);
+      const resumeOnly = desktopRoomSession.resumeOnly(context);
+      const existingReceipt = resumeOnly || await dependencies.memberships.hasCreationReceipt({
         accountUserId: authorization.accountUserId,
         creationRequestId: request.creationRequestId,
       });
@@ -964,8 +987,9 @@ export const registerArenaRoomHttpRoutes = (
     try {
       const request = parseRequest(
         ArenaRoomJoinRequestSchema,
-        await readBoundedBody(context.req.raw),
+        await readOperationBody(context),
       );
+      desktopRoomSession.enterBusiness(context);
       const session = await dependencies.memberships.join({
         roomId,
         accountUserId: authorization.accountUserId,
@@ -1006,6 +1030,7 @@ export const registerArenaRoomHttpRoutes = (
     );
     if (!authorization.accepted) return authorization.response;
     try {
+      desktopRoomSession.enterBusiness(context);
       const session = await dependencies.memberships.getSession({
         roomId,
         accountUserId: authorization.accountUserId,
@@ -1038,9 +1063,10 @@ export const registerArenaRoomHttpRoutes = (
     try {
       const request = parseRequest(
         ArenaRoomPublishConfigRequestSchema,
-        await readBoundedBody(context.req.raw),
+        await readOperationBody(context),
         'config',
       );
+      desktopRoomSession.enterBusiness(context);
       const session = await dependencies.configs.publish({
         roomId,
         accountUserId: authorization.accountUserId,
@@ -1066,8 +1092,9 @@ export const registerArenaRoomHttpRoutes = (
     try {
       const request = parseRequest(
         ArenaRoomTicketRequestSchema,
-        await readBoundedBody(context.req.raw),
+        await readOperationBody(context),
       );
+      desktopRoomSession.enterBusiness(context);
       const ticket = await dependencies.websocketAuthority.issue({
         roomId,
         accountUserId: authorization.accountUserId,
@@ -1102,13 +1129,14 @@ export const registerArenaRoomHttpRoutes = (
     try {
       const request = parseRequest(
         ArenaRoomProposalSubmitRequestSchema,
-        await readBoundedBody(
-          context.req.raw,
+        await readOperationBody(
+          context,
           MAX_PROPOSAL_BYTES,
           { code: 'ROOM_PROPOSAL_BYTE_LIMIT', maximum: MAX_PROPOSAL_BYTES },
         ),
         'proposal',
       );
+      desktopRoomSession.enterBusiness(context);
       const result = await dependencies.proposals.submit({
         roomId,
         accountUserId: authorization.accountUserId,
@@ -1139,15 +1167,21 @@ export const registerArenaRoomHttpRoutes = (
       });
       const request = parseRequest(
         ArenaRoomGenerationStartRequestSchema,
-        await readBoundedBody(context.req.raw, MAX_ARENA_ROOM_GENERATION_START_BYTES),
+        await readOperationBody(context, MAX_ARENA_ROOM_GENERATION_START_BYTES),
         'generation',
       );
+      desktopRoomSession.enterBusiness(context);
       const view = await dependencies.generations.start({
         roomId,
         accountUserId: authorization.accountUserId,
         request,
         sourceRequest,
       });
+      if (desktopRoomSession.generationStartReceipt(context)) {
+        // The start acknowledgement never serializes a possibly large existing report.
+        const { protocolVersion, roomId, roomEpoch, generation, status } = view;
+        return context.json(DesktopRoomGenerationStartReceiptSchema.parse({ protocolVersion, roomId, roomEpoch, generation, status }), 202);
+      }
       return context.json(ArenaRoomGenerationViewResponseSchema.parse(view), 202);
     } catch (error) {
       return mapServiceError(context, error);
@@ -1220,16 +1254,24 @@ export const registerArenaRoomHttpRoutes = (
     );
     if (!authorization.accepted) return authorization.response;
     try {
-      const request = parseRequest(
-        ArenaRoomGenerationCancelRequestSchema,
-        await readBoundedBody(context.req.raw),
-      );
+      const body = await readOperationBody(context);
+      const startingRequest = desktopRoomSession.generationStartingCancel(context)
+        ? parseRequest(DesktopRoomStartingGenerationCancelRequestSchema, body) : null;
+      const request = startingRequest ?? parseRequest(ArenaRoomGenerationCancelRequestSchema, body);
+      // Membership recovery can checkpoint expiry/epoch changes before cancellation admission.
+      desktopRoomSession.enterBusiness(context);
       const result = await dependencies.generations.cancel({
         roomId,
         generationId,
         accountUserId: authorization.accountUserId,
-        request,
+        request: { expectedRoomEpoch: request.expectedRoomEpoch },
+        ...(startingRequest ? { expectedGeneration: startingRequest.expectedGeneration } : {}),
       });
+      if (desktopRoomSession.generationCancelReceipt(context)) {
+        // Project before JSON serialization: a terminal report can exceed the small receipt budget.
+        const { protocolVersion, roomId, roomEpoch, generation, status } = result;
+        return context.json(DesktopRoomGenerationCancelReceiptSchema.parse({ protocolVersion, roomId, roomEpoch, generation, status }), 200);
+      }
       return context.json(ArenaRoomGenerationViewResponseSchema.parse(result), 200);
     } catch (error) {
       return mapServiceError(context, error);
@@ -1282,9 +1324,10 @@ export const registerArenaRoomHttpRoutes = (
     try {
       const request = parseRequest(
         ArenaRoomProposalResolveRequestSchema,
-        await readBoundedBody(context.req.raw),
+        await readOperationBody(context),
         'proposal',
       );
+      desktopRoomSession.enterBusiness(context);
       const result = await dependencies.proposals.resolve({
         roomId,
         proposalId,
@@ -1313,8 +1356,9 @@ export const registerArenaRoomHttpRoutes = (
     try {
       const request = parseRequest(
         ArenaRoomProposalWithdrawRequestSchema,
-        await readBoundedBody(context.req.raw),
+        await readOperationBody(context),
       );
+      desktopRoomSession.enterBusiness(context);
       const result = await dependencies.proposals.withdraw({
         roomId,
         proposalId,
@@ -1346,8 +1390,9 @@ export const registerArenaRoomHttpRoutes = (
       try {
         const request = parseRequest(
           ArenaRoomEpochMutationRequestSchema,
-          await readBoundedBody(context.req.raw),
+          await readOperationBody(context),
         );
+        desktopRoomSession.enterBusiness(context);
         const result = await dependencies.memberships[input.operation]({
           roomId,
           accountUserId: authorization.accountUserId,

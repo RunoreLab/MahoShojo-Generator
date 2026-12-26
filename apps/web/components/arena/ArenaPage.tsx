@@ -1,14 +1,17 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { AdvancedArenaPageView, getArenaCardLibrarySelectionOptions } from '@mahoshojo/ui-web/arena';
 
 import BattleDataModal from '@/components/BattleDataModal';
-import DataCardDetailsModal from '@/components/DataCardDetailsModal';
 import Footer from '@/components/Footer';
-import { ErrorMessage } from '@/components/ErrorMessage';
+import { ArenaFeedbackMessage } from './shared/ArenaFeedbackMessage';
+import { DeferredChunkBoundary } from '@/components/shared/DeferredChunkBoundary';
+import { createDeferredModuleLoader } from '@/lib/client/loadDeferredModule';
 import { useAuth } from '@/lib/useAuth';
 import { ONLINE_DATA_CARD_TYPES } from '@mahoshojo/contracts/data-cards';
+import { getCombatantCardLibrarySelectionId } from '@mahoshojo/domain/arena-file-parser';
 
 import { BattleHeader } from './components/BattleHeader';
 import { PresetSelector } from './components/PresetSelector';
@@ -38,13 +41,11 @@ import {
 } from './types';
 import { useBattleActions } from './hooks/useBattleActions';
 import { useLanguagesQuery } from './hooks/useArenaData';
-import { ArenaRankingModal } from './components/ArenaRankingModal';
 import { ArenaCommunitySection } from './shared/ArenaCommunitySection';
 import { ArenaPageLinks } from './shared/ArenaPageLinks';
 import { ArenaRankingLinks } from './shared/ArenaRankingLinks';
 import { ArenaRoomProvider } from './multiplayer/useArenaRoom';
 import { ArenaEditorWorkspaceBoundary } from './multiplayer/ArenaRoomProposalWorkspace';
-import { ArenaRoomDialog } from './multiplayer/ArenaRoomDialog';
 import { ArenaEditorWorkspaceLayout } from './editor/ArenaEditorWorkspaceLayout';
 import {
   countArenaSelectedReferenceItems,
@@ -52,18 +53,26 @@ import {
   MAX_ARENA_REFERENCE_ITEMS,
 } from '@/lib/arena/resource-budget';
 
+const DataCardDetailsModal = lazy(createDeferredModuleLoader(() => import('@/components/DataCardDetailsModal')));
+const ArenaRankingModal = lazy(createDeferredModuleLoader(
+  () => import('./components/ArenaRankingModal').then((module) => ({ default: module.ArenaRankingModal })),
+));
+const ArenaRoomDialog = lazy(createDeferredModuleLoader(
+  () => import('./multiplayer/ArenaRoomDialog').then((module) => ({ default: module.ArenaRoomDialog })),
+));
+const loadMultiplayerModule = createDeferredModuleLoader(() => import('./multiplayer/ArenaMultiplayerPanel'));
 const ArenaMultiplayerPanel = dynamic(
-  () => import('./multiplayer/ArenaMultiplayerPanel').then((module) => (
+  () => loadMultiplayerModule().then((module) => (
     module.ArenaMultiplayerContextPanel
   )),
-  { ssr: false },
+  { ssr: false, loading: () => <p role="status">正在加载多人房间…</p> },
 );
 
 const ArenaMultiplayerResult = dynamic(
-  () => import('./multiplayer/ArenaMultiplayerPanel').then((module) => (
+  () => loadMultiplayerModule().then((module) => (
     module.ArenaMultiplayerContextResult
   )),
-  { ssr: false },
+  { ssr: false, loading: () => <p role="status">正在加载多人战报…</p> },
 );
 
 type ArenaPageProps = {
@@ -81,6 +90,7 @@ export function ArenaPage({ multiplayer }: ArenaPageProps = {}) {
   const [showImageModal, setShowImageModal] = useState(false);
   const [savedImageUrl, setSavedImageUrl] = useState<string | null>(null);
   const [showRankingModal, setShowRankingModal] = useState(false);
+  const [hasOpenedRankingModal, setHasOpenedRankingModal] = useState(false);
 
   const combatants = useBattleStore((state: BattleStoreState) => state.combatants);
   const scenario = useBattleStore((state: BattleStoreState) => state.scenario);
@@ -127,15 +137,10 @@ export function ArenaPage({ multiplayer }: ArenaPageProps = {}) {
     return auxCount > 0 ? `主情景：${main}｜辅助：${auxCount}` : `主情景：${main}`;
   }, [auxScenarios.length, battleMode, scenario.content, scenario.fileName]);
 
-  const selectedCharacterDataCardIds = useMemo(() => {
-    const out: string[] = [];
-    combatants.forEach((c) => {
-      if ('sourceDataCardId' in c && typeof c.sourceDataCardId === 'string' && c.sourceDataCardId) {
-        out.push(c.sourceDataCardId);
-      }
-    });
-    return out;
-  }, [combatants]);
+  const selectedCharacterSelectionIds = useMemo(
+    () => combatants.map(getCombatantCardLibrarySelectionId).filter((id): id is string => id !== null),
+    [combatants],
+  );
 
   const selectedScenarioDataCardIds = useMemo(() => {
     return typeof scenario?.sourceDataCardId === 'string' && scenario.sourceDataCardId ? [scenario.sourceDataCardId] : [];
@@ -181,6 +186,11 @@ export function ArenaPage({ multiplayer }: ArenaPageProps = {}) {
     setShowBattleDataModal(true);
   };
 
+  const handleOpenRankingModal = () => {
+    setHasOpenedRankingModal(true);
+    setShowRankingModal(true);
+  };
+
   const handleSaveImage = (imageUrl: string) => {
     setSavedImageUrl(imageUrl);
     setShowImageModal(true);
@@ -196,33 +206,18 @@ export function ArenaPage({ multiplayer }: ArenaPageProps = {}) {
 
   const page = (
     <>
-      <div className="magic-background-white">
-        <div className="arena-page-shell mx-auto w-full max-w-[1380px] px-4 pb-8 pt-6 sm:px-6 lg:px-8">
-          <div
-            className="rounded-[28px] border p-5 sm:p-6 xl:p-8"
-            style={{
-              borderColor: 'var(--app-border-strong)',
-              background: 'var(--app-surface-90)',
-              boxShadow: 'var(--app-card-shadow)',
-              backdropFilter: 'blur(10px)',
-            }}
-          >
-            <BattleHeader />
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm">
-              <ArenaRankingLinks onOpenRankingModal={() => setShowRankingModal(true)} />
-              <ArenaPageLinks variant="full" />
-            </div>
-
-            {multiplayer?.enabled ? (
-              <ArenaMultiplayerPanel
-                enabled
-                origin={multiplayer.origin}
-                authLoading={authLoading}
-                isAuthenticated={isAuthenticated}
-                displayName={user?.username ?? '玩家'}
-              />
-            ) : null}
-
+      <AdvancedArenaPageView
+        header={<BattleHeader />}
+        links={<><ArenaRankingLinks onOpenRankingModal={handleOpenRankingModal} /><ArenaPageLinks variant="full" /></>}
+        beforeWorkspace={multiplayer?.enabled ? <DeferredChunkBoundary mode="inline" label="多人房间"><ArenaMultiplayerPanel enabled origin={multiplayer.origin} authLoading={authLoading} isAuthenticated={isAuthenticated} displayName={user?.username ?? '玩家'} /></DeferredChunkBoundary> : null}
+        result={<>
+          {multiplayer?.enabled ? <DeferredChunkBoundary mode="inline" label="多人战报"><ArenaMultiplayerResult onSaveImage={handleSaveImage} /></DeferredChunkBoundary> : null}
+          <BattleResult onSaveImage={handleSaveImage} />
+          <BattleStorySessionPanel onSaveImage={handleSaveImage} />
+        </>}
+        homeLink={<button onClick={() => window.location.assign('/')} className="footer-link">返回首页</button>}
+        footer={<Footer />}
+      >
             <ArenaEditorWorkspaceBoundary>
               <ArenaEditorWorkspaceLayout
                 disabled={isGenerating}
@@ -342,12 +337,7 @@ export function ArenaPage({ multiplayer }: ArenaPageProps = {}) {
                       <>
                         <BattleActions />
                         {error && (
-                          <ErrorMessage
-                            message={error}
-                            className={`p-4 rounded-md mt-3 text-sm ${
-                              error.startsWith('❌') ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'
-                            }`}
-                          />
+                          <ArenaFeedbackMessage message={error} appearance="full" />
                         )}
                       </>
                     ),
@@ -362,49 +352,40 @@ export function ArenaPage({ multiplayer }: ArenaPageProps = {}) {
                 ]}
               />
             </ArenaEditorWorkspaceBoundary>
-          </div>
-
-          {multiplayer?.enabled ? (
-            <ArenaMultiplayerResult onSaveImage={handleSaveImage} />
-          ) : null}
-          <BattleResult onSaveImage={handleSaveImage} />
-          <BattleStorySessionPanel onSaveImage={handleSaveImage} />
-
-          <div className="text-center" style={{ marginTop: '2rem' }}>
-            <button onClick={() => window.location.assign('/')} className="footer-link">
-              返回首页
-            </button>
-          </div>
-
-          <Footer />
-        </div>
-      </div>
+      </AdvancedArenaPageView>
 
       {showImageModal && savedImageUrl ? (
-        <ArenaRoomDialog
-          open
-          titleId="arena-saved-image-dialog-heading"
-          title="保存战报图片"
-          description="长按图片保存到相册。"
-          widthClassName="max-w-lg"
-          onClose={() => {
-            setShowImageModal(false);
-            setSavedImageUrl(null);
-          }}
-        >
-          <div aria-label="战报图片" className="items-center flex flex-col p-2">
-            <img src={savedImageUrl} alt="魔法少女战斗报告" className="w-full h-auto rounded-lg mx-auto" />
-          </div>
-        </ArenaRoomDialog>
+        <DeferredChunkBoundary onClose={() => {
+          setShowImageModal(false);
+          setSavedImageUrl(null);
+        }}>
+          <ArenaRoomDialog
+            open
+            titleId="arena-saved-image-dialog-heading"
+            title="保存战报图片"
+            description="长按图片保存到相册。"
+            widthClassName="max-w-lg"
+            onClose={() => {
+              setShowImageModal(false);
+              setSavedImageUrl(null);
+            }}
+          >
+            <div aria-label="战报图片" className="items-center flex flex-col p-2">
+              <img src={savedImageUrl} alt="魔法少女战斗报告" className="w-full h-auto rounded-lg mx-auto" />
+            </div>
+          </ArenaRoomDialog>
+        </DeferredChunkBoundary>
       ) : null}
 
       <BattleDataModal
         isOpen={showBattleDataModal}
         onClose={() => setShowBattleDataModal(false)}
-        onSelectCard={(card) => void handleSelectDataCard(card)}
+        onSelectCard={(card, context) => dataModalType === 'character'
+          ? handleToggleCombatantDataCard(card, true, context)
+          : handleSelectDataCard(card)}
         onToggleCard={
           dataModalType === 'character'
-            ? (card, nextSelected) => void handleToggleCombatantDataCard(card, nextSelected)
+            ? (card, nextSelected, context) => handleToggleCombatantDataCard(card, nextSelected, context)
             : (
               dataModalType === 'auxScenario'
                 ? (card, nextSelected) => void handleToggleAuxScenarioDataCard(card, nextSelected)
@@ -422,34 +403,26 @@ export function ArenaPage({ multiplayer }: ArenaPageProps = {}) {
             ? '选择辅助情景'
             : (dataModalType === 'material' ? '选择素材' : undefined)
         }
-        selectionMode={dataModalType === 'scenario' ? 'single' : 'multi'}
+        {...getArenaCardLibrarySelectionOptions({
+          purpose: dataModalType, characterCount: combatants.length, characterMaxSelected,
+          auxiliaryScenarioCount: auxScenarios.length, materialCount: materials.length, referenceRemainingCapacity,
+        })}
+        selectedSelectionIds={dataModalType === 'character' ? selectedCharacterSelectionIds : undefined}
         selectedCardIds={
           dataModalType === 'character'
-            ? selectedCharacterDataCardIds
+            ? undefined
             : (
               dataModalType === 'auxScenario'
                 ? selectedAuxScenarioDataCardIds
                 : (dataModalType === 'material' ? selectedMaterialDataCardIds : selectedScenarioDataCardIds)
             )
         }
-        selectedCountOverride={
-          dataModalType === 'character'
-            ? combatants.length
-            : (dataModalType === 'auxScenario' ? auxScenarios.length : (dataModalType === 'material' ? materials.length : undefined))
-        }
-        maxSelected={
-          dataModalType === 'character'
-            ? characterMaxSelected
-            : (
-              dataModalType === 'auxScenario'
-                ? auxScenarios.length + referenceRemainingCapacity
-                : (dataModalType === 'material' ? materials.length + referenceRemainingCapacity : undefined)
-            )
-        }
+
       />
 
       {selectedCombatant && (
-        <DataCardDetailsModal
+        <DeferredChunkBoundary onClose={() => setSelectedCombatant(null)}><DataCardDetailsModal
+          source={selectedCombatant.isPreset ? { kind: 'preset' } : { kind: 'local', label: '当前输入副本' }}
           isOpen
           onClose={() => setSelectedCombatant(null)}
           metaCardId={selectedCombatant.sourceDataCardId ? selectedCombatant.sourceDataCardId : null}
@@ -477,10 +450,10 @@ export function ArenaPage({ multiplayer }: ArenaPageProps = {}) {
             createdAt: selectedCombatant.sourceDataCardCreatedAt,
             updatedAt: selectedCombatant.sourceDataCardUpdatedAt,
           }}
-        />
+        /></DeferredChunkBoundary>
       )}
 
-      <ArenaRankingModal isOpen={showRankingModal} onClose={() => setShowRankingModal(false)} />
+      {hasOpenedRankingModal ? <DeferredChunkBoundary isOpen={showRankingModal} onClose={() => setShowRankingModal(false)}><ArenaRankingModal isOpen={showRankingModal} onClose={() => setShowRankingModal(false)} /></DeferredChunkBoundary> : null}
     </>
   );
 

@@ -16,10 +16,11 @@ import type {
 } from '@/lib/arena-room/controller';
 import type { ArenaRoomProposalWorkspace } from '@/components/arena/multiplayer/useArenaRoom';
 
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const sharedConfig = {
   battleMode: 'classic' as const,
+  reportFormat: 'markdown' as const,
   combatants: [{
     key: 'data-card:character-1',
     ref: { id: 'character-1', kind: 'character' as const, versionToken: 'v1' },
@@ -94,6 +95,11 @@ const stateFor = (
   unknownOperation: null,
   proposalOperation: null,
   proposalResultUnknown: false,
+  configPublishPending: false, configPublishResultUnknown: false,
+  managementOperation: null, managementResultUnknown: false,
+  generation: { mirror: null, phase: 'idle', status: null, authoritativeMarkdown: '', markdown: '', storyCursor: null,
+    gap: null, finalAuthoritative: false, generationRecordId: null, errorCode: null, recoveryCode: null,
+    pendingRequestId: null, startResultUnknown: false, result: null },
   session: {
     protocolVersion: 1,
     roomId: 'room-1',
@@ -115,13 +121,13 @@ const stateFor = (
 });
 
 const createController = () => ({
-  reconnect: vi.fn(),
+  endProposalTracking: vi.fn(), reconnect: vi.fn(),
   resolveProposal: vi.fn(async () => undefined),
   submitProposal: vi.fn(async () => undefined),
   withdrawProposal: vi.fn(async () => undefined),
 }) satisfies Pick<
   ArenaRoomController,
-  'reconnect' | 'resolveProposal' | 'submitProposal' | 'withdrawProposal'
+  'endProposalTracking' | 'reconnect' | 'resolveProposal' | 'submitProposal' | 'withdrawProposal'
 >;
 
 const createWorkspace = (): ArenaRoomProposalWorkspace => ({
@@ -385,6 +391,22 @@ describe('Arena Proposal panel real React interactions', () => {
 });
 
 describe('arena proposal change value presentation', () => {
+  it('shared host description preserves Web language names and technical details', async () => {
+    const languageProposal: ArenaProposal = {
+      ...proposal,
+      changes: [{
+        changeId: 'language', type: 'setSelectedLanguage', value: 'zh-TW',
+        expectedBase: { kind: 'value', value: 'zh-CN' },
+      }],
+    };
+    await act(async () => root.render(
+      <ArenaProposalPanel state={stateFor(host, [languageProposal])} controller={createController()} workspace={createWorkspace()} />,
+    ));
+    expect(container.querySelector('fieldset')?.textContent).toContain('语言改为 繁體中文');
+    expect(container.querySelector('input[type="checkbox"]')?.getAttribute('aria-label')).toBe('接受变更：语言改为 繁體中文');
+    expect(container.querySelector('details')?.textContent).toContain('提案基准：zh-CN');
+  });
+
   it('内部枚举值必须经 registry 转译，不进入一级文案', () => {
     expect(arenaProposalChangeProposedSummary({
       changeId: 'mode',
@@ -476,6 +498,38 @@ describe('房主人工覆盖真实交互', () => {
       expectedRevision: 2, overrideChangeIds: ['guidance'],
     }));
   });
+  it('共源审阅失效后回到旧快照不会复活此前的覆盖同意', async () => {
+    const controller = createController(); const original = reviewState();
+    await renderReview(original, controller);
+    await act(async () => button('采用提案值').click());
+    await renderReview(reviewState(overrideProposal(), 2, 'D'), controller);
+    await renderReview(original, controller);
+    expect(button('采用提案值').getAttribute('aria-pressed')).toBe('false');
+    expect(button('接受所选').disabled).toBe(true);
+    expect(controller.resolveProposal).not.toHaveBeenCalled();
+  });
+  it('宿主 controller 换代即使同房间同修订也需重新确认覆盖', async () => {
+    const originalController = createController(); const replacementController = createController();
+    const state = reviewState();
+    await renderReview(state, originalController);
+    await act(async () => button('采用提案值').click());
+    await renderReview(state, replacementController);
+    expect(button('接受所选').disabled).toBe(true);
+    expect(button('采用提案值').getAttribute('aria-pressed')).toBe('false');
+    await renderReview(state, originalController);
+    expect(button('接受所选').disabled).toBe(true);
+    expect(originalController.resolveProposal).not.toHaveBeenCalled();
+    expect(replacementController.resolveProposal).not.toHaveBeenCalled();
+  });
+  it('共源普通接受允许无关 revision 前进且不构造 override', async () => {
+    const controller = createController();
+    await renderReview(reviewState(overrideProposal(), 7, 'A'), controller);
+    expect(button('接受所选').disabled).toBe(false);
+    await act(async () => button('接受所选').click());
+    expect(controller.resolveProposal).toHaveBeenCalledWith('proposal-override', {
+      expectedRoomEpoch: 'epoch-1', expectedRevision: 7, resolution: 'accept-selected', selectedChangeIds: ['guidance'],
+    });
+  });
   it('即使 timestamp 未变，提案内容更新也不能沿用旧同ID覆盖', async () => {
     const controller = createController(); await renderReview(reviewState(), controller);
     await act(async () => button('采用提案值').click());
@@ -492,6 +546,26 @@ describe('房主人工覆盖真实交互', () => {
     expect(button('保留当前值').disabled).toBe(true);
     expect(button('接受所选').disabled).toBe(true);
     await act(async () => button('采用提案值').click());
+    expect(controller.resolveProposal).not.toHaveBeenCalled();
+  });
+  it('提案业务结局独立于重连提示显示', async () => {
+    await renderReview({ ...reviewState(), notice: '已连接房间',
+      proposalOutcome: '提案已部分接受，具体裁决范围无法核对' }, createController());
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('提案已部分接受，具体裁决范围无法核对');
+  });
+  it('unknown 提供明确结束入口，结束后先读取且不能重复裁决', async () => {
+    const controller = createController();
+    await renderReview({ ...reviewState(), proposalResultUnknown: true,
+      proposalTracking: { id: 'tracking-1', phase: 'unknown' } }, controller);
+    await act(async () => button('结束本机跟踪（不取消服务器操作）').click());
+    expect(controller.endProposalTracking).toHaveBeenCalledWith('tracking-1');
+    await renderReview({ ...reviewState(), proposalResultUnknown: false,
+      proposalTracking: { id: 'tracking-1', phase: 'ended-needs-read' } }, controller);
+    expect(container.textContent).toContain('不取消服务器操作');
+    expect(button('接受所选').disabled).toBe(true);
+    expect(button('拒绝全部').disabled).toBe(true);
+    await act(async () => button('重新连接并对账').click());
+    expect(controller.reconnect).toHaveBeenCalledOnce();
     expect(controller.resolveProposal).not.toHaveBeenCalled();
   });
   it('目标消失显示原因且不提供采用按钮', async () => {

@@ -1,9 +1,20 @@
 import type { BattleReportGenerationCombatantRow } from './battle-report-generation-combatants';
+import { ARENA_STRICT_POLICY, isSelfSelectedStrictPolicy } from '@mahoshojo/domain/arena-strict-setup';
 import { PRESET_LIST } from '@/lib/presets';
 import { isStrictRankedModelBlacklisted } from '@/lib/arena/ranked-model-policy';
-import { computeArenaBaseTier, type ArenaBaseTier, type ArenaTier } from '@/lib/arena/tier';
-import { shouldEnforceStrictRangeLimit } from '@/lib/arena/strict-range';
-import { buildArenaTerminalEffectIdempotencyKey } from '@mahoshojo/hosted-runtime/arena-generation';
+import type { ArenaTier } from '@/lib/arena/tier';
+import { getStrictRangeCheckResult } from '@/lib/arena/strict-range';
+export {
+  getStrictMaxAbsDiffForRatings, getStrictRangeCheckResult,
+  STRICT_LOW_GAMES_THRESHOLD, STRICT_LOW_GAMES_MAX_ABS_DIFF,
+  type StrictRangeCheckResult,
+} from '@/lib/arena/strict-range';
+import {
+  buildArenaTerminalEffectIdempotencyKey, digestArenaRatingJson,
+  isCurrentArenaPresetRatingBinding, parseArenaRatingEntityBinding,
+} from '@mahoshojo/hosted-runtime/arena-generation';
+import { countStrictMatchUsage, verifyStrictMatch } from '@mahoshojo/hosted-runtime/admin/strict-match';
+import type { AdminDatabase } from '@mahoshojo/hosted-runtime/admin/database';
 
 export type ArenaQueue = 'strict' | 'free';
 export type ArenaEntityType = 'data_card' | 'preset';
@@ -22,8 +33,6 @@ export interface ArenaRatingSnapshot {
   losses: number;
   draws: number;
 }
-
-type ArenaRatingRangeSnapshot = Pick<ArenaRatingSnapshot, 'rating' | 'games'>;
 
 export interface ArenaEligibilitySnapshot {
   status: string | null;
@@ -49,8 +58,7 @@ export const STRICT_DEDUP_WINDOW_MS = 360 * 60 * 1000;
 export const FREE_DEDUP_WINDOW_MS = 10 * 60 * 1000;
 export const STRICT_DAILY_LIMIT = 20;
 export const STRICT_SAME_PAIR_DAILY_LIMIT = 2;
-export const STRICT_LOW_GAMES_THRESHOLD = 10;
-export const STRICT_LOW_GAMES_MAX_ABS_DIFF = 400;
+export const ARENA_RANDOM_STRICT_POLICY = 'random:v1';
 
 export type StrictSeasonExtremaState = {
   seasonPeakRating: number;
@@ -129,55 +137,6 @@ export const computeStrictSeasonExtremaAfterApplied = (input: {
   };
 };
 
-const STRICT_MAX_ABS_DIFF_BY_TIER: Record<ArenaBaseTier, number> = {
-  '无牌': 2000,
-  '白牌': 1000,
-  '字牌': 900,
-  '花牌': 800,
-  '权杖': 1000,
-};
-
-export const getStrictMaxAbsDiffForRatings = (a: ArenaRatingRangeSnapshot, b: ArenaRatingRangeSnapshot): number => {
-  const aTier = computeArenaBaseTier(a.rating, a.games);
-  const bTier = computeArenaBaseTier(b.rating, b.games);
-  const pick = a.rating > b.rating ? aTier : b.rating > a.rating ? bTier : (a.games >= b.games ? aTier : bTier);
-  return STRICT_MAX_ABS_DIFF_BY_TIER[pick] ?? 1000;
-};
-
-export type StrictRangeCheckResult = {
-  absDiff: number;
-  maxAbsDiff: number;
-  exceededBy: number;
-  aRating: number;
-  bRating: number;
-  aGames: number;
-  bGames: number;
-  lowGamesTightened: boolean;
-};
-
-export const getStrictRangeCheckResult = (
-  a: ArenaRatingRangeSnapshot,
-  b: ArenaRatingRangeSnapshot,
-): StrictRangeCheckResult | null => {
-  if (!shouldEnforceStrictRangeLimit(a, b)) return null;
-
-  const absDiff = Math.abs(a.rating - b.rating);
-  const baseMaxAbsDiff = getStrictMaxAbsDiffForRatings(a, b);
-  const lowGamesTightened = a.games < STRICT_LOW_GAMES_THRESHOLD || b.games < STRICT_LOW_GAMES_THRESHOLD;
-  const maxAbsDiff = lowGamesTightened ? Math.min(baseMaxAbsDiff, STRICT_LOW_GAMES_MAX_ABS_DIFF) : baseMaxAbsDiff;
-
-  return {
-    absDiff,
-    maxAbsDiff,
-    exceededBy: Math.max(0, absDiff - maxAbsDiff),
-    aRating: a.rating,
-    bRating: b.rating,
-    aGames: a.games,
-    bGames: b.games,
-    lowGamesTightened,
-  };
-};
-
 export type StrictDailyUsage = {
   sinceIso: string;
   used: number;
@@ -222,6 +181,9 @@ type ArenaRatingsRepoBundle = {
     isPublic: number | boolean | null;
     reviewStatus: string | null;
     deletedAt: string | null;
+    data?: string | null;
+    updatedAt?: string | null;
+    userId?: number;
   }>>;
   getArenaEligibilitySnapshotByGenerationId: (db: unknown, generationId: string) => Promise<ArenaEligibilitySnapshot | null>;
   listGenerationCombatantsByGenerationId: (db: unknown, generationId: string) => Promise<BattleReportGenerationCombatantRow[]>;
@@ -274,14 +236,17 @@ type ArenaRatingsRepoBundle = {
     eventId: string,
     status: ArenaRatingEventStatus,
     options?: { skipReason?: string | null },
-  ) => Promise<void>;
+  ) => Promise<boolean | void>;
   applyArenaRatingsUpdateIfBothMatch: (
     db: unknown,
     queue: ArenaQueue,
     entities: [ArenaEntity, ArenaEntity],
     computed: ArenaRatingEventComputedPayload,
     appliedAtIso: string,
-  ) => Promise<'applied' | 'already-applied' | 'conflict'>;
+    identityGuards?: readonly ArenaRatingIdentityGuard[] | null,
+    eventId?: string,
+    requiredOwnedUserId?: number,
+  ) => Promise<'applied' | 'already-applied' | 'conflict' | 'identity-conflict' | 'event-skipped'>;
 };
 
 let arenaRatingsRepoBundleForTests: ArenaRatingsRepoBundle | null = null;
@@ -378,7 +343,10 @@ export const getStrictDailyUsage = async (userId: number): Promise<StrictDailyUs
     const bundle = await readArenaRatingsRepoBundle();
     if (!bundle) return null;
     const sinceIso = startOfUtcDayIso();
-    const used = await bundle.countStrictAppliedEventsSince(bundle.db, userId, sinceIso);
+    const native = (bundle.db as typeof bundle.db & { $client?: AdminDatabase }).$client;
+    const used = native
+      ? await countStrictMatchUsage(native, userId, sinceIso)
+      : await bundle.countStrictAppliedEventsSince(bundle.db, userId, sinceIso);
     return {
       sinceIso,
       used,
@@ -478,7 +446,9 @@ export const computeEloUpdate = (
   return { kA, kB, expectedA, expectedB, scoreA, scoreB, deltaA, deltaB };
 };
 
-const normalizeWinnerToken = (value: string): string => {
+const stripWinnerPunctuation = (text: string): string => text.replace(/[。！!？?；;：:、，,.\s]+$/u, '').trim();
+
+const normalizeWinnerText = (value: string): string => {
   let normalized = value.trim();
 
   // 统一 Unicode 形态，尽量降低全角/兼容字符差异对匹配的影响
@@ -518,16 +488,14 @@ const normalizeWinnerToken = (value: string): string => {
     .replace(/[\s"'“”‘’【】\[\]<>《》]+$/g, '')
     .trim();
 
-  normalized = normalized.replace(/\s+/g, ' ').trim();
-
-  // 去掉结尾括号尾注（如：雪绒（P1） / 看守（魔女残骸））
-  normalized = normalized.replace(/[（(][^）)]*[）)]\s*$/u, '').trim();
-
-  // 去掉尾部标点/空白
-  normalized = normalized.replace(/[。！!？?；;：:、，,.\s]+$/u, '').trim();
-
-  return normalized;
+  return stripWinnerPunctuation(normalized.replace(/\s+/g, ' '));
 };
+
+// 兼容“雪绒（P1）”等尾注。保留完整文本供精确匹配使用。
+const stripWinnerSuffix = (text: string): string =>
+  stripWinnerPunctuation(text.replace(/\([^()]*\)$/u, ''));
+
+const normalizeWinnerToken = (value: string): string => stripWinnerSuffix(normalizeWinnerText(value));
 
 const normalizeForSimilarity = (value: string): string => {
   let normalized = value.trim();
@@ -673,7 +641,8 @@ export const parseWinnerSlot = (winnerRaw: string | null, combatantNames: [strin
   if (!winner) return { ok: false, skipReason: 'winner-empty' };
   const maybeMultiWinner = isMultiWinner(winner) || hasExplicitMultiWinnerKeyword(winner);
 
-  const normalizedWinner = normalizeWinnerToken(winner);
+  const fullWinner = normalizeWinnerText(winner);
+  const normalizedWinner = stripWinnerSuffix(fullWinner);
   if (!normalizedWinner) return { ok: false, skipReason: 'winner-empty' };
 
   const loweredWinner = normalizedWinner.toLowerCase();
@@ -688,7 +657,22 @@ export const parseWinnerSlot = (winnerRaw: string | null, combatantNames: [strin
     return { ok: true, winnerSlot: 0 };
   }
 
-  const normalizedNames = combatantNames.map((name) => normalizeWinnerToken(name));
+  const fullNames = combatantNames.map(normalizeWinnerText);
+  const normalizedNames = fullNames.map(stripWinnerSuffix);
+
+  // 仅对单胜者的“真名（代号）”做精确匹配，括号内不做模糊推断。
+  const suffix = /^[^()]+\(([^()]+)\)$/u.exec(fullWinner);
+  if (suffix && !maybeMultiWinner) {
+    const inside = suffix[1].trim();
+    // 完整登记名可区分“雪绒（甲）”和“雪绒（乙）”。
+    const hasFullMatch = fullNames.includes(fullWinner);
+    const matches = fullNames.map((name, index) =>
+      (inside !== '' && name === inside) ||
+      (hasFullMatch ? name === fullWinner : normalizedNames[index] === normalizedWinner)
+    );
+    if (matches[0] && matches[1]) return { ok: false, skipReason: 'winner-ambiguous' };
+    if (matches[0] || matches[1]) return { ok: true, winnerSlot: matches[0] ? 1 : 2 };
+  }
 
   const matchSingleWinnerToIndex = (winnerToken: string): number | null => {
     const token = normalizeWinnerToken(winnerToken);
@@ -931,7 +915,9 @@ export const isStrictEligible = (snapshot: ArenaEligibilitySnapshot, combatants:
   // - 旧版：必须存在 rankedMatchOk=true
   // - 新版：通过 arenaStrictPolicy 标记启用（避免历史战报被“回溯计分”）
   const strictPolicy = readExtraJsonString(snapshot.extraJson, 'arenaStrictPolicy');
-  if (strictPolicy !== '1+3:v1') {
+  // 服务器锁定的随机匹配由持久匹配记录认证，不能靠客户端标记或旧票据进入严格结算。
+  if (strictPolicy === 'free:v1') return false;
+  if (strictPolicy !== ARENA_RANDOM_STRICT_POLICY && !isSelfSelectedStrictPolicy(strictPolicy)) {
     // 严格排位（旧版）：必须由“排位匹配”签发票据并在生成时验证通过。
     // 缺失/无效都按“宁可漏算”处理为不具备资格（用于禁止 strict 自由挑对手）。
     if (readExtraJsonBoolean(snapshot.extraJson, 'rankedMatchOk') !== true) return false;
@@ -1006,47 +992,60 @@ export const isFreeEligible = (snapshot: ArenaEligibilitySnapshot): boolean => {
   return true;
 };
 
-const validateStrictPublicDataCardEntities = async (
+type ArenaRatingIdentityGuard = {
+  id: string;
+  data: string;
+  updatedAt: string;
+  authorizedUserId: number | null;
+};
+
+const validateRatingEntityBinding = async (
+  snapshot: ArenaEligibilitySnapshot,
   entities: [ArenaEntity, ArenaEntity],
-  requiredBundle?: ArenaRatingsRepoBundle,
-): Promise<{ ok: true } | { ok: false; skipReason: 'strict-not-public' | 'strict-not-approved' | 'strict-not-character' | 'strict-card-missing' }> => {
-  const dataCardIds = entities
-    .filter((e) => e.entityType === 'data_card')
-    .map((e) => e.entityId)
-    .filter(Boolean);
-
-  if (dataCardIds.length === 0) return { ok: true };
-
-  try {
-    const bundle = requiredBundle ?? await readArenaRatingsRepoBundle();
-    if (!bundle) {
-      if (requiredBundle) throw new Error('ARENA_RATING_REPOSITORY_UNAVAILABLE');
-      return { ok: false, skipReason: 'strict-card-missing' };
-    }
-    const rows = await bundle.getStrictQueueDataCardsByIds(bundle.db, dataCardIds);
-
-    const byId = new Map<string, (typeof rows)[number]>();
-    rows.forEach((row) => {
-      const id = typeof row?.id === 'string' ? row.id.trim() : '';
-      if (!id) return;
-      byId.set(id, row);
-    });
-
-    for (const id of dataCardIds) {
-      const row = byId.get(id);
-      if (!row || row.deletedAt) return { ok: false, skipReason: 'strict-card-missing' };
-      if (row.type !== 'character') return { ok: false, skipReason: 'strict-not-character' };
-      const isPublic = row.isPublic === 1 || row.isPublic === true;
-      if (!isPublic) return { ok: false, skipReason: 'strict-not-public' };
-      if (row.reviewStatus !== 'approved') return { ok: false, skipReason: 'strict-not-approved' };
-    }
-
-    return { ok: true };
-  } catch (error) {
-    if (requiredBundle) throw error;
-    console.warn('校验严格排位数据卡可用性失败（降级为不计 strict）:', error);
-    return { ok: false, skipReason: 'strict-card-missing' };
+  queue: ArenaQueue,
+  repository: ArenaRatingsRepoBundle,
+): Promise<{ ok: true; guards: ArenaRatingIdentityGuard[] } | { ok: false; skipReason: string }> => {
+  let raw: unknown;
+  try { raw = JSON.parse(snapshot.extraJson ?? '{}').ratingEntityBinding; } catch { raw = null; }
+  const binding = parseArenaRatingEntityBinding(raw);
+  if (!binding) return { ok: false, skipReason: 'entity-binding-missing' };
+  if (binding.status !== 'bound') return { ok: false, skipReason: binding.reason };
+  if (entities[0].entityType === entities[1].entityType && entities[0].entityId === entities[1].entityId) {
+    return { ok: false, skipReason: 'entity-body-mismatch' };
   }
+  if (binding.entities.some((bound, index) => bound.entityType !== entities[index].entityType
+    || bound.entityId !== entities[index].entityId)) return { ok: false, skipReason: 'entity-body-mismatch' };
+  const ids = binding.entities.filter((entity) => entity.entityType === 'data_card').map((entity) => entity.entityId);
+  let rows: Awaited<ReturnType<ArenaRatingsRepoBundle['getStrictQueueDataCardsByIds']>>;
+  try { rows = ids.length ? await repository.getStrictQueueDataCardsByIds(repository.db, ids) : []; }
+  catch { return { ok: false, skipReason: 'entity-reference-unavailable' }; }
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const guards: ArenaRatingIdentityGuard[] = [];
+  for (const entity of binding.entities) {
+    if (entity.entityType === 'preset') {
+      if (!isCurrentArenaPresetRatingBinding(entity)) return { ok: false, skipReason: 'entity-version-changed' };
+      continue;
+    }
+    const row = byId.get(entity.entityId);
+    if (!row || row.deletedAt || row.type !== 'character' || typeof row.data !== 'string'
+      || typeof row.updatedAt !== 'string') return { ok: false, skipReason: 'entity-reference-unavailable' };
+    const isPublic = (row.isPublic === 1 || row.isPublic === true) && row.reviewStatus === 'approved';
+    if (queue === 'strict' && !isPublic) return { ok: false, skipReason: 'strict-not-public' };
+    if (!isPublic && row.userId !== entity.authorizedUserId) {
+      return { ok: false, skipReason: 'entity-reference-unavailable' };
+    }
+    let digest: string | null = null;
+    try { digest = await digestArenaRatingJson(JSON.parse(row.data)); } catch { /* fail closed */ }
+    if (row.updatedAt !== entity.updatedAt || digest !== entity.contentDigest) {
+      return { ok: false, skipReason: 'entity-version-changed' };
+    }
+    guards.push({ id: entity.entityId, data: row.data, updatedAt: row.updatedAt, authorizedUserId: entity.authorizedUserId });
+  }
+  if (queue === 'strict' && readExtraJsonString(snapshot.extraJson, 'arenaStrictPolicy') === ARENA_STRICT_POLICY
+    && !ids.some((id) => snapshot.userId != null && byId.get(id)?.userId === snapshot.userId)) {
+    return { ok: false, skipReason: 'strict-no-owned-combatant' };
+  }
+  return { ok: true, guards };
 };
 
 export async function getArenaEligibilitySnapshotByGenerationId(
@@ -1124,7 +1123,14 @@ export async function settleArenaRatingsForGeneration(
         await repository.markArenaRatingEventApplied(repository.db, eventId, new Date().toISOString());
         return;
       }
-      await repository.markArenaRatingEventStatus(repository.db, eventId, status, options);
+      const changed = await repository.markArenaRatingEventStatus(repository.db, eventId, status, options);
+      if (changed === false && status === 'skipped' && options?.skipReason?.startsWith('entity-')) {
+        const latest = await repository.getArenaRatingEventById(repository.db, eventId);
+        if (latest?.status === 'applied' || latest?.status === 'skipped') return;
+        // A concurrent rating write may have reached after-state. Keep finalization
+        // pending so the normal retry reconciles it; never claim a skipped success.
+        throw new Error('ARENA_RATING_IDENTITY_SETTLEMENT_RETRY');
+      }
     };
     const readCurrentRatings = async (
       queue: ArenaQueue,
@@ -1173,9 +1179,17 @@ export async function settleArenaRatingsForGeneration(
     const [aEntity, bEntity] = entities as [ArenaEntity, ArenaEntity];
 
     const pairKey = buildPairKey(aEntity, bEntity);
-    const isNewStrictPolicy = readExtraJsonString(snapshot.extraJson, 'arenaStrictPolicy') === '1+3:v1';
+    const strictPolicy = readExtraJsonString(snapshot.extraJson, 'arenaStrictPolicy');
+    const isNewStrictPolicy = isSelfSelectedStrictPolicy(strictPolicy);
+    const isRandomStrictPolicy = strictPolicy === ARENA_RANDOM_STRICT_POLICY;
 
     let strictEligible = isStrictEligible(eligibilitySnapshot, combatants);
+    if (strictEligible && isRandomStrictPolicy) {
+      const native = (repository.db as typeof repository.db & { $client?: AdminDatabase }).$client;
+      strictEligible = native
+        ? await verifyStrictMatch(native, snapshot.userId!, generationId, [aEntity, bEntity])
+        : false;
+    }
     const freeEligible = isFreeEligible(eligibilitySnapshot);
     if (!strictEligible && !freeEligible) return;
 
@@ -1280,7 +1294,7 @@ export async function settleArenaRatingsForGeneration(
       }
     }
 
-    if (shouldApplyStrict && snapshot.userId != null) {
+    if (shouldApplyStrict && !isRandomStrictPolicy && snapshot.userId != null) {
       const exceeded = await repository.countStrictAppliedEventsSince(
         repository.db,
         snapshot.userId,
@@ -1310,6 +1324,9 @@ export async function settleArenaRatingsForGeneration(
     if (shouldApplyFree) queuesToApply.push('free');
     for (const queue of queuesToApply) {
       const eventId = buildArenaRatingEventId(generationId, queue);
+      const priorEvent = await repository.getArenaRatingEventById(repository.db, eventId);
+      if (priorEvent?.status === 'applied' || priorEvent?.status === 'skipped') continue;
+      if (priorEvent?.status === 'failed') throw new Error('ARENA_RATING_EVENT_FAILED');
 
       if (queue === 'free' && shouldApplyStrict) {
         // strict 命中时同时更新 free：为保持 strict ⊆ free，free 不再额外按 IP 去重。
@@ -1338,6 +1355,24 @@ export async function settleArenaRatingsForGeneration(
           });
           continue;
         }
+      }
+
+      const initialIdentity = await validateRatingEntityBinding(snapshot, [aEntity, bEntity], queue, repository);
+      if (!initialIdentity.ok) {
+        if (!priorEvent) {
+          const insertedSkip = await insertEvent({ id: eventId, generationId, queue, status: 'skipped',
+            skipReason: initialIdentity.skipReason, userId: snapshot.userId,
+            ipAnonymized: snapshot.ipAnonymized, pairKey, a: aEntity, b: bEntity, winnerSlot });
+          if (!insertedSkip) {
+            const latest = await repository.getArenaRatingEventById(repository.db, eventId);
+            if (latest?.status !== 'applied' && latest?.status !== 'skipped') {
+              throw new Error('ARENA_RATING_IDENTITY_SETTLEMENT_RETRY');
+            }
+          }
+          continue;
+        }
+        // Only an already-applied pending event may bypass the new binding rule.
+        // Its computed snapshots below prove reconciliation, not fresh authority.
       }
 
       const inserted = await insertEvent({
@@ -1384,28 +1419,6 @@ export async function settleArenaRatingsForGeneration(
         continue;
       }
 
-      if (queue === 'strict' && isNewStrictPolicy) {
-        const strictEntities = await validateStrictPublicDataCardEntities(
-          [aEntity, bEntity],
-          repository,
-        );
-        if (!strictEntities.ok) {
-          await markEventStatus(eventId, 'skipped', { skipReason: strictEntities.skipReason });
-          continue;
-        }
-
-        const involvesPreset = aEntity.entityType === 'preset' || bEntity.entityType === 'preset';
-        if (!involvesPreset) {
-          const rangeCheck = getStrictRangeCheckResult(
-            { rating: aCurrent.rating, games: aCurrent.games },
-            { rating: bCurrent.rating, games: bCurrent.games },
-          );
-          if (rangeCheck && rangeCheck.exceededBy > 0) {
-            await markEventStatus(eventId, 'skipped', { skipReason: 'strict-out-of-range' });
-            continue;
-          }
-        }
-      }
 
       const aWinInc = winnerSlot === 1 ? 1 : 0;
       const aLossInc = winnerSlot === 2 ? 1 : 0;
@@ -1416,6 +1429,7 @@ export async function settleArenaRatingsForGeneration(
 
       let computed: ArenaRatingEventComputedPayload | null = null;
       let shouldPersistComputedFields = true;
+      let reconcileAlreadyApplied = false;
 
       if (
         existingEvent &&
@@ -1436,6 +1450,7 @@ export async function settleArenaRatingsForGeneration(
           bCurrent.rating === existingEvent.b_after_rating &&
           bCurrent.games === existingEvent.b_after_games;
 
+        reconcileAlreadyApplied = alreadyApplied;
         const matchesBefore =
           aCurrent.rating === existingEvent.a_before_rating &&
           aCurrent.games === existingEvent.a_before_games &&
@@ -1519,6 +1534,29 @@ export async function settleArenaRatingsForGeneration(
         };
       }
 
+      // A pending event whose exact after-state is already present must finish
+      // its existing reconciliation, even if its card has since changed. No new
+      // rating delta is allowed without fresh validation and atomic source guards.
+      const identity = reconcileAlreadyApplied ? null : initialIdentity;
+      if (identity && !identity.ok) {
+        await markEventStatus(eventId, 'skipped', { skipReason: identity.skipReason });
+        continue;
+      }
+
+      if (!reconcileAlreadyApplied && queue === 'strict' && isNewStrictPolicy) {
+        const involvesPreset = aEntity.entityType === 'preset' || bEntity.entityType === 'preset';
+        if (!involvesPreset) {
+          const rangeCheck = getStrictRangeCheckResult(
+            { rating: aCurrent.rating, games: aCurrent.games },
+            { rating: bCurrent.rating, games: bCurrent.games },
+          );
+          if (rangeCheck && rangeCheck.exceededBy > 0) {
+            await markEventStatus(eventId, 'skipped', { skipReason: 'strict-out-of-range' });
+            continue;
+          }
+        }
+      }
+
       if (shouldPersistComputedFields) {
         const updated = await repository.updateArenaRatingEventComputedFields(
           repository.db,
@@ -1534,8 +1572,14 @@ export async function settleArenaRatingsForGeneration(
         [aEntity, bEntity],
         computed,
         new Date().toISOString(),
+        identity?.ok ? identity.guards : null,
+        eventId,
+        queue === 'strict' && strictPolicy === ARENA_STRICT_POLICY ? snapshot.userId ?? undefined : undefined,
       );
-      if (applied === 'applied' || applied === 'already-applied') {
+      if (applied === 'event-skipped') continue;
+      if (applied === 'identity-conflict') {
+        await markEventStatus(eventId, 'skipped', { skipReason: 'entity-version-changed' });
+      } else if (applied === 'applied' || applied === 'already-applied') {
         await markEventStatus(eventId, 'applied');
       } else {
         await markEventStatus(eventId, 'failed', { skipReason: 'rating-conflict' });

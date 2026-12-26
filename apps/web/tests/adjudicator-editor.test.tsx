@@ -81,3 +81,42 @@ describe('AdjudicatorEditor 连锁事件删除', () => {
     expect(initialEvents).toStrictEqual(initialSnapshot);
   });
 });
+
+it('手动编辑和增删保留其他结果，仅按要求补差、归一或均分', async () => {
+  function Form() {
+    const [events, setEvents] = React.useState<AdjudicatorEvent[]>([{ id: 'a', description: '', type: 'binary' }]);
+    return <AdjudicatorEditor events={events} onEventsChange={setEvents} />;
+  }
+  await act(async () => root.render(<Form />));
+  const fields = () => [...container.querySelectorAll<HTMLInputElement>('input[inputmode="numeric"]')];
+  const values = () => fields().map(field => field.value);
+  const click = async (label: string) => {
+    const button = [...container.querySelectorAll('button')].find(b => b.textContent === label || b.ariaLabel === label);
+    await act(async () => button!.click());
+  };
+  const edit = async (value: string) => {
+    const field = fields()[0];
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  await act(async () => container.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click());
+  expect(values()).toEqual(['50', '50']);
+  await edit('');
+  expect(values()).toEqual(['', '50']);
+  await edit('25');
+  await click('+ 添加新结果');
+  expect(values()).toEqual(['25', '50', '0']);
+  await click('为结果3填入剩余 25%');
+  expect(values()).toEqual(['25', '50', '25']);
+  await edit('75');
+  expect(container.textContent).toContain('已超出 50%');
+  await click('按比例调整至 100%');
+  expect(values()).toEqual(['50', '33', '17']);
+  await click('平均分配');
+  expect(values()).toEqual(['34', '33', '33']);
+  await click('删除结果 结果2');
+  expect(values()).toEqual(['34', '33']);
+  expect(container.textContent).toContain('还需分配 33%');
+});

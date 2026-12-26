@@ -50,12 +50,18 @@ export type ExternalLinkRenderProps = InternalLinkRenderProps;
  *   普通 `<a href>`，即浏览器默认导航。
  * - **站外**链接：宿主可以用 `renderExternalLink` 提供原生链接，或用 `onNavigateExternal` 调用打开能力。
  *   两者都缺省时渲染成**不可点击并说明原因**，而不是留一个点了没反应的
- *   链接。这与 `ProductNav` 的处理是同一套形状：Desktop 目前没有 opener 能力，于是站外内容在该运行时
+ *   链接。这与共源顶栏的处理是同一套形状：Desktop 目前没有 opener 能力，于是站外内容在该运行时
  *   里就是不可执行的，而不是「看起来能点但什么也不发生」。
  */
 export type MarkdownNavigationPolicy = {
   readonly onNavigateInternal?: ((href: string) => void) | undefined;
   readonly renderInternalLink?: ((link: InternalLinkRenderProps) => ReactNode) | undefined;
+  /**
+   * 渲染 `<a href>` 时把产品路径解析成运行时 href——hash-history 宿主（Desktop）传
+   * `(href) => '#' + href`，使「复制链接/新标签打开」落到正确地址。导航回调
+   * 仍收到未解析的产品路径。
+   */
+  readonly resolveInternalHref?: ((href: string) => string) | undefined;
   readonly onNavigateExternal?: ((href: string) => void) | undefined;
   readonly renderExternalLink?: ((link: ExternalLinkRenderProps) => ReactNode) | undefined;
   readonly externalBlockedReason?: string;
@@ -128,6 +134,7 @@ export function MarkdownBlock({
   externalMediaPolicy = DENY_EXTERNAL_MEDIA,
   onNavigateInternal,
   renderInternalLink,
+  resolveInternalHref,
   onNavigateExternal,
   renderExternalLink,
   externalBlockedReason = DEFAULT_EXTERNAL_BLOCKED_REASON,
@@ -212,7 +219,7 @@ export function MarkdownBlock({
     if (onNavigateInternal) {
       return (
         <a
-          href={href}
+          href={resolveInternalHref?.(href) ?? href}
           title={title}
           className={className}
           onClick={(event) => {
@@ -226,7 +233,7 @@ export function MarkdownBlock({
     }
 
     return (
-      <a href={href} title={title} className={className}>
+      <a href={resolveInternalHref?.(href) ?? href} title={title} className={className}>
         {children}
       </a>
     );
@@ -331,7 +338,9 @@ export function MarkdownBlock({
         return externalLink(normalizedHref, children, linkClassName, title);
       }
 
-      if (normalizedHref.startsWith('/')) {
+      // 同页锚点 `#frag` 也是站内链接：它必须由宿主的导航层处理（Desktop 的 hash history
+      // 里裸 `#frag` 会被当成名为 frag 的路由；Web 由 Next <Link> 做同页滚动）。
+      if (normalizedHref.startsWith('/') || normalizedHref.startsWith('#')) {
         return internalLink(normalizedHref, children, title, linkClassName);
       }
 
@@ -464,7 +473,7 @@ export function MarkdownBlock({
   };
 
   return (
-    <div className={className}>
+    <div className={['app-reading app-reading-width', className].filter(Boolean).join(' ')}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, ...remarkPlugins, [remarkMath, { singleDollarTextMath: true }]]}
         rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: 'ignore' }], ...rehypePlugins]}

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parse } from 'comment-json';
+import { parse as parseYaml } from 'yaml';
 
 const rootDirectory = process.cwd();
 
@@ -11,7 +12,11 @@ describe('phase 1 workspace structure', () => {
     expect(workspaceManifest).toContain('  - apps/*');
     expect(workspaceManifest).toContain('  - packages/*');
     expect(workspaceManifest).toContain('allowBuilds:');
-    expect(workspaceManifest).toContain('peerDependencyRules:');
+    const installPolicy = parseYaml(workspaceManifest) as {
+      peerDependencyRules?: { allowedVersions?: { next?: string } };
+    };
+    // A supported Next/OpenNext pair should satisfy the upstream peer range.
+    expect(installPolicy.peerDependencyRules?.allowedVersions?.next).toBeUndefined();
   });
 
   it('exposes only workspace orchestration scripts from the root package', () => {
@@ -23,7 +28,8 @@ describe('phase 1 workspace structure', () => {
     expect(packageJson.scripts['workspace:test']).toContain('--filter "./apps/*"');
     expect(packageJson.scripts['workspace:lint']).toContain('--filter "./packages/*"');
     expect(packageJson.scripts['workspace:build']).toContain('--filter "./apps/*"');
-    expect(packageJson.scripts['workspace:checks']).toContain('check:workspace:boundaries');
+    expect(packageJson.scripts['workspace:checks']).toContain('workspace:invariants');
+    expect(packageJson.scripts['workspace:invariants']).toContain('check:workspace:boundaries');
     expect(packageJson.scripts['workspace:verify']).toContain('workspace:checks');
     expect(packageJson.scripts['workspace:verify']).toContain('workspace:build');
     expect(packageJson.scripts['workspace:verify']).not.toContain('pnpm test');
@@ -71,7 +77,7 @@ describe('phase 1 workspace structure', () => {
 
     expect(configPackage.type).toBe('module');
     expect(configPackage.scripts.build).toContain('--noEmit');
-    expect(configPackage.devDependencies?.esbuild).toBe('^0.28.1');
+    expect(configPackage.devDependencies?.esbuild).toBe('^0.28.2');
     expect(existsSync(path.join(rootDirectory, 'packages/config/tsconfig.build.json'))).toBe(false);
     expect(packagesReadme).toContain('source-export');
     expect(packagesReadme).toContain('esbuild');
@@ -172,8 +178,10 @@ describe('G25D Web workspace app ownership', () => {
     expect(appManifest.scripts?.['typecheck:build']).toContain(
       'node --max-old-space-size=3072 node_modules/typescript/bin/tsc',
     );
+    // Next 16 默认 Turbopack；生产构建显式 --webpack——DR client bundle 门禁的
+    // fixture 豁免按 webpack chunk 命名设计，切 bundler 属独立评估。
     expect(appManifest.scripts?.['build:next']).toBe(
-      'pnpm run generate:content && pnpm run clean:next && pnpm run typecheck:build && next build '
+      'pnpm run generate:content && pnpm run clean:next && pnpm run typecheck:build && next build --webpack '
       + '&& node scripts/check-hosted-dr-client-bundle.mjs --dir .next/static',
     );
     expect(appManifest.scripts?.['build:sw']).toBeUndefined();
@@ -207,8 +215,11 @@ describe('G25D Web workspace app ownership', () => {
       };
     };
 
-    expect(rootTsconfig.compilerOptions?.baseUrl).toBe('.');
-    expect(rootTsconfig.compilerOptions?.paths?.['@/*']).toEqual(['apps/web/*']);
+    // TS 4.1 起 `paths` 不再依赖 `baseUrl`（见 8b0a7728：移除它以消除新版 TS 弃用告警，
+    // 映射值同时改为 `./` 前缀的相对写法）。真正要守的不变量是「`@/*` 仍解析到
+    // `apps/web/*`」，而不是 `baseUrl` 这个实现细节——钉回 baseUrl 会把弃用告警请回来。
+    expect(rootTsconfig.compilerOptions?.baseUrl).toBeUndefined();
+    expect(rootTsconfig.compilerOptions?.paths?.['@/*']).toEqual(['./apps/web/*']);
   });
 });
 
@@ -627,6 +638,19 @@ describe('desktop workspace app ownership', () => {
     }
   });
 
+  it('binds local pending exits to the same Native library without a renderer secret or file selector', () => {
+    const source = readFileSync(path.join(tauriDirectory, 'src', 'lib.rs'), 'utf8');
+    const abandon = source.slice(source.indexOf('fn abandon_arena_story_pending('), source.indexOf('fn begin_arena_story_pending_export('));
+    expect(abandon).toContain("State<'_, arena_hosted::ArenaState>");
+    expect(abandon).toContain('request: arena_story::pending::AbandonRequest');
+    expect(abandon).toMatch(/arena_hosted::abandon_story_pending\([\s\S]*library\.stories\(\)/u);
+    expect(abandon).not.toMatch(/secret_ref|path:|product: String|cloud:/u);
+    const exports = source.slice(source.indexOf('fn begin_arena_story_pending_export('), source.indexOf('// Dedicated story commands.'));
+    expect(exports).toContain('source: arena_story::markdown_export::StoryPendingExportSource');
+    expect(exports).toContain('.advance_pending_export(&token, offset, std::time::Instant::now())');
+    expect(exports).not.toMatch(/InvokeBody|absolute_path:|filename:|bytes:/u);
+  });
+
   it('exposes no plaintext secret read surface on the Rust command set', () => {
     const libSource = readFileSync(path.join(tauriDirectory, 'src', 'lib.rs'), 'utf8');
     const handler = libSource.match(/generate_handler!\[([\s\S]*?)\]/);
@@ -639,6 +663,10 @@ describe('desktop workspace app ownership', () => {
 
     expect(commands).toEqual([
       'desktop_runtime_info',
+      'set_main_window_zoom',
+      'check_desktop_update',
+      'install_desktop_update',
+      'cancel_desktop_update',
       'set_provider_secret',
       'has_provider_secret',
       'delete_provider_secret',
@@ -647,7 +675,20 @@ describe('desktop workspace app ownership', () => {
       'get_provider_profile',
       'delete_provider_profile',
       'validate_provider_execution_profile',
+      'discover_local_ai',
+      'cancel_local_ai_discovery',
+      'prepare_local_ai_launch',
+      'start_local_ai',
+      'get_local_ai_launch_status',
+      'cancel_local_ai_launch',
+      'stop_local_ai',
       'stream_direct_ai',
+      'stream_target_ai',
+      'chatgpt_plan_status',
+      'chatgpt_plan_connect',
+      'chatgpt_plan_cancel_connect',
+      'chatgpt_plan_models',
+      'chatgpt_plan_disconnect',
       'cancel_direct_ai',
       'save_local_card',
       'get_local_card',
@@ -655,6 +696,13 @@ describe('desktop workspace app ownership', () => {
       'delete_local_card',
       'restore_local_card',
       'purge_local_card',
+      'save_local_image_asset',
+      'list_local_image_assets',
+      'read_local_image_asset',
+      'delete_local_image_asset',
+      'restore_local_image_asset',
+      'purge_local_image_asset',
+      'export_local_image_asset',
       'save_web_package',
       'get_web_package',
       'list_web_packages',
@@ -665,6 +713,46 @@ describe('desktop workspace app ownership', () => {
       'begin_web_package_instance',
       'append_web_package_resource',
       'open_web_package_instance',
+      'control_web_package_instance',
+      'begin_arena_story_pending',
+      'append_arena_story_pending_part',
+      'query_arena_story_pending_upload',
+      'seal_arena_story_pending',
+      'abort_arena_story_pending_upload',
+      'describe_arena_story_pending',
+      'read_arena_story_pending_chunk',
+      'prepare_arena_story_pending_save',
+      'save_arena_story_pending',
+      'abandon_arena_story_pending',
+      'begin_arena_story_pending_export',
+      'advance_arena_story_pending_export',
+      'end_arena_story_pending_export',
+      'abort_arena_story_pending_export',
+      'begin_arena_story_commit',
+      'begin_arena_story_branch_commit',
+      'begin_arena_story_tail_rewrite_commit',
+      'append_arena_story_part',
+      'end_arena_story_commit',
+      'end_arena_story_branch_commit',
+      'end_arena_story_tail_rewrite_commit',
+      'abort_arena_story_commit',
+      'query_arena_story_receipt',
+      'query_arena_story_branch_receipt',
+      'query_arena_story_tail_rewrite_receipt',
+      'resolve_arena_story_branch_anchor',
+      'resolve_arena_story_tail_rewrite_source',
+      'read_magic_tea_party',
+      'mutate_magic_tea_party',
+      'list_arena_story_sessions',
+      'delete_arena_story_session',
+      'list_arena_story_chapters',
+      'describe_arena_story_record',
+      'read_arena_story_record_chunk',
+      'read_arena_story_continue_state',
+      'begin_arena_story_markdown_export',
+      'append_arena_story_markdown_export',
+      'end_arena_story_markdown_export',
+      'abort_arena_story_markdown_export',
       'begin_local_archive_export',
       'append_local_archive_export_chunk',
       'audit_local_library',
@@ -676,11 +764,43 @@ describe('desktop workspace app ownership', () => {
       'cloud_login_begin',
       'cloud_login_await',
       'cloud_login_cancel',
+      'cloud_cached_account',
+      'cloud_me_profile',
+      'cloud_battle_reports_read',
+      'cloud_arena_strict_preflight',
+      'cloud_public_ranking_read',
+      'cloud_save_me_profile_signature',
+      'cloud_save_me_profile_avatar',
+      'cloud_clear_me_profile_avatar',
       'cloud_auth_status',
       'cloud_sign_out',
       'cloud_online_status',
       'stream_hosted_ai',
+      'arena_hosted_stream',
+      'arena_hosted_control',
+      'arena_hosted_detach',
+      'arena_hosted_recovery_hint',
+      'arena_room_attach',
+      'arena_room_request',
+      'arena_room_subscribe',
+      'arena_room_detach',
+      'hosted_ai_request',
+      'cloud_card_library_request',
+      'cloud_messages_request',
       'cancel_hosted_ai',
+      'open_external_url',
+      'open_cloud_account_page',
+      'open_cloud_message_page',
+      'announcements_get_cached',
+      'announcements_refresh',
+      'desktop_config_read',
+      'desktop_config_write',
+      'desktop_config_open_directory',
+      'public_read_cache_apply_policy',
+      'public_read_cache_stats',
+      'public_read_cache_clear',
+      'public_read_cache_query',
+      'public_read_cache_card',
     ]);
 
     // renderer 可用的 secret 能力只有写入与存在性；任何读取形态都会让
@@ -693,11 +813,15 @@ describe('desktop workspace app ownership', () => {
     expect(commands).not.toContain('get_provider_secret');
     expect(commands).not.toContain('read_provider_secret');
 
-    // Direct 通路的选择器只能是 profileId 与 requestId：请求 DTO 不得携带 endpoint 或 secret。
+    // Direct 通路只接受稳定 Profile/preset 身份：请求 DTO 不得携带 endpoint 或 secret。
     const streamCommand = commands.filter((command) => /direct_ai/u.test(command));
     expect(streamCommand).toEqual(['stream_direct_ai', 'cancel_direct_ai']);
+    // `open_external_url` 的 `url: String` 是受控外链的业务入参（DESK-PARITY-003）：
+    // native 经 validate_external_url 收窄为无凭据 http/https 后交系统浏览器，与 AI
+    // endpoint 通道无关。把它从扫描面剥离，其余源码仍保持零 endpoint 参数。
+    const aiSurfaceSource = libSource.replace(/fn open_external_url\([^)]*\)/u, 'fn open_external_url()');
     for (const parameter of ['base_url', 'baseUrl', 'endpoint', 'url', 'api_key', 'apiKey', 'headers']) {
-      expect(libSource, `Direct command surface must not accept ${parameter}`).not.toMatch(
+      expect(aiSurfaceSource, `Direct command surface must not accept ${parameter}`).not.toMatch(
         new RegExp(`\\b${parameter}\\s*:\\s*(?:String|&str)`, 'u'),
       );
     }
@@ -820,6 +944,13 @@ it('runs maintenance commands off the IPC thread and inside a maintenance window
       managedStates.filter((call) => /library/iu.test(call)),
       'apps/desktop must manage exactly one local library state',
     ).toEqual(['app.manage(library)']);
+    // Hosted transport and storage binder must share the one StoryStore/admission,
+    // rather than opening an independent library or a second per-product gate.
+    expect(libSource).toContain('let arena = arena_hosted::ArenaState::new(library.shared_stories())');
+    expect(managedStates).toContain('app.manage(arena)');
+    const librarySource = readFileSync(path.join(tauriDirectory, 'src', 'library.rs'), 'utf8');
+    expect(librarySource).toContain('pub(crate) fn shared_stories(&self) -> Arc<crate::arena_story::StoryStore>');
+    expect(librarySource).toContain('Arc::clone(&self.stories)');
 
     // 单实例必须在打开库**之前**获取：反过来两个进程可能都已建连接，第二个才失败，
     // 而它已经跑完迁移阶梯，可能留下一个迁移了一半的库。
@@ -995,9 +1126,14 @@ it('runs maintenance commands off the IPC thread and inside a maintenance window
     // 不可信内容只能走独立 webview，因此主文档内不允许任何 frame。
     expect(csp).toContain("frame-src 'none'");
 
-    // 发行与 updater 属于 D5，D0 不预先打开。
-    expect(tauriConfig.bundle?.createUpdaterArtifacts).toBe(false);
-    expect(Object.keys(tauriConfig.plugins ?? {})).toEqual([]);
+    // D5.2 仅向 Native 开放 updater；renderer 仍走自有窄 commands。
+    expect(tauriConfig.bundle?.createUpdaterArtifacts).toBe(true);
+    expect(tauriConfig.plugins).toEqual({ updater: {
+      pubkey: readFileSync(path.join(tauriDirectory, 'updater-public-key.pub'), 'utf8').trim(),
+      endpoints: ['https://mahoshojo.colanns.me/desktop/updates/stable/latest.json'],
+      requireSignedVersion: true,
+      windows: { installMode: 'passive' },
+    } });
   });
 });
 
@@ -1103,24 +1239,38 @@ describe('phase 2.5C Hono API workspace app ownership', () => {
     const dockerfile = readFileSync(dockerfilePath, 'utf8');
     const installIndex = dockerfile.indexOf('RUN pnpm install --frozen-lockfile');
     expect(installIndex).toBeGreaterThan(-1);
-    const dependencyClosure = [
-      'apps/api/package.json',
-      'packages/ai-core/package.json',
-      'packages/contracts/package.json',
-      'packages/domain/package.json',
-      'packages/hosted-api/package.json',
-      'packages/hosted-runtime/package.json',
-    ];
-    for (const manifestPath of dependencyClosure) {
-      const copyIndex = dockerfile.indexOf(`COPY ${manifestPath} ./${manifestPath}`);
-      expect(copyIndex, `${manifestPath} must be copied before install`).toBeGreaterThan(-1);
-      expect(copyIndex).toBeLessThan(installIndex);
+    type Manifest = { name: string } & Partial<
+      Record<'dependencies' | 'devDependencies' | 'optionalDependencies', Record<string, string>>
+    >;
+    const workspaces = new Map<string, { manifestPath: string; manifest: Manifest }>();
+    for (const group of ['apps', 'packages']) {
+      for (const entry of readdirSync(path.join(rootDirectory, group), { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const manifestPath = [group, entry.name, 'package.json'].join('/');
+        const absolutePath = path.join(rootDirectory, manifestPath);
+        if (!existsSync(absolutePath)) continue;
+        const manifest = JSON.parse(readFileSync(absolutePath, 'utf8')) as Manifest;
+        workspaces.set(manifest.name, { manifestPath, manifest });
+      }
+    }
+    const pending = ['@mahoshojo/api'];
+    const dependencyClosure = new Set<string>();
+    for (const name of pending) {
+      const workspace = workspaces.get(name);
+      if (!workspace) throw new Error(`Missing workspace manifest for ${name}`);
+      if (dependencyClosure.has(workspace.manifestPath)) continue;
+      dependencyClosure.add(workspace.manifestPath);
+      for (const section of ['dependencies', 'devDependencies', 'optionalDependencies'] as const) {
+        for (const [dependency, range] of Object.entries(workspace.manifest[section] ?? {})) {
+          if (range.startsWith('workspace:')) pending.push(dependency);
+        }
+      }
     }
     const copiedWorkspaceManifests = Array.from(
-      dockerfile.matchAll(/^COPY ((?:apps|packages)\/[^/]+\/package\.json) \.\/\1$/gm),
+      dockerfile.slice(0, installIndex).matchAll(/^COPY ((?:apps|packages)\/[^/]+\/package\.json) \.\/\1$/gm),
       (match) => match[1],
     );
-    expect(copiedWorkspaceManifests).toEqual(dependencyClosure);
+    expect(copiedWorkspaceManifests.sort()).toEqual([...dependencyClosure].sort());
     expect(dockerfile).toContain('pnpm install --frozen-lockfile --filter @mahoshojo/api...');
   });
 });

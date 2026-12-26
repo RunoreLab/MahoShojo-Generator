@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { readCapability } from '@mahoshojo/ui-web/capability';
 import { NAV_GROUPS } from '@mahoshojo/ui-web/navigation';
+import { TOPBAR_PRODUCT_HREFS } from '@mahoshojo/ui-web/shell';
 
 import { buildCapabilitySnapshot } from '../src/app/capabilities';
 import { DELIVERED_ROUTES } from '../src/app/delivered-routes';
@@ -26,14 +27,34 @@ describe('desktop capability snapshot', () => {
     }
   });
 
+  it('covers the topbar-owned product paths so they never fall to undeclared', () => {
+    // 顶栏自己消费的路径（logo 首页、消息中心、账号下拉）不在 NAV_GROUPS 里——漏声明
+    // 会把它们按 `unknown` 置灰并写成「未声明」的错误理由。每条都必须落在明确判定上。
+    for (const href of TOPBAR_PRODUCT_HREFS) {
+      const availability = readCapability(snapshot, href);
+      expect(availability.kind, `顶栏路径 ${href} 不应是未声明`).not.toBe('unknown');
+    }
+    expect(readCapability(snapshot, '/')).toEqual({ kind: 'available' });
+    expect(readCapability(snapshot, '/character-manager')).toEqual({ kind: 'available' });
+    // d-1 交付后消息中心与个人页都是真实能力，可点击入口指向真实路由。
+    expect(readCapability(snapshot, '/messages')).toEqual({ kind: 'available' });
+    expect(readCapability(snapshot, '/me')).toEqual({ kind: 'available' });
+  });
+
   it('marks exactly the delivered routes as available', () => {
     for (const href of DELIVERED_ROUTES) {
       expect(readCapability(snapshot, href), `${href} 应当可用`).toEqual({ kind: 'available' });
     }
+    const availableInternal = Object.entries(snapshot)
+      .filter(([href, availability]) => href.startsWith('/') && availability.kind === 'available')
+      .map(([href]) => href);
+    expect(availableInternal.sort()).toEqual([...DELIVERED_ROUTES].sort());
+    expect(readCapability(snapshot, '/magic-tavern')).toEqual({ kind: 'available' });
   });
 
-  it('marks undelivered product pages as not implemented rather than unknown', () => {
+  it('marks undelivered internal product pages as not implemented rather than unknown', () => {
     const undelivered = NAV_GROUPS.flatMap((group) => group.items)
+      .filter((item) => item.isExternal !== true)
       .map((item) => item.href)
       .filter((href) => !DELIVERED_ROUTES.includes(href));
 
@@ -50,19 +71,16 @@ describe('desktop capability snapshot', () => {
     }
   });
 
-  it('gives external entries the reason that actually applies to them', () => {
+  it('marks external entries available — open_external_url makes them real capabilities', () => {
     const externalHrefs = NAV_GROUPS.flatMap((group) => group.items)
       .filter((item) => item.isExternal === true)
       .map((item) => item.href);
 
+    // 受控外链命令交付后，站外入口经 native 校验 + 系统浏览器打开是真实能力：
+    // 标可用并交给 `onNavigateExternal`，而不是伪装不可点或放行 WebView 导航。
     expect(externalHrefs.length).toBeGreaterThan(0);
     for (const href of externalHrefs) {
-      const availability = readCapability(snapshot, href);
-      expect(availability.kind).toBe('unavailable');
-      if (availability.kind === 'unavailable' && availability.reason === 'not-implemented') {
-        // 站外入口的理由必须说清是「宿主缺能力」，而不是「页面没做」——两者对用户的下一步完全不同。
-        expect(availability.detail).toContain('系统浏览器');
-      }
+      expect(readCapability(snapshot, href)).toEqual({ kind: 'available' });
     }
   });
 
@@ -81,7 +99,7 @@ describe('desktop capability snapshot', () => {
     ).children ?? [];
 
     // 路由语法与产品语法不同：TanStack 用 `$slug`，产品路径用 `[slug]`（`navigation.ts` 的
-    // canonical 形式，也是 `ProductNav` 的 `href`）。归一化之后两者才可比。
+    // canonical 形式，也是共源顶栏的 `href`）。归一化之后两者才可比。
     const toProductPath = (path: string): string => path.replace(/\$([A-Za-z0-9_]+)/g, '[$1]');
 
     const servedPaths = new Set(

@@ -1,18 +1,32 @@
-import { GENERAL_SCENARIO_TEMPLATE_ID, inferCharacterKind } from '@mahoshojo/domain/data-cards';
+import {
+  inferCharacterKind,
+  inferDataCardTemplate,
+  type DataCardTemplate,
+  type InferableDataCardTemplate,
+} from '@mahoshojo/domain/data-cards';
+import { parseDataCardByTemplate } from '@mahoshojo/domain/data-card-schemas';
+import {
+  convertDataCard,
+  createBlankDataCard,
+  type SublimationCharacterConversionResult,
+} from '@mahoshojo/domain/sublimation';
 import { deriveLocalDataCardIdV1, digestLocalCardPayloadV1 } from '@mahoshojo/local-library/digest';
 import { LocalCardRecordV1Schema, nextLocalTimestamp, type LocalCardRecordV1 } from '@mahoshojo/local-library/record';
 import { localLibraryRecordBytes } from '@mahoshojo/local-library/archive-export';
 import type { CardRepository } from '@mahoshojo/local-library/repository';
 import { MAX_DESKTOP_LOCAL_CARD_DOCUMENT_BYTES } from '@mahoshojo/contracts/desktop-ipc';
+import { exceedsUtf8ByteLimit } from '@mahoshojo/domain/data-card-size';
 import { SafeJsonValueSchema } from '@mahoshojo/contracts/json-value';
 import type { MagicalGirlResultData } from '@mahoshojo/ui-web/character-result';
+import type { CanshouDetails, GeneralCharacterCardData } from '@mahoshojo/ui-web/character-card';
 
 /**
  * Desktop 本地角色编辑的业务规则（D3.2b-2）。
  *
  * 只依赖本地库契约与共源摘要：身份由正文摘要决定、标题不进摘要（`SPEC-local-library-web-landing-v1`
- * §2.3），因此“只改标题”与“改了正文”是两种不同的写入。模板转换、schema 校验、原生性与敏感词仍是 Web
- * 的能力，这里不复制。
+ * §2.3），因此“只改标题”与“改了正文”是两种不同的写入。模板转换与 schema 门禁经
+ * `@mahoshojo/domain` 共源（`createBlankEditableCardData`/`convertEditableCardData`）；
+ * 原生性与敏感词仍是 Web 的能力，这里不复制。
  */
 
 export type LocalCardType = LocalCardRecordV1['cardType'];
@@ -26,34 +40,9 @@ export const isEditableLocalCard = (record: LocalCardRecordV1): boolean =>
 /** 单个导入文件/粘贴文本的读取上限，与 native 单条 document 上限同一量级。 */
 export const MAX_IMPORT_FILE_BYTES = MAX_DESKTOP_LOCAL_CARD_DOCUMENT_BYTES;
 
-/**
- * 文本的 UTF-8 编码字节数是否超限：逐码点累加、超限即返回。
- *
- * 不用 `TextEncoder().encode(text)`：那会为超大输入先分配一份等长缓冲，而字节上限的意义
- * 正是赶在 `JSON.parse` 与任何 buffering 之前拦住这种输入（bounded-input）。孤立代理项按
- * `TextEncoder` 语义计作 U+FFFD 的 3 字节，保证与落盘/IPC 侧的字节口径一致。
- */
-export const exceedsUtf8ByteLimit = (text: string, maxBytes: number): boolean => {
-  // UTF-8 字节数恒不小于 UTF-16 码元数：先用 O(1) 拦住最明显的大输入。
-  if (text.length > maxBytes) return true;
-  let bytes = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const unit = text.charCodeAt(index);
-    if (unit < 0x80) {
-      bytes += 1;
-    } else if (unit < 0x800) {
-      bytes += 2;
-    } else if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < text.length
-      && text.charCodeAt(index + 1) >= 0xdc00 && text.charCodeAt(index + 1) <= 0xdfff) {
-      bytes += 4;
-      index += 1;
-    } else {
-      bytes += 3;
-    }
-    if (bytes > maxBytes) return true;
-  }
-  return false;
-};
+// UTF-8 字节早检实现已上移共享域层 `@mahoshojo/domain/data-card-size`（D5.1-P2-r2），
+// 此处保留原导出供既有调用点/测试直接使用。
+export { exceedsUtf8ByteLimit };
 
 export interface CardDraft {
   /** 编辑既有本地记录时为该记录；导入时为 `null`。 */
@@ -74,11 +63,35 @@ const stringField = (data: Record<string, unknown>, key: string): string | undef
 export const defaultCardTitle = (data: Record<string, unknown>): string =>
   (stringField(data, 'codename') ?? stringField(data, 'name') ?? stringField(data, 'title') ?? '未命名数据卡').slice(0, 512);
 
-/** 只做可解释的最小推断，用户可在界面上改。 */
-export const inferEditableCardType = (data: Record<string, unknown>): LocalCardType =>
-  data.templateId === GENERAL_SCENARIO_TEMPLATE_ID || (inferCharacterKind(data) === 'unknown' && Array.isArray(data.elements))
-    ? 'scenario'
-    : 'character';
+/** 目标模板所属的本地库分类：两个情景模板 → `scenario`，三个角色模板 → `character`。 */
+export const cardTypeForTemplate = (template: DataCardTemplate): LocalCardType =>
+  template === 'scenario' || template === 'general-scenario' ? 'scenario' : 'character';
+
+/**
+ * 只做可解释的最小推断（与 Web 共用同一个 `inferDataCardTemplate`），用户可在界面上改。
+ * `unknown` 兜底为 `character`——通用角色是最宽松的编辑形态。
+ */
+export const inferEditableCardType = (data: Record<string, unknown>): LocalCardType => {
+  const template = inferDataCardTemplate(data);
+  return template === 'unknown' ? 'character' : cardTypeForTemplate(template);
+};
+
+/**
+ * 五模板空白卡/转换的共享 schema 门禁（与 Web `data-card-converter` 同一组
+ * `Schema.parse`）：domain 的转换实现自身不做校验，「非法结构即抛」的失败
+ * 路径由这里收口，保证两端转换语义一致（D5.1-P2-r5-r1）。
+ */
+export const createBlankEditableCardData = (template: DataCardTemplate): Record<string, unknown> =>
+  parseDataCardByTemplate(template, createBlankDataCard(template));
+
+export const convertEditableCardData = (
+  data: Record<string, unknown>,
+  target: DataCardTemplate,
+  sourceTemplate?: InferableDataCardTemplate,
+): SublimationCharacterConversionResult => {
+  const { data: converted, warnings } = convertDataCard(data, target, sourceTemplate);
+  return { data: parseDataCardByTemplate(target, converted), warnings };
+};
 
 export type ParsedImport =
   | { readonly ok: true; readonly draft: CardDraft }
@@ -198,4 +211,50 @@ export const asMagicalGirlPreview = (draft: CardDraft): MagicalGirlResultData | 
   if (typeof data.codename !== 'string') return null;
   const sections = ['appearance', 'magicConstruct', 'wonderlandRule', 'blooming', 'analysis'] as const;
   return sections.every((key) => isPlainObject(data[key])) ? (data as unknown as MagicalGirlResultData) : null;
+};
+
+/** 编辑器「角色卡预览」的判别 union——模板由正文特征决定，与 Web 角色管理同一判定函数。 */
+export type CharacterCardPreview =
+  | { readonly kind: 'magical-girl'; readonly data: MagicalGirlResultData }
+  | { readonly kind: 'general'; readonly data: GeneralCharacterCardData }
+  | { readonly kind: 'canshou'; readonly data: CanshouDetails };
+
+/** `GeneralCharacterCardData` 的最小形状：名字与正文必填，其余字段宽松透传。 */
+const GENERAL_REQUIRED_KEYS = ['name', 'content'] as const;
+
+/** `CanshouDetails` 的全部必填字段——缺任何一段就不渲染整卡，与 magical-girl 同一口径。 */
+const CANSHOU_REQUIRED_KEYS = [
+  'name',
+  'coreConcept',
+  'coreEmotion',
+  'evolutionStage',
+  'appearance',
+  'materialAndSkin',
+  'featuresAndAppendages',
+  'attackMethod',
+  'specialAbility',
+  'origin',
+  'birthEnvironment',
+  'researcherNotes',
+] as const;
+
+/**
+ * 把草稿投影成可渲染的角色卡预览。情景卡与无法识别的数据返回 `null`——预览只表达
+ * 「这段正文真的能渲染成一张卡」，残缺数据宁可不预览也不让组件在半截输入上抛错。
+ */
+export const asCharacterCardPreview = (draft: CardDraft): CharacterCardPreview | null => {
+  if (draft.cardType !== 'character') return null;
+  const kind = inferCharacterKind(draft.data);
+  if (kind === 'general') {
+    return GENERAL_REQUIRED_KEYS.every((key) => typeof draft.data[key] === 'string')
+      ? { kind: 'general', data: draft.data as unknown as GeneralCharacterCardData }
+      : null;
+  }
+  if (kind === 'canshou') {
+    return CANSHOU_REQUIRED_KEYS.every((key) => typeof draft.data[key] === 'string')
+      ? { kind: 'canshou', data: draft.data as unknown as CanshouDetails }
+      : null;
+  }
+  const magical = asMagicalGirlPreview(draft);
+  return magical === null ? null : { kind: 'magical-girl', data: magical };
 };

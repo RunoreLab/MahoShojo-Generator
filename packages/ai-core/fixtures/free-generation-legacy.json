@@ -1,0 +1,803 @@
+{
+  "cases": [
+    {
+      "schemaId": "magical-girl",
+      "input": {
+        "prompt": "写一位在雨夜巡逻的守夜人，风格克制。",
+        "language": "zh-CN",
+        "attachments": [
+          {
+            "name": "ref.txt",
+            "type": "text/plain",
+            "size": 12,
+            "content": "附件正文A"
+          }
+        ]
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "codename": {
+            "type": "ZodString"
+          },
+          "appearance": {
+            "type": "ZodObject",
+            "shape": {
+              "outfit": {
+                "type": "ZodString"
+              },
+              "accessories": {
+                "type": "ZodString"
+              },
+              "colorScheme": {
+                "type": "ZodString"
+              },
+              "overallLook": {
+                "type": "ZodString"
+              }
+            }
+          },
+          "magicConstruct": {
+            "type": "ZodObject",
+            "shape": {
+              "name": {
+                "type": "ZodString"
+              },
+              "form": {
+                "type": "ZodString"
+              },
+              "basicAbilities": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              },
+              "description": {
+                "type": "ZodString"
+              }
+            }
+          },
+          "wonderlandRule": {
+            "type": "ZodObject",
+            "shape": {
+              "name": {
+                "type": "ZodString"
+              },
+              "description": {
+                "type": "ZodString"
+              },
+              "tendency": {
+                "type": "ZodString"
+              },
+              "activation": {
+                "type": "ZodString"
+              }
+            }
+          },
+          "blooming": {
+            "type": "ZodObject",
+            "shape": {
+              "name": {
+                "type": "ZodString"
+              },
+              "evolvedAbilities": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              },
+              "evolvedForm": {
+                "type": "ZodString"
+              },
+              "evolvedOutfit": {
+                "type": "ZodString"
+              },
+              "powerLevel": {
+                "type": "ZodString"
+              }
+            }
+          },
+          "analysis": {
+            "type": "ZodObject",
+            "shape": {
+              "personalityAnalysis": {
+                "type": "ZodString"
+              },
+              "abilityReasoning": {
+                "type": "ZodString"
+              },
+              "coreTraits": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              },
+              "predictionBasis": {
+                "type": "ZodString"
+              },
+              "background": {
+                "type": "ZodObject",
+                "optional": true,
+                "shape": {
+                  "belief": {
+                    "type": "ZodString"
+                  },
+                  "bonds": {
+                    "type": "ZodString"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "codename": "C",
+        "appearance": {
+          "outfit": "",
+          "accessories": "",
+          "colorScheme": "",
+          "overallLook": ""
+        },
+        "magicConstruct": {
+          "name": "",
+          "form": "",
+          "basicAbilities": [],
+          "description": ""
+        },
+        "wonderlandRule": {
+          "name": "",
+          "description": "",
+          "tendency": "",
+          "activation": ""
+        },
+        "blooming": {
+          "name": "",
+          "evolvedAbilities": [],
+          "evolvedForm": "",
+          "evolvedOutfit": "",
+          "powerLevel": ""
+        },
+        "analysis": {
+          "personalityAnalysis": "",
+          "abilityReasoning": "",
+          "coreTraits": [],
+          "predictionBasis": ""
+        },
+        "templateId": "魔法少女/心之花/魔法少女（自由生成）"
+      }
+    },
+    {
+      "schemaId": "magical-girl",
+      "input": {
+        "prompt": "cyberpunk city guard",
+        "language": "en-US",
+        "attachments": []
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "codename": {
+            "type": "ZodString"
+          },
+          "appearance": {
+            "type": "ZodObject",
+            "shape": {
+              "outfit": {
+                "type": "ZodString"
+              },
+              "accessories": {
+                "type": "ZodString"
+              },
+              "colorScheme": {
+                "type": "ZodString"
+              },
+              "overallLook": {
+                "type": "ZodString"
+              }
+            }
+          },
+          "magicConstruct": {
+            "type": "ZodObject",
+            "shape": {
+              "name": {
+                "type": "ZodString"
+              },
+              "form": {
+                "type": "ZodString"
+              },
+              "basicAbilities": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              },
+              "description": {
+                "type": "ZodString"
+              }
+            }
+          },
+          "wonderlandRule": {
+            "type": "ZodObject",
+            "shape": {
+              "name": {
+                "type": "ZodString"
+              },
+              "description": {
+                "type": "ZodString"
+              },
+              "tendency": {
+                "type": "ZodString"
+              },
+              "activation": {
+                "type": "ZodString"
+              }
+            }
+          },
+          "blooming": {
+            "type": "ZodObject",
+            "shape": {
+              "name": {
+                "type": "ZodString"
+              },
+              "evolvedAbilities": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              },
+              "evolvedForm": {
+                "type": "ZodString"
+              },
+              "evolvedOutfit": {
+                "type": "ZodString"
+              },
+              "powerLevel": {
+                "type": "ZodString"
+              }
+            }
+          },
+          "analysis": {
+            "type": "ZodObject",
+            "shape": {
+              "personalityAnalysis": {
+                "type": "ZodString"
+              },
+              "abilityReasoning": {
+                "type": "ZodString"
+              },
+              "coreTraits": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              },
+              "predictionBasis": {
+                "type": "ZodString"
+              },
+              "background": {
+                "type": "ZodObject",
+                "optional": true,
+                "shape": {
+                  "belief": {
+                    "type": "ZodString"
+                  },
+                  "bonds": {
+                    "type": "ZodString"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "codename": "C",
+        "appearance": {
+          "outfit": "",
+          "accessories": "",
+          "colorScheme": "",
+          "overallLook": ""
+        },
+        "magicConstruct": {
+          "name": "",
+          "form": "",
+          "basicAbilities": [],
+          "description": ""
+        },
+        "wonderlandRule": {
+          "name": "",
+          "description": "",
+          "tendency": "",
+          "activation": ""
+        },
+        "blooming": {
+          "name": "",
+          "evolvedAbilities": [],
+          "evolvedForm": "",
+          "evolvedOutfit": "",
+          "powerLevel": ""
+        },
+        "analysis": {
+          "personalityAnalysis": "",
+          "abilityReasoning": "",
+          "coreTraits": [],
+          "predictionBasis": ""
+        },
+        "templateId": "魔法少女/心之花/魔法少女（自由生成）"
+      }
+    },
+    {
+      "schemaId": "canshou",
+      "input": {
+        "prompt": "写一位在雨夜巡逻的守夜人，风格克制。",
+        "language": "zh-CN",
+        "attachments": [
+          {
+            "name": "ref.txt",
+            "type": "text/plain",
+            "size": 12,
+            "content": "附件正文A"
+          }
+        ]
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "name": {
+            "type": "ZodString"
+          },
+          "appearance": {
+            "type": "ZodString"
+          },
+          "materialAndSkin": {
+            "type": "ZodString"
+          },
+          "featuresAndAppendages": {
+            "type": "ZodString"
+          },
+          "coreConcept": {
+            "type": "ZodString"
+          },
+          "coreEmotion": {
+            "type": "ZodString"
+          },
+          "evolutionStage": {
+            "type": "ZodString"
+          },
+          "attackMethod": {
+            "type": "ZodString"
+          },
+          "specialAbility": {
+            "type": "ZodString"
+          },
+          "origin": {
+            "type": "ZodString"
+          },
+          "birthEnvironment": {
+            "type": "ZodString"
+          },
+          "researcherNotes": {
+            "type": "ZodString"
+          }
+        }
+      },
+      "output": {
+        "name": "N",
+        "appearance": "",
+        "materialAndSkin": "",
+        "featuresAndAppendages": "",
+        "coreConcept": "",
+        "coreEmotion": "",
+        "evolutionStage": "",
+        "attackMethod": "",
+        "specialAbility": "",
+        "origin": "",
+        "birthEnvironment": "",
+        "researcherNotes": "",
+        "templateId": "魔法少女/心之花/残兽（自由生成）"
+      }
+    },
+    {
+      "schemaId": "canshou",
+      "input": {
+        "prompt": "cyberpunk city guard",
+        "language": "en-US",
+        "attachments": []
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "name": {
+            "type": "ZodString"
+          },
+          "appearance": {
+            "type": "ZodString"
+          },
+          "materialAndSkin": {
+            "type": "ZodString"
+          },
+          "featuresAndAppendages": {
+            "type": "ZodString"
+          },
+          "coreConcept": {
+            "type": "ZodString"
+          },
+          "coreEmotion": {
+            "type": "ZodString"
+          },
+          "evolutionStage": {
+            "type": "ZodString"
+          },
+          "attackMethod": {
+            "type": "ZodString"
+          },
+          "specialAbility": {
+            "type": "ZodString"
+          },
+          "origin": {
+            "type": "ZodString"
+          },
+          "birthEnvironment": {
+            "type": "ZodString"
+          },
+          "researcherNotes": {
+            "type": "ZodString"
+          }
+        }
+      },
+      "output": {
+        "name": "N",
+        "appearance": "",
+        "materialAndSkin": "",
+        "featuresAndAppendages": "",
+        "coreConcept": "",
+        "coreEmotion": "",
+        "evolutionStage": "",
+        "attackMethod": "",
+        "specialAbility": "",
+        "origin": "",
+        "birthEnvironment": "",
+        "researcherNotes": "",
+        "templateId": "魔法少女/心之花/残兽（自由生成）"
+      }
+    },
+    {
+      "schemaId": "scenario",
+      "input": {
+        "prompt": "写一位在雨夜巡逻的守夜人，风格克制。",
+        "language": "zh-CN",
+        "attachments": [
+          {
+            "name": "ref.txt",
+            "type": "text/plain",
+            "size": 12,
+            "content": "附件正文A"
+          }
+        ]
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "title": {
+            "type": "ZodString"
+          },
+          "scenario_type": {
+            "type": "ZodString"
+          },
+          "description": {
+            "type": "ZodString"
+          },
+          "elements": {
+            "type": "ZodObject",
+            "shape": {
+              "scene": {
+                "type": "ZodObject",
+                "shape": {
+                  "time": {
+                    "type": "ZodString"
+                  },
+                  "place": {
+                    "type": "ZodString"
+                  },
+                  "features": {
+                    "type": "ZodString"
+                  }
+                }
+              },
+              "roles": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodObject",
+                  "shape": {
+                    "name": {
+                      "type": "ZodString"
+                    },
+                    "description": {
+                      "type": "ZodString"
+                    }
+                  }
+                }
+              },
+              "events": {
+                "type": "ZodString"
+              },
+              "atmosphere": {
+                "type": "ZodString"
+              },
+              "development": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "title": "T",
+        "scenario_type": "x",
+        "description": "d",
+        "elements": {
+          "scene": {
+            "time": "",
+            "place": "",
+            "features": ""
+          },
+          "roles": [],
+          "events": "e",
+          "atmosphere": "a",
+          "development": []
+        },
+        "metadata": {
+          "created_at": "2026-10-06T00:00:00.000Z"
+        }
+      }
+    },
+    {
+      "schemaId": "scenario",
+      "input": {
+        "prompt": "cyberpunk city guard",
+        "language": "en-US",
+        "attachments": []
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "title": {
+            "type": "ZodString"
+          },
+          "scenario_type": {
+            "type": "ZodString"
+          },
+          "description": {
+            "type": "ZodString"
+          },
+          "elements": {
+            "type": "ZodObject",
+            "shape": {
+              "scene": {
+                "type": "ZodObject",
+                "shape": {
+                  "time": {
+                    "type": "ZodString"
+                  },
+                  "place": {
+                    "type": "ZodString"
+                  },
+                  "features": {
+                    "type": "ZodString"
+                  }
+                }
+              },
+              "roles": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodObject",
+                  "shape": {
+                    "name": {
+                      "type": "ZodString"
+                    },
+                    "description": {
+                      "type": "ZodString"
+                    }
+                  }
+                }
+              },
+              "events": {
+                "type": "ZodString"
+              },
+              "atmosphere": {
+                "type": "ZodString"
+              },
+              "development": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              }
+            }
+          }
+        }
+      },
+      "output": {
+        "title": "T",
+        "scenario_type": "x",
+        "description": "d",
+        "elements": {
+          "scene": {
+            "time": "",
+            "place": "",
+            "features": ""
+          },
+          "roles": [],
+          "events": "e",
+          "atmosphere": "a",
+          "development": []
+        },
+        "metadata": {
+          "created_at": "2026-10-06T00:00:00.000Z"
+        }
+      }
+    },
+    {
+      "schemaId": "general",
+      "input": {
+        "prompt": "写一位在雨夜巡逻的守夜人，风格克制。",
+        "language": "zh-CN",
+        "attachments": [
+          {
+            "name": "ref.txt",
+            "type": "text/plain",
+            "size": 12,
+            "content": "附件正文A"
+          }
+        ]
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "name": {
+            "type": "ZodString"
+          },
+          "content": {
+            "type": "ZodString"
+          }
+        }
+      },
+      "output": {
+        "name": "N",
+        "content": "C",
+        "templateId": "通用角色"
+      }
+    },
+    {
+      "schemaId": "general",
+      "input": {
+        "prompt": "cyberpunk city guard",
+        "language": "en-US",
+        "attachments": []
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "name": {
+            "type": "ZodString"
+          },
+          "content": {
+            "type": "ZodString"
+          }
+        }
+      },
+      "output": {
+        "name": "N",
+        "content": "C",
+        "templateId": "通用角色"
+      }
+    },
+    {
+      "schemaId": "general-scenario",
+      "input": {
+        "prompt": "写一位在雨夜巡逻的守夜人，风格克制。",
+        "language": "zh-CN",
+        "attachments": [
+          {
+            "name": "ref.txt",
+            "type": "text/plain",
+            "size": 12,
+            "content": "附件正文A"
+          }
+        ]
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "title": {
+            "type": "ZodString"
+          },
+          "content": {
+            "type": "ZodString"
+          }
+        }
+      },
+      "output": {
+        "title": "T",
+        "content": "C",
+        "templateId": "通用情景"
+      }
+    },
+    {
+      "schemaId": "general-scenario",
+      "input": {
+        "prompt": "cyberpunk city guard",
+        "language": "en-US",
+        "attachments": []
+      },
+      "temperature": 0.7,
+      "taskName": "自由生成数据卡",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "title": {
+            "type": "ZodString"
+          },
+          "content": {
+            "type": "ZodString"
+          }
+        }
+      },
+      "output": {
+        "title": "T",
+        "content": "C",
+        "templateId": "通用情景"
+      }
+    }
+  ],
+  "streamCases": [
+    {
+      "schemaId": "general",
+      "input": {
+        "prompt": "一段测试提示词",
+        "language": "zh-CN",
+        "attachments": [
+          {
+            "name": "a.md",
+            "content": "附件正文S"
+          }
+        ]
+      }
+    },
+    {
+      "schemaId": "general-scenario",
+      "input": {
+        "prompt": "一段测试提示词",
+        "language": "zh-CN",
+        "attachments": [
+          {
+            "name": "a.md",
+            "content": "附件正文S"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
+
+import { captureAuthIdentity, type AuthIdentity } from '@/lib/auth-identity';
 
 import type {
   ArenaRoomHttpErrorCode,
@@ -141,6 +143,11 @@ const currentAuthority = (
   arenaRoomHostWorkspaceAuthorityFromSession(controller.getSnapshot().session)
 );
 
+const configPublishBlocksDraft = (controller: ArenaRoomController): boolean => {
+  const snapshot = controller.getSnapshot();
+  return snapshot.configPublishPending || snapshot.configPublishResultUnknown || Boolean(snapshot.configTracking);
+};
+
 const reconciliationErrorState = (
   error: unknown,
   fallback: string,
@@ -155,31 +162,54 @@ export const useArenaRoomHostReconciliation = ({
   controllerState,
   hostWorkspace,
   retryDelayMs,
+  identity: suppliedIdentity,
 }: {
   readonly controller: ArenaRoomController;
+  readonly identity?: AuthIdentity;
   readonly controllerState: ArenaRoomControllerState;
   readonly hostWorkspace: ArenaRoomHostWorkspace;
   /** 自动同步重试间隔；测试可传 0。 */
   readonly retryDelayMs?: number;
 }): ArenaRoomHostReconciliation => {
-  const [state, setState] = useState<ArenaRoomHostReconciliationState>({ kind: 'idle' });
+  const identity = useMemo(() => suppliedIdentity ?? captureAuthIdentity(), [suppliedIdentity]);
+  const [stored, setStored] = useState<{ identity: AuthIdentity; state: ArenaRoomHostReconciliationState }>({
+    identity, state: { kind: 'idle' },
+  });
+  const setState = useCallback((next: SetStateAction<ArenaRoomHostReconciliationState>) => {
+    if (!identity.isCurrent()) return;
+    setStored((previous) => ({
+      identity,
+      state: typeof next === 'function'
+        ? next(previous.identity === identity ? previous.state : { kind: 'idle' })
+        : next,
+    }));
+  }, [identity]);
   const observedAuthorityRef = useRef<ArenaRoomHostWorkspaceAuthority | null>(null);
   const inFlightKeyRef = useRef<string | null>(null);
   const actionLockRef = useRef(false);
   const refreshedAuthorityKeyRef = useRef<string | null>(null);
   const operationGenerationRef = useRef(0);
+  // Observing an unresolved request must never install its authority over the draft.
+  // Keep this guard after the explicit fresh read, until a deliberate publish/sync.
+  const preserveDraftRef = useRef(Boolean(controllerState.configDraftPreserved));
 
   const installAuthority = useCallback(async (
     authority: ArenaRoomHostWorkspaceAuthority,
     action: 'auto' | 'sync-room',
     operationGeneration: number,
-  ): Promise<void> => {
+    expectedSourceRefs?: readonly unknown[],
+  ): Promise<boolean> => {
+    if (!identity.isCurrent() || configPublishBlocksDraft(controller)) return false;
     setState({ kind: 'synchronizing', action });
     const battleStateAtStart = useBattleStore.getState();
     const sourceRefsAtStart = captureBundleSourceRefs(battleStateAtStart);
+    if (expectedSourceRefs && !sameBundleSourceRefs(expectedSourceRefs, sourceRefsAtStart)) {
+      throw new ArenaRoomReconciliationAbortError('读取房间配置期间本地内容已变化，未覆盖新的本地修改');
+    }
     const currentBundle = await buildArenaRoomHostWorkspaceBundleFromBattleState(
       battleStateAtStart,
     );
+    if (!identity.isCurrent() || configPublishBlocksDraft(controller)) return false;
     const roomStart = hostWorkspace.startFromRoom(authority);
     await applyArenaRoomAuthorityToBattleStore(authority.sharedConfig, {
       currentBundle,
@@ -187,22 +217,24 @@ export const useArenaRoomHostReconciliation = ({
       hostLocalPayloads: roomStart?.hostLocalPayloads,
       verifyOrigin: verifyArenaContentOrigin,
       commitIf: () => (
-        operationGenerationRef.current === operationGeneration
+        identity.isCurrent()
+        && !configPublishBlocksDraft(controller)
+        && operationGenerationRef.current === operationGeneration
         && sameBundleSourceRefs(sourceRefsAtStart, captureBundleSourceRefs(useBattleStore.getState()))
         && isSameAuthorityRevision(currentAuthority(controller), authority)
       ),
     });
     if (
-      operationGenerationRef.current !== operationGeneration
+      (!identity.isCurrent() || configPublishBlocksDraft(controller) || operationGenerationRef.current !== operationGeneration)
       || !isSameAuthorityRevision(currentAuthority(controller), authority)
-    ) return;
+    ) return false;
     const synchronizedState = useBattleStore.getState();
     const synchronizedRefs = captureBundleSourceRefs(synchronizedState);
     const synchronizedBundle = await buildArenaRoomHostWorkspaceBundleFromBattleState(
       synchronizedState,
     );
     if (
-      operationGenerationRef.current !== operationGeneration
+      (!identity.isCurrent() || configPublishBlocksDraft(controller) || operationGenerationRef.current !== operationGeneration)
       || !sameBundleSourceRefs(synchronizedRefs, captureBundleSourceRefs(useBattleStore.getState()))
       || !isSameAuthorityRevision(currentAuthority(controller), authority)
     ) {
@@ -225,11 +257,37 @@ export const useArenaRoomHostReconciliation = ({
         ? '房间配置已更新，并同步到 Arena 编辑区'
         : '已放弃本地冲突修改并同步当前房间配置',
     });
-  }, [controller, hostWorkspace]);
+    return true;
+  }, [controller, hostWorkspace, identity, setState]);
 
   const runAutoReconcile = useCallback((): void => {
-    if (actionLockRef.current) return;
+    if (!identity.isCurrent() || actionLockRef.current) return;
+    // Read live controller state: an old effect must not clear a new request's guard.
+    const live = controller.getSnapshot();
+    if (live.configDraftPreserved === false && !live.configTracking && !live.configPublishResultUnknown) {
+      preserveDraftRef.current = false;
+    }
+    if (configPublishBlocksDraft(controller)) { preserveDraftRef.current = true; return; }
     const authority = currentAuthority(controller);
+    if (preserveDraftRef.current && authority) {
+      const operation = ++operationGenerationRef.current;
+      const sourceRefs = captureBundleSourceRefs(useBattleStore.getState());
+      void buildArenaRoomHostWorkspaceBundleFromBattleState(useBattleStore.getState()).then((bundle) => {
+        if (!identity.isCurrent() || operation !== operationGenerationRef.current
+          || configPublishBlocksDraft(controller)
+          || !isSameAuthorityRevision(currentAuthority(controller), authority)
+          || !sameBundleSourceRefs(sourceRefs, captureBundleSourceRefs(useBattleStore.getState()))) return;
+        const comparison = hostWorkspace.compare(authority, bundle);
+        setState({ kind: 'conflicted', revision: authority.revision,
+          reasons: comparison.kind === 'dirty' ? comparison.reasons : [],
+          roomConfig: authority.sharedConfig, localConfig: bundle.sharedConfig });
+      }).catch((error) => {
+        if (identity.isCurrent() && operation === operationGenerationRef.current) {
+          setState(reconciliationErrorState(error, '比较保留的本地草稿失败'));
+        }
+      });
+      return;
+    }
     if (!authority) {
       operationGenerationRef.current += 1;
       observedAuthorityRef.current = null;
@@ -277,7 +335,7 @@ export const useArenaRoomHostReconciliation = ({
             const bundle = await buildArenaRoomHostWorkspaceBundleFromBattleState(
               stateBeforeComparison,
             );
-            if (operationGenerationRef.current !== operationGeneration) return;
+            if ((!identity.isCurrent() || operationGenerationRef.current !== operationGeneration)) return;
             if (!sameBundleSourceRefs(comparisonSourceRefs, captureBundleSourceRefs(useBattleStore.getState()))) {
               throw new ArenaRoomReconciliationAbortError('检查房间配置期间本地内容已变化');
             }
@@ -288,7 +346,7 @@ export const useArenaRoomHostReconciliation = ({
               ? settled
               : previous ?? authority;
             const comparison = hostWorkspace.compare(reference, bundle);
-            if (operationGenerationRef.current !== operationGeneration) return;
+            if ((!identity.isCurrent() || operationGenerationRef.current !== operationGeneration)) return;
             if (comparison.kind === 'dirty') {
               setState({
                 kind: 'conflicted',
@@ -309,7 +367,7 @@ export const useArenaRoomHostReconciliation = ({
             return;
           } catch (error) {
             if (
-              operationGenerationRef.current !== operationGeneration
+              (!identity.isCurrent() || operationGenerationRef.current !== operationGeneration)
               || !isSameAuthorityRevision(currentAuthority(controller), authority)
             ) return;
             if (attempt >= maxAttempts || !isRetryableReconciliationError(error)) {
@@ -325,7 +383,7 @@ export const useArenaRoomHostReconciliation = ({
                 : DEFAULT_RECONCILE_RETRY_DELAY_MS * attempt);
             });
             if (
-              operationGenerationRef.current !== operationGeneration
+              (!identity.isCurrent() || operationGenerationRef.current !== operationGeneration)
               || !isSameAuthorityRevision(currentAuthority(controller), authority)
             ) return;
           }
@@ -334,34 +392,50 @@ export const useArenaRoomHostReconciliation = ({
         if (inFlightKeyRef.current === key) inFlightKeyRef.current = null;
       }
     })();
-  }, [controller, hostWorkspace, installAuthority, retryDelayMs]);
+  }, [controller, hostWorkspace, identity, installAuthority, retryDelayMs, setState]);
 
   const publishLocal = useCallback(async (): Promise<void> => {
-    if (actionLockRef.current) return;
+    if (!identity.isCurrent() || actionLockRef.current) return;
+    if (configPublishBlocksDraft(controller)) { preserveDraftRef.current = true; return; }
     const authority = currentAuthority(controller);
     if (!authority) return;
-    const expectedControlSeq = controller.getSnapshot().session?.snapshot.controlSeq;
-    if (expectedControlSeq === undefined) return;
     const operationGeneration = ++operationGenerationRef.current;
     actionLockRef.current = true;
     setState({ kind: 'synchronizing', action: 'publish' });
+    let publishConfirmed = false;
     try {
+      const stateAtBuildStart = useBattleStore.getState();
+      const sourceRefsAtBuildStart = captureBundleSourceRefs(stateAtBuildStart);
       const bundle = await buildArenaRoomHostWorkspaceBundleFromBattleState(
-        useBattleStore.getState(),
+        stateAtBuildStart,
       );
-      await controller.publishConfig({
+      if (!sameBundleSourceRefs(sourceRefsAtBuildStart, captureBundleSourceRefs(useBattleStore.getState()))) {
+        throw new ArenaRoomReconciliationAbortError('准备发布期间本地内容已变化，请确认最新修改后重试');
+      }
+      const beforePublishState = controller.getSnapshot();
+      const beforePublishAuthority = arenaRoomHostWorkspaceAuthorityFromSession(beforePublishState.session);
+      const expectedControlSeq = beforePublishState.session?.snapshot.controlSeq;
+      if (
+        !beforePublishAuthority
+        || authorityIdentity(beforePublishAuthority) !== authorityIdentity(authority)
+        || beforePublishAuthority.revision !== authority.revision
+        || expectedControlSeq === undefined
+      ) {
+        throw new ArenaRoomReconciliationAbortError('房间权威状态已变化，请先同步最新房间配置');
+      }
+      const result = await controller.publishConfig({
         expectedRoomEpoch: authority.roomEpoch,
         expectedRevision: authority.revision,
         expectedControlSeq,
         sharedConfig: bundle.sharedConfig,
       });
-      const published = currentAuthority(controller);
-      const controllerSnapshot = controller.getSnapshot();
+      if (result.kind !== 'confirmed') throw result.error;
+      const published = arenaRoomHostWorkspaceAuthorityFromSession(result.session);
       if (
         !published
-        || operationGenerationRef.current !== operationGeneration
+        || (!identity.isCurrent() || operationGenerationRef.current !== operationGeneration)
         || authorityIdentity(published) !== authorityIdentity(authority)
-        || controllerSnapshot.configPublishResultUnknown
+        || published.revision < authority.revision
         || !areArenaRoomSharedConfigsEqual(published.sharedConfig, bundle.sharedConfig)
       ) {
         throw new Error('房间尚未确认配置更新结果，请重新连接并核对');
@@ -373,41 +447,71 @@ export const useArenaRoomHostReconciliation = ({
         revision: published.revision,
         message: '房间配置已更新',
       });
+      publishConfirmed = true;
     } catch (error) {
-      if (operationGenerationRef.current !== operationGeneration) return;
+      if ((!identity.isCurrent() || operationGenerationRef.current !== operationGeneration)) return;
       setState(reconciliationErrorState(error, '更新房间配置失败'));
     } finally {
-      actionLockRef.current = false;
-      // 手动发布期间权威可能又前进（例如提案被接受）；补一次自动对账，
-      // 若当前权威已落定则此调用是空操作。
-      runAutoReconcile();
+      if (identity.isCurrent()) actionLockRef.current = false;
+      if (publishConfirmed && identity.isCurrent()) {
+        preserveDraftRef.current = false;
+        // 仅确认成功后才对账；明确拒绝与结果未知都不能借旧缓存自动物化。
+        runAutoReconcile();
+      }
     }
-  }, [controller, hostWorkspace, runAutoReconcile]);
+  }, [controller, hostWorkspace, identity, runAutoReconcile, setState]);
 
   const syncRoom = useCallback(async (): Promise<void> => {
-    if (actionLockRef.current) return;
-    const authority = currentAuthority(controller);
-    if (!authority) return;
+    if (!identity.isCurrent() || actionLockRef.current) return;
+    if (configPublishBlocksDraft(controller)) { preserveDraftRef.current = true; return; }
+    const initialAuthority = currentAuthority(controller);
+    if (!initialAuthority) return;
     const operationGeneration = ++operationGenerationRef.current;
+    const expectedSourceRefs = captureBundleSourceRefs(useBattleStore.getState());
     actionLockRef.current = true;
+    setState({ kind: 'synchronizing', action: 'sync-room' });
     try {
-      await installAuthority(authority, 'sync-room', operationGeneration);
+      const refreshedSession = await controller.refreshSession();
+      if ((!identity.isCurrent() || operationGenerationRef.current !== operationGeneration)) return;
+      if (!sameBundleSourceRefs(expectedSourceRefs, captureBundleSourceRefs(useBattleStore.getState()))) {
+        throw new ArenaRoomReconciliationAbortError('读取房间配置期间本地内容已变化，未覆盖新的本地修改');
+      }
+      const refreshedAuthority = currentAuthority(controller);
+      const responseAuthority = arenaRoomHostWorkspaceAuthorityFromSession(refreshedSession);
+      if (
+        !refreshedAuthority
+        || !responseAuthority
+        || refreshedAuthority.roomId !== initialAuthority.roomId
+        || refreshedAuthority.ownerUserId !== initialAuthority.ownerUserId
+        || authorityIdentity(responseAuthority) !== authorityIdentity(refreshedAuthority)
+        || (refreshedAuthority.roomEpoch === responseAuthority.roomEpoch
+          && refreshedAuthority.revision < responseAuthority.revision)
+      ) {
+        throw new ArenaRoomReconciliationAbortError('读取到的房间身份或版本已变化，请重新确认房间状态');
+      }
+      if (configPublishBlocksDraft(controller)) return;
+      if (await installAuthority(refreshedAuthority, 'sync-room', operationGeneration, expectedSourceRefs)) {
+        controller.acknowledgeConfigDraftSync?.(refreshedSession);
+        preserveDraftRef.current = false;
+      }
     } catch (error) {
-      if (operationGenerationRef.current !== operationGeneration) return;
-      const failure = reconciliationErrorState(error, '同步房间配置失败');
-      setState(hostWorkspace.needsOnlineRefresh?.(authority)
-        ? { kind: 'synced', refreshFailed: true, revision: authority.revision, message: `房间配置已保存；Arena 编辑区暂未刷新，可手动同步重试：${failure.message}` }
-        : failure);
+      if ((!identity.isCurrent() || operationGenerationRef.current !== operationGeneration)) return;
+      setState(reconciliationErrorState(error, '同步房间配置失败'));
     } finally {
-      actionLockRef.current = false;
-      // 同步过程中权威前进时旧任务会被 fence 拒绝；这里对最新权威补一次对账。
-      runAutoReconcile();
+      if (identity.isCurrent()) actionLockRef.current = false;
     }
-  }, [controller, hostWorkspace, installAuthority, runAutoReconcile]);
+  }, [controller, identity, installAuthority, setState]);
 
-  useEffect(() => () => {
+  useEffect(() => {
     operationGenerationRef.current += 1;
-  }, []);
+    observedAuthorityRef.current = null;
+    inFlightKeyRef.current = null;
+    refreshedAuthorityKeyRef.current = null;
+    actionLockRef.current = false;
+    preserveDraftRef.current = Boolean(controller.getSnapshot().configDraftPreserved);
+    setState({ kind: 'idle' });
+    return () => { operationGenerationRef.current += 1; };
+  }, [controller, identity, setState]);
 
   // 只依赖 authority 身份 + revision：proposal.resolved / member 变动等
   // 同 revision 的 session 更新不得取消正在进行的配置物化。
@@ -418,12 +522,20 @@ export const useArenaRoomHostReconciliation = ({
   }, [controllerState.session]);
 
   useEffect(() => {
+    if (controllerState.configPublishResultUnknown || controllerState.configTracking) {
+      preserveDraftRef.current = true;
+      operationGenerationRef.current += 1;
+      inFlightKeyRef.current = null;
+      setState({ kind: 'idle' });
+      return;
+    }
     runAutoReconcile();
-  }, [authorityKey, runAutoReconcile]);
+  }, [authorityKey, controllerState.configPublishResultUnknown, controllerState.configTracking, runAutoReconcile, setState]);
 
   return {
-    state,
+    state: stored.identity === identity && identity.isCurrent() ? stored.state : { kind: 'idle' },
     reconcilePublished() {
+      if (!identity.isCurrent()) return;
       refreshedAuthorityKeyRef.current = null;
       runAutoReconcile();
     },

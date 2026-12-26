@@ -17,6 +17,13 @@ const getProvider = (providerId: string) => {
 };
 
 describe('custom provider helpers', () => {
+  it('共源模型校验：trim 后直接使用，超长与控制字符不得退回系统默认请求', () => {
+    expect(buildCustomProviderPayload({ providerId: 'deepseek', modelId: '  custom-model  ', apiKey: 'test-only' })?.modelId).toBe('custom-model');
+    for (const modelId of ['x'.repeat(201), 'bad\u0000id', 'bad\u0085id']) {
+      expect(() => buildCustomProviderPayload({ providerId: 'deepseek', modelId, apiKey: 'test-only' })).toThrow('模型 ID');
+    }
+  });
+
   it('空配置不产生 payload', () => {
     expect(buildCustomProviderPayload(null)).toBeUndefined();
     expect(buildCustomProviderPayload(undefined)).toBeUndefined();
@@ -89,6 +96,29 @@ describe('custom provider helpers', () => {
       apiKey: 'sk-xxx',
     });
   });
+
+  it.each(['Xing4.1-Preview', 'Xing4.0-29B-A4B', 'TeleChat3-438B-A24B'])(
+    '天翼 AI 的 %s 从客户端配置解析到官方服务端端点', (modelId) => {
+      const payload = buildCustomProviderRequestPayload({
+        providerId: 'teleai', modelId, apiKey: '  fixture-key  ',
+      });
+      expect(payload).toEqual({ providerId: 'teleai', modelId, apiKey: 'fixture-key' });
+      const resolved = resolveAiSessionProvider(payload!);
+      expect(resolved.ok).toBe(true);
+      if (!resolved.ok) return;
+      expect(resolved.value).toMatchObject({
+        providerId: 'teleai',
+        modelId,
+        providerOverride: {
+          providerId: 'teleai',
+          model: modelId,
+          baseUrl: 'https://api-maas.teleai.com.cn/v1',
+          type: 'openai',
+          apiKey: 'fixture-key',
+        },
+      });
+    },
+  );
 
   it('自定义 provider payload 会透传有效的最大输出 Tokens', () => {
     expect(buildCustomProviderPayload({

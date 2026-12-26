@@ -5,13 +5,13 @@ export const normalizeFinishReason = (value: unknown): string =>
   typeof value === 'string' && finishReasons.has(value) ? value : 'unknown';
 
 /** Undefined is reserved for executors that do not use streaming (e.g. validated structured output). */
-export const assertStreamCompletion = (telemetry: Record<string, unknown>): void => {
+export const assertStreamCompletion = (telemetry: Record<string, unknown>, metadataTruncated = false): void => {
   if (telemetry.finishReason === undefined) return;
   const reason = normalizeFinishReason(telemetry.finishReason);
   if (reason === 'stop') return;
   const code = reason === 'length' ? 'AI_OUTPUT_TRUNCATED'
     : reason === 'content-filter' ? 'AI_OUTPUT_FILTERED' : 'AI_STREAM_INCOMPLETE';
-  throw createSafePublicAiError({ code, message: getPublicAiErrorMessage(code)! });
+  throw createSafePublicAiError({ code, message: getPublicAiErrorMessage(code, metadataTruncated)! });
 };
 
 /** Do not archive cancellation, policy rejection, malformed executable Web output or arbitrary failures. */

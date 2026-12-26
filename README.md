@@ -1,6 +1,6 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
-  <img src="./apps/web/public/logo.svg" width="300" height="200" alt="MahoGen">
+  <img src="./content/brand/logo.svg" width="300" height="200" alt="MahoGen">
 </p>
 
 <div align="center">
@@ -8,7 +8,8 @@
   <!-- markdownlint-disable-next-line MD036 -->
   <div>✨ 基于 AI 结构化生成的生成器 ✨</div>
   <a href="https://mahoshojo.colanns.me">在线试玩</a> |
-  <a href="https://github.com/colasama/MahoShojo-Generator/discussions">交流反馈</a> |
+  <a href="https://mahoshojo.colanns.me/download">桌面版下载</a> |
+  <a href="https://github.com/RunoreLab/MahoShojo-Generator/discussions">交流反馈</a> |
   <a href="https://pd.qq.com/s/brisxifbl">加入腾讯频道</a>
 </div>
 
@@ -20,7 +21,7 @@
 
 📖 查看完整的版本更新历史，请参阅 [CHANGELOG.md](./CHANGELOG.md)
 
-> 当前版本：`v0.10.0`
+> 当前版本为 Web `v0.10.0` 与 Desktop `v0.2.0`（Windows x64）。桌面版与网页各自保存本地数据，安装与升级请阅读[下载指南](https://mahoshojo.colanns.me/download)。
 
 ## ✨ 核心功能
 
@@ -74,11 +75,11 @@
 
 ## 🚀 技术栈
 
-* **框架**: Next.js 15（App Router 页面与 Route Handlers）, React 19
+* **框架**: Next.js 16（App Router 页面与 Route Handlers）, React 19
 * **主服务 API**: Hono（Node.js）+ Redis（Arena 多人房间与可恢复生成运行时）
 * **语言**: TypeScript
-* **包管理器**: pnpm 11.3.0
-* **运行时**: Node.js 22+ (开发、构建与脚本), Cloudflare Pages/Workers (Web 前端与容灾备用路径，Edge Runtime)
+* **包管理器**: pnpm 12.31.0
+* **运行时**: Node.js 26 LTS（开发、构建、发布工具及 Hono 容器），Cloudflare Pages/Workers（独立 Edge Runtime）
 * **数据库**: Cloudflare D1（主库）+ Cloudflare R2（大对象存储）
 * **AI**: Vercel AI SDK, 支持 OpenAI/Google Gemini 等多种模型
 * **样式**: Tailwind CSS 4, shadcn/ui (部分)
@@ -89,8 +90,8 @@
 
 ### 环境要求
 
-- Node.js 22+（推荐 v24.14.0）
-- pnpm 11.3.0（可通过 Corepack 启用）
+- Node.js 26 LTS：本地、CI 和发布工具以 `.node-version` 为准；Hono 镜像与其同步。Cloudflare Worker 运行时不由此设置控制。
+- pnpm 12.31.0（例如 `npm install --global pnpm@12.31.0`；Node 26 不再自带 Corepack）
 - Vitest（当前测试运行器）
 - AI 提供商 API Key (推荐使用 Google Gemini 系列)
 - Cloudflare Turnstile Site Key & Secret Key
@@ -144,25 +145,18 @@ pnpm preview
 
 访问 [http://localhost:3000](http://localhost:3000) 查看应用。
 
-Cloudflare Pages 部署环境变量需显式设置 `PNPM_VERSION=11.3.0`，避免构建平台使用默认 pnpm 版本。
+Cloudflare Pages 部署环境变量需显式设置 `PNPM_VERSION=12.31.0`，避免构建平台使用默认 pnpm 版本。
 
 ## 📋 路线图
 
 查看详细的开发进度和完成功能，请参阅 [CHANGELOG.md](./CHANGELOG.md)
 
-## 🧭 开发规范（关键）
+## 🧭 开发规范
 
 - 命名规范采用“分层统一 + 边界映射”，适用于全项目，不限于鉴权模块。
 - 详细说明见 [docs/NAMING_CONVENTIONS_2026-02-28.md](./docs/NAMING_CONVENTIONS_2026-02-28.md)。
 - 当前路由统一使用 App Router；历史迁移评估见 [docs/reports/2026-06-03_204053_App_Router迁移评估.md](./docs/reports/2026-06-03_204053_App_Router迁移评估.md)。
 - 新增 Web API 默认使用 `apps/web/app/api/**/route.ts` Route Handler；不要新增 `pages/` 或 `pages/api/` 入口。
-
-- [x] 核心 AI 生成系统
-- [x] 角色成长与竞技场系统
-- [x] 云端存储与用户系统
-- [x] 排位系统与排行榜
-- [x] 多人模式
-- [ ] 系统通用化与模块化
 
 ### 项目结构与模块划分
 - 本项目基于 Next.js + `@opennextjs/cloudflare` + Cloudflare D1 数据库 + Tailwind 4 + Vercel AI SDK 编写。
@@ -202,13 +196,19 @@ Cloudflare Pages 部署环境变量需显式设置 `PNPM_VERSION=11.3.0`，避�
 
 ## 📊 统计
 
-[![Stargazers over time](https://starchart.cc/colasama/MahoShojo-Generator.svg?variant=adaptive)](https://starchart.cc/colasama/MahoShojo-Generator)
+<a href="https://www.star-history.com/?repos=runorelab%2Fmahoshojo-generator&type=timeline&legend=bottom-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=runorelab/mahoshojo-generator&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=runorelab/mahoshojo-generator&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=runorelab/mahoshojo-generator&type=date&legend=bottom-right" />
+ </picture>
+</a>
 
 ## 🧡 致谢
 <div align="center">
   <p>本项目在线版本的大模型能力由</p>
   <p><b><a href="https://github.com/KouriChat/KouriChat"> 
-    <img width="180" src="https://static.kourichat.com/pic/KouriChat.webp"/></br>
+    <img width="180" src="https://api.kourichat.com/KouriChat.avif"/></br>
     基于 LLM 的情感陪伴程序</br>
     <span style="font-size: 20px">KouriChat</span>
   </a></b></p>
@@ -216,25 +216,6 @@ Cloudflare Pages 部署环境变量需显式设置 `PNPM_VERSION=11.3.0`，避�
   <p><b>GitHub</b> | <a href="https://github.com/KouriChat/KouriChat">https://github.com/KouriChat/KouriChat</a></p>
   <p><b>项目官网</b> | <a href="https://kourichat.com/">https://kourichat.com/</a></p>
 </div>
-
-## 📁 项目结构
-
-```
-MahoShojo-Generator/
-├── apps/
-│   ├── web/                # Next/OpenNext source、tests、assets 与 deploy unit
-│   │   ├── app/            # App Router 页面与 Route Handlers
-│   │   ├── components/     # Web UI 组件
-│   │   ├── lib/            # Web runtime/adapters
-│   │   └── public/         # 静态资源
-│   ├── api/                # Hono Node API deployment unit
-│   └── d1-gateway/         # Cloudflare D1 Gateway Worker
-├── packages/               # 显式 exports 的共享领域、contract 与 runtime core
-├── config/                 # 跨 runtime route inventory
-├── drizzle/                # D1 migration history
-├── scripts/                # repository boundary/naming/data tooling
-└── tests/                  # repository ownership/integration contracts
-```
 
 ---
 

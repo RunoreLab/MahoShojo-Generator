@@ -208,7 +208,7 @@ describe('Arena D1/R2 finalization ports', () => {
     const ports = createNodeArenaGenerationFinalizationPorts({ getD1Client: () => writer });
     await ports.claimTerminal({
       ...claimInput, status: 'failed', errorCode: 'AI_OUTPUT_TRUNCATED',
-      markdown: 'partial body',
+      markdown: 'partial body', metadata: { ...claimInput.metadata, metadataTruncated: true },
       telemetry: { finishReason: 'length', usage: { completionTokens: 20, reasoningTokens: 15, textTokens: 5 },
         streamCompletion: { sdkFinishEvent: true, maxOutputTokens: 20, textChars: 12,
           lastTextMs: 100, apiKey: 'must-not-persist' }, providerBaseUrl: 'must-not-persist' },
@@ -219,7 +219,7 @@ describe('Arena D1/R2 finalization ports', () => {
     expect(extra).toMatchObject({
       completion: { finishReason: 'length', sdkFinishEvent: true, maxOutputTokens: 20 },
       usageDetails: { completionTokens: 20, reasoningTokens: 15, textTokens: 5 },
-      partialOutput: true,
+      partialOutput: true, metadataTruncated: true,
     });
     expect(JSON.stringify(extra)).not.toContain('must-not-persist');
     const reader = sequentialD1([result([{
@@ -232,7 +232,7 @@ describe('Arena D1/R2 finalization ports', () => {
       objectStore: { put: vi.fn(), getText: vi.fn(async () => ({ kind: 'found' as const, text: 'partial body' })) },
     }).readOwnedTerminal({ generationId: claimInput.generationId, actorKey: claimInput.actorKey });
     expect(terminal).toMatchObject({
-      status: 'failed', markdown: 'partial body', errorCode: 'AI_OUTPUT_TRUNCATED',
+      status: 'failed', markdown: 'partial body', errorCode: 'AI_OUTPUT_TRUNCATED', metadataTruncated: true,
       roomSafeResult: null, telemetry: { usage: { textTokens: 5 } },
     });
   });
@@ -952,6 +952,27 @@ describe('Arena D1/R2 finalization ports', () => {
     expect(client.prepare).toHaveBeenCalledWith(expect.stringContaining('large_objects'));
   });
 
+  it('freezes disabled reconciliation and ranking for a metadata-free package', async () => {
+    const client = sequentialD1([result([], 1)]);
+    const ports = createNodeArenaGenerationFinalizationPorts({ getD1Client: () => client });
+    await ports.claimTerminal({ ...claimInput,
+      payload: { ...claimInput.payload, writeArenaHistory: true, writeCurrentState: true, arenaFreeRankingEnabled: true },
+      metadata: { outputContract: 'web-package-target', webPackageRef: { id: 'test.package' } },
+    });
+    const raw = client.boundCalls.flat().find(value => typeof value === 'string' && value.includes('localCardReconciliation'));
+    expect(typeof raw).toBe('string');
+    expect(JSON.parse(raw as string)).toMatchObject({
+      arenaFreeRankingEnabled: false,
+      localCardReconciliation: { available: false, reason: 'metadata_unavailable' },
+    });
+    const stored = JSON.parse(raw as string);
+    const found = await arenaD1Finalization.readOwnedNodeArenaGenerationReconciliation({
+      client: sequentialD1([result([{ status: 'completed', extra_json: JSON.stringify({ ...stored, finalizationCompleted: true }) }])]),
+      generationId: claimInput.generationId, actorKey: claimInput.actorKey,
+    });
+    expect(found).toMatchObject({ kind: 'found', reconciliation: { available: false, reason: 'metadata_unavailable' } });
+  });
+
   it('keeps local card bodies out of the bounded D1 reconciliation manifest', async () => {
     const client = sequentialD1([result([], 1)]);
     const ports = createNodeArenaGenerationFinalizationPorts({
@@ -1000,10 +1021,12 @@ describe('Arena D1/R2 finalization ports', () => {
       ...claimInput,
       payload: {
         ...claimInput.payload,
+        arenaFreeRankingEnabled: false,
         combatants,
         questionnaireLoreIds: Array.from({ length: 500 }, (_, index) => `q-${index}-${'x'.repeat(500)}`),
         materialSourceTypes: Array.from({ length: 500 }, (_, index) => `m-${index}-${'x'.repeat(500)}`),
         __arenaServerContextV1: {
+          ratingEntityBinding: { version: 1, status: 'unbound', reason: 'entity-body-mismatch' },
           season: {
             authorityAvailable: true,
             storyGuidance: 'x'.repeat(500_000),
@@ -1045,6 +1068,10 @@ describe('Arena D1/R2 finalization ports', () => {
     expect(serializedExtra).toEqual(expect.any(String));
     expect(new TextEncoder().encode(serializedExtra as string).byteLength)
       .toBeLessThanOrEqual(MAX_ARENA_TERMINAL_EXTRA_JSON_BYTES);
+    expect(JSON.parse(serializedExtra as string).arenaFreeRankingEnabled).toBe(false);
+    expect(JSON.parse(serializedExtra as string).ratingEntityBinding).toEqual({
+      version: 1, status: 'unbound', reason: 'entity-body-mismatch',
+    });
     expect(JSON.parse(serializedExtra as string).combatantsFallback)
       .toHaveLength(MAX_ARENA_TERMINAL_COMBATANTS);
     expect(JSON.parse(serializedExtra as string).battleReportRenderSnapshotV1.adjudicationResults)
@@ -1067,6 +1094,34 @@ describe('Arena D1/R2 finalization ports', () => {
       idempotencyKey: 'arena-terminal:another-generation:combatants',
     })).rejects.toThrow('ARENA_COMBATANTS_IDEMPOTENCY_KEY_INVALID');
     expect(client.prepare).not.toHaveBeenCalled();
+  });
+
+  it('keeps bound identities and explicit Free opt-out when the terminal uses compact fallback', async () => {
+    const client = sequentialD1([result([], 1)]);
+    const ports = createNodeArenaGenerationFinalizationPorts({ getD1Client: () => client });
+    const binding = { version: 1, status: 'bound', entities: ['a', 'b'].map((id) => ({
+      entityType: 'data_card', entityId: id, contentDigest: `sha256:${'a'.repeat(64)}`,
+      updatedAt: 'version-1', authorizedUserId: 42,
+    })) };
+    await ports.claimTerminal({
+      ...claimInput,
+      payload: { ...claimInput.payload, arenaFreeRankingEnabled: false,
+        __arenaServerContextV1: { season: { authorityAvailable: true }, ratingEntityBinding: binding } },
+      metadata: {
+        userGuidance: 'x'.repeat(32_000),
+        adjudicationResults: Array.from({ length: 6 }, () => ({ depth: 0, description: 'event',
+          type: 'binary', roll: 50, outcome: 'result', details: 'x'.repeat(2_000) })),
+        streamMeta: { report: { winner: 'A' }, impacts: Array.from({ length: 14 }, () => ({
+          characterName: 'A', impact: 'x'.repeat(1_900), currentStateSummary: 'x'.repeat(1_900),
+        })) },
+      },
+    });
+    const encoded = client.boundCalls.flat().find((value) => typeof value === 'string' && value.includes('generationOwnerHash'));
+    const extra = JSON.parse(encoded as string);
+    expect(extra.arenaStrictPolicy).toBeUndefined(); // Proves the compact path was used.
+    expect(extra.arenaFreeRankingEnabled).toBe(false);
+    expect(extra.ratingEntityBinding).toEqual(binding);
+    expect(extra.combatantsFallback).toHaveLength(2);
   });
 
   it('executes combatant idempotency SQL against SQLite and keeps one row per generation slot', async () => {
@@ -1542,7 +1597,7 @@ ORDER BY user_id
     })).resolves.toEqual({ kind: 'pending', payloadHash: 'payload-hash-1' });
   });
 
-  it('repairs an incomplete durable terminal after the Redis producer lease expires', async () => {
+  it.each([false, true])('repairs expired terminal without granting metadata-free package rating authority: %s', async (packageReportOnly) => {
     const ownerHash = await crypto.subtle.digest(
       'SHA-256',
       new TextEncoder().encode('user:42'),
@@ -1554,6 +1609,10 @@ ORDER BY user_id
       generationTerminalStatus: 'completed',
       finalizationCompleted: false,
       resultRef: 'r2:key',
+      ...(packageReportOnly ? { battleReportRenderSnapshotV1: { version: 1, reportFormat: 'web', webPackage: {
+        packageRef: { id: 'test.package', version: '1.0.0', digest: `sha256:${'a'.repeat(64)}` },
+        targetPath: 'index.html', targetMediaType: 'text/html', generatedDigest: `sha256:${'b'.repeat(64)}`,
+      } } } : {}),
       combatantsFallback: [
         { sortIndex: 0, name: 'A', type: 'magical-girl', isNative: false, isPreset: false },
         { sortIndex: 1, name: 'B', type: 'magical-girl', isNative: false, isPreset: false },
@@ -1610,7 +1669,8 @@ ORDER BY user_id
       contentAvailable: false,
       contentUnavailableReason: 'not-found',
     });
-    expect(settleRatings).toHaveBeenCalledWith({
+    if (packageReportOnly) expect(settleRatings).not.toHaveBeenCalled();
+    else expect(settleRatings).toHaveBeenCalledWith({
       generationId: 'generation-1',
       idempotencyKey: 'arena-terminal:generation-1:ratings',
     });

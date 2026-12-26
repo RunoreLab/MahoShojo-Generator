@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#040b14" />
+  <meta name="description" content="黑烬黎明：零号协议 v2.0 — 实时全球抗疫战略模拟。18 区块、7 人行动组、12 型差异化病原、140 周。" />
+  <title>黑烬黎明：零号协议</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='11' fill='%23ff5d55'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23040b14'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="src/styles/app.css" />
+</head>
+<body data-severity="0">
+  <div id="boot" class="boot-screen">
+    <div id="bootEmblem" class="boot-emblem" data-ico="brand" aria-hidden="true"></div>
+    <p class="boot-msg">全球疫情指挥链路接入中……</p>
+  </div>
+
+  <!-- 移动端竖屏横屏引导 -->
+  <div id="rotateGate" class="rotate-gate" role="dialog" aria-modal="true" aria-label="请横屏指挥" hidden>
+    <div class="rotate-card">
+      <div class="rotate-icon" aria-hidden="true"></div>
+      <p class="eyebrow">MOBILE · LANDSCAPE ONLY</p>
+      <h2>请横屏指挥</h2>
+      <p>移动端仅支持横屏态势视图。请横向握持设备以获得完整地图与操作面板。</p>
+      <button type="button" id="rotateEnter" class="btn primary">尝试进入全屏横屏</button>
+      <p id="rotateHint" class="rotate-hint"></p>
+    </div>
+  </div>
+
+  <div id="app" class="app-shell" hidden>
+    <!-- 顶部指挥栏 -->
+    <header id="hud" class="hud-bar">
+      <div class="hud-brand">
+        <div id="hudBrandBadge" class="brand-badge" data-ico="brand" aria-hidden="true"></div>
+        <div class="brand-copy">
+          <h1>零号协议</h1>
+          <span id="scenarioTitle">雾中的第一例</span>
+        </div>
+        <span id="hudDiffBadge" class="pill diff-pill">常规</span>
+      </div>
+
+      <div class="hud-kpis">
+        <div class="kpi kpi-infect">
+          <span class="kpi-label">全球感染</span>
+          <b id="statInfected">0.00%</b>
+          <small id="statCases">0 人</small>
+        </div>
+        <div class="kpi kpi-dead">
+          <span class="kpi-label">累计死亡</span>
+          <b id="statDead">0</b>
+          <small id="statDeadDelta">本周 +0</small>
+        </div>
+        <div class="kpi kpi-cure">
+          <span class="kpi-label" id="statPrimaryLabel">样本解析 / 疫苗</span>
+          <b id="statCure">0%</b>
+          <div class="kpi-bar"><i id="barCure"></i></div>
+        </div>
+        <div class="kpi kpi-auth clickable" id="kpiAuth" role="button" tabindex="0" title="点击查看稳定度周度归因与高危拖累区块">
+          <span class="kpi-label">全局稳定 ▾</span>
+          <b id="statAuthority">78</b>
+          <div class="kpi-bar"><i id="barAuthority"></i></div>
+        </div>
+        <div class="kpi kpi-res clickable" id="kpiRes" role="button" tabindex="0" title="点击查看收支明细并快速暂停高耗措施">
+          <span class="kpi-label">调度点 ▾</span>
+          <b><span class="bolt">⌁</span><span id="statResources">120</span></b>
+          <small id="statNetIncome">+18.0/周</small>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <div class="hud-clock" id="hudClock" title="当前周数与本周推进进度条">
+          <b id="statWeek">0</b>
+          <small>/ 140 周</small>
+          <div class="week-tick-bar"><i id="barWeekTick"></i></div>
+        </div>
+        <div class="speed-group" role="group" aria-label="时间流速">
+          <button type="button" data-speed="0" id="pauseBtn" title="暂停（空格 / 0）">暂停</button>
+          <button type="button" data-speed="0.5" title="慢速 0.5×（约 16 秒/周，从容规划）">0.5×</button>
+          <button type="button" data-speed="1" class="active" title="正常 1×（约 8 秒/周）">1×</button>
+          <button type="button" data-speed="2" title="快速 2×（约 4 秒/周）">2×</button>
+          <button type="button" data-speed="4" title="极速 4×（约 2 秒/周）">4×</button>
+        </div>
+        <div class="util-group">
+          <input type="range" id="volumeRange" class="vol-slider" min="0" max="100" value="78" aria-label="音量" title="音效音量" />
+          <button type="button" id="soundToggle" class="icon-btn" title="静音（M）" aria-pressed="false" data-ico="soundOn"></button>
+          <button type="button" id="fsToggle" class="icon-btn" title="沉浸全屏（F）" aria-pressed="false" data-ico="fullscreen"></button>
+          <button type="button" id="helpBtn" class="icon-btn" title="指挥手册（H）" data-ico="help"></button>
+          <button type="button" id="restartBtn" class="icon-btn" title="返回开局配置" data-ico="restart"></button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主地图舞台 -->
+    <main id="stage" class="stage dock-open">
+      <!-- 交互式分形世界地图层 -->
+      <div id="worldMap" class="world-map">
+        <div id="mapViewport" class="map-viewport">
+          <svg id="mapSvg" class="map-svg" viewBox="0 0 1200 720" preserveAspectRatio="xMidYMid meet"></svg>
+        </div>
+      </div>
+      <!-- 瘟疫类型与严重度动态环境动效层（不阻挡鼠标事件） -->
+      <div id="plagueFxOverlay" class="plague-fx-overlay" aria-hidden="true"></div>
+
+      <!-- 左侧导航栏 -->
+      <nav id="commandRail" class="command-rail" aria-label="主指挥导航">
+        <button type="button" id="railStatus" class="rail-btn active" title="全球态势（C）"><span class="rail-ico" data-ico="radar"></span><span>态势</span><i id="badgeHostiles" class="rail-badge danger" hidden>0</i></button>
+        <button type="button" id="railTeam" class="rail-btn" title="特别行动组"><span class="rail-ico" data-ico="squad"></span><span>队伍</span><i id="badgeIdleTeam" class="rail-badge warn" hidden>0</i></button>
+        <button type="button" id="railStrategy" class="rail-btn accent" title="手段与策略树（T）"><span class="rail-ico" data-ico="strategy"></span><span>手段</span></button>
+        <button type="button" id="railHelp" class="rail-btn" title="指挥手册（H）"><span class="rail-ico" data-ico="manual"></span><span>手册</span></button>
+      </nav>
+
+      <!-- 顶部新闻播报栏 + 可点击下拉历史 + 实时战情焦点/敌情雷达条 -->
+      <div id="topStack" class="top-stack">
+      <div id="newsBar" class="news-bar">
+        <button type="button" id="newsToggle" class="news-trigger" aria-expanded="false">
+          <span class="news-badge" id="newsBadge">NEWS</span>
+          <span class="news-text" id="newsHeadlineText">全球指挥链路已建立，等待首周部署。</span>
+          <span class="news-caret" aria-hidden="true">▾</span>
+        </button>
+        <div id="newsDropdown" class="news-dropdown" hidden>
+          <header class="news-drop-head">
+            <b>战情与舆情简报</b>
+            <span id="newsCount">0 条</span>
+          </header>
+          <div id="newsList" class="news-list"></div>
+        </div>
+      </div>
+      <div id="tacticalStrip" class="tactical-strip" aria-live="polite"></div>
+      </div>
+
+      <!-- 地图悬浮快速对比提示卡 -->
+      <div id="mapTooltip" class="map-tooltip" hidden></div>
+
+      <!-- 底部左侧安全区：引导卡 + 图例 + 通知条（严格纵向堆叠，绝不重叠） -->
+      <div class="zone-bottom-left">
+        <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+        <section id="coachCard" class="coach-card" hidden aria-label="新手实战引导">
+          <header class="coach-head">
+            <span class="coach-title-wrap"><i class="coach-beacon-dot" aria-hidden="true"></i>新手引导 · <b id="coachProgress">0 / 5</b></span>
+            <button type="button" id="coachSkip" class="link-btn">跳过</button>
+          </header>
+          <div id="coachSpotlight" class="coach-spotlight">
+            <div class="coach-spot-ico" id="coachSpotIco" aria-hidden="true"></div>
+            <div class="coach-spot-copy">
+              <b id="coachSpotTitle">01 · 建首座战地实验室</b>
+              <small id="coachSpotDesc">点选地图上亮起提示圈的已知城市，打开右侧面板建实验室。</small>
+            </div>
+          </div>
+          <ol id="coachSteps" class="coach-steps">
+            <li data-step="lab"><b>01</b><span>建实验室</span></li>
+            <li data-step="staff"><b>02</b><span>驻科研官</span></li>
+            <li data-step="recon"><b>03</b><span>侦察区块</span></li>
+            <li data-step="known"><b>04</b><span>识别病原</span></li>
+            <li data-step="strategy"><b>05</b><span>启用手段</span></li>
+          </ol>
+          <div class="coach-foot">
+            <button type="button" id="coachFocusBtn" class="btn primary sm">定位引导</button>
+            <button type="button" id="coachAction" class="btn ghost sm">开始计时</button>
+            <span id="coachHint" class="coach-hint">可拖动队员到任意区块</span>
+          </div>
+        </section>
+
+        <div id="mapLegend" class="map-legend">
+          <span class="legend-grad"><i></i>严重度 低→高</span>
+          <span><i class="dot air"></i>航线</span>
+          <span><i class="dot sea"></i>海运</span>
+          <span><i class="dot hostile"></i>敌情</span>
+          <span id="legendSpecial" hidden><i class="dot special"></i>专属预警</span>
+        </div>
+      </div>
+
+      <!-- 底部中区：核心态势与瘟疫专属仪表 -->
+      <div id="telemetryBar" class="telemetry-bar" aria-label="态势摘要">
+        <div class="tel-item"><span>当前病原</span><b id="telPathogen">未知病原</b></div>
+        <div class="tel-item"><span>已勘探</span><b id="telKnown">2 / 18</b></div>
+        <div class="tel-item"><span>行动组</span><b id="telTeam">7 / 7</b></div>
+        <div class="tel-item tel-meter" id="telMeterWrap">
+          <span id="telMeterLabel">专属指标</span>
+          <b id="telMeterVal">—</b>
+        </div>
+      </div>
+
+      <!-- 底部右侧地图工具（随右侧面板自动避让） -->
+      <div id="mapToolbar" class="map-toolbar">
+        <div class="map-modes" role="group" aria-label="地图图层">
+          <button type="button" data-mode="infection" class="active">感染</button>
+          <button type="button" data-mode="medical">医疗</button>
+          <button type="button" data-mode="risk">风险</button>
+          <button type="button" data-mode="special">专属</button>
+        </div>
+        <div class="map-zoom" role="group" aria-label="地图缩放">
+          <button type="button" data-zoom="out" aria-label="缩小">−</button>
+          <span id="zoomLabel">100%</span>
+          <button type="button" data-zoom="in" aria-label="放大">+</button>
+          <button type="button" data-zoom="reset">复位</button>
+        </div>
+      </div>
+
+      <!-- 右侧统一停靠抽屉：全球态势 ↔ 城市详情（绝不互相叠加） -->
+      <aside id="rightDock" class="right-dock" aria-live="polite"></aside>
+
+      <!-- 作弊运行横幅（仅当本局激活作弊时显示） -->
+      <div id="cheatBanner" class="cheat-banner" hidden>掀桌协议已激活 · 仅禁用本局成就</div>
+    </main>
+
+    <!-- 队伍抽屉（支持拖放到地图区块） -->
+    <div id="teamDrawer" class="modal-backdrop" hidden>
+      <section class="drawer-sheet" role="dialog" aria-modal="true" aria-label="特别行动组">
+        <header class="sheet-head">
+          <div>
+            <p class="eyebrow">TASK FORCE · 7 OPERATIVES</p>
+            <h2>特别行动组与调派</h2>
+          </div>
+          <button type="button" class="icon-btn" data-close="teamDrawer" aria-label="关闭">×</button>
+        </header>
+        <div id="teamDrawerBody" class="sheet-body"></div>
+      </section>
+    </div>
+
+    <!-- 全屏手段与可视化策略树 -->
+    <section id="strategy" class="strategy-screen" hidden aria-label="手段与策略树">
+      <header class="strategy-head">
+        <div>
+          <p class="eyebrow" id="strategyEyebrow">COMMAND MEANS · STRATEGY TREE</p>
+          <h2>手段与策略网</h2>
+        </div>
+        <div class="strategy-head-right">
+          <div class="res-pill"><span class="bolt">⌁</span><b id="strategyPoints">85</b><small id="strategyNet">+14/周</small></div>
+          <button type="button" class="btn primary" data-close="strategy">返回指挥 <span>×</span></button>
+        </div>
+      </header>
+      <nav id="strategyTabs" class="strategy-tabs" aria-label="策略分类"></nav>
+      <div class="strategy-layout">
+        <div id="strategyCanvas" class="strategy-canvas"></div>
+        <aside id="strategyDetail" class="strategy-detail"></aside>
+      </div>
+    </section>
+
+    <!-- 开场配置弹窗 -->
+    <div id="intro" class="modal-backdrop" hidden>
+      <section class="intro-dialog" role="dialog" aria-modal="true" aria-label="开局配置">
+        <div class="intro-scroll">
+          <header class="intro-head">
+            <div>
+              <p class="eyebrow">PROJECT ZERO PROTOCOL</p>
+              <h2 id="introTitle">雾中的第一例</h2>
+            </div>
+            <div class="intro-badges">
+              <span id="introDiffBadge" class="pill diff-pill">常规（标准）</span>
+              <span id="introPlagueBadge" class="pill">未知病原</span>
+              <span id="introCityBadge" class="pill">起点 · 伦敦桥</span>
+              <span class="pill">140 周</span>
+              <button type="button" id="introFsBtn" class="btn ghost sm fs-btn" title="进入沉浸全屏">全屏</button>
+            </div>
+          </header>
+
+          <p id="sessionNotice" class="resume-bar" role="status" hidden>当前仅在此窗口保留进度。刷新、关闭或离开本页后，需要重新开始行动。</p>
+          <div id="resumePanel" class="resume-bar" hidden>
+            <div>
+              <b>检测到未完成的存档</b>
+              <small id="resumeMeta"></small>
+            </div>
+            <div class="row-gap">
+              <button type="button" id="resumeBtn" class="btn primary sm">继续上次</button>
+              <button type="button" id="discardSave" class="btn ghost sm">放弃存档</button>
+            </div>
+          </div>
+
+          <div class="intro-selectors">
+            <label class="field">
+              <span>选择局面</span>
+              <select id="scenarioSelect"></select>
+            </label>
+            <label class="field">
+              <span>病原模式</span>
+              <select id="pathogenMode">
+                <option value="scenario">按局面设定</option>
+                <option value="random">随机 12 型（正式）</option>
+                <option value="fixed">自选 12 型（含 N / Bl / G）</option>
+              </select>
+            </label>
+            <label class="field" id="pathogenPickWrap" hidden>
+              <span>选择病原</span>
+              <select id="pathogenPick"></select>
+            </label>
+          </div>
+
+          <section class="diff-section" aria-label="指挥难度">
+            <div class="diff-head">
+              <b>指挥难度</b>
+              <small>独立于瘟疫类型，调整初始资源、传播速率、周收入与敌情压境频率</small>
+            </div>
+            <div id="difficultyGrid" class="diff-grid"></div>
+          </section>
+
+          <div id="plaguePreviewCard" class="plague-preview"></div>
+
+          <details class="fold-box">
+            <summary>开场序章 <small>点击展开剧情</small></summary>
+            <div id="introNarrative" class="narrative-box"></div>
+          </details>
+
+          <nav class="setup-tabs" id="setupTabs">
+            <button type="button" data-tab="hq" class="active">01 总部点位</button>
+            <button type="button" data-tab="talent">02 总部天赋</button>
+            <button type="button" data-tab="team">03 行动组编成</button>
+          </nav>
+
+          <div id="setupPanelHq" class="setup-panel active">
+            <p class="muted">总部隐藏于所选城市。若总部失守，依赖总部的全局天赋将暂时失效。</p>
+            <div id="hqCityGrid" class="pick-grid cities-grid"></div>
+          </div>
+
+          <div id="setupPanelTalent" class="setup-panel">
+            <p class="muted">选择本局总部通用战略天赋。</p>
+            <div id="hqTalentGrid" class="pick-grid talents-grid"></div>
+          </div>
+
+          <div id="setupPanelTeam" class="setup-panel">
+            <p class="muted">7 名队员分属总部 / 实验室 / 实地控制（点击切换岗位，局内仍可随时拖拽调派）。</p>
+            <div id="introTeamList" class="team-setup-list"></div>
+          </div>
+
+          <details class="fold-box advanced-box">
+            <summary>高级选项 <small>自定义瘟疫包 · 自定义局面 · 掀桌协议</small></summary>
+            <div class="advanced-grid">
+              <div class="adv-item">
+                <b>导入自定义局面（JSON）</b>
+                <label class="btn ghost sm file-btn">选择文件<input type="file" id="importScenario" accept=".json,application/json" hidden /></label>
+              </div>
+              <div class="adv-item">
+                <b>自定义瘟疫库（<span id="customCount">0</span>）</b>
+                <label class="btn ghost sm file-btn">导入瘟疫包<input type="file" id="importCustomPack" accept=".json,application/json" hidden /></label>
+              </div>
+              <div class="adv-item">
+                <b>掀桌协议（作弊控制台）</b>
+                <button type="button" id="cheatOpenBtn" class="btn ghost sm">打开控制台</button>
+              </div>
+            </div>
+            <div id="customList" class="custom-list"></div>
+          </details>
+        </div>
+
+        <footer class="intro-footer">
+          <button type="button" id="introStart" class="btn primary lg">确认部署，开始行动</button>
+        </footer>
+      </section>
+    </div>
+
+    <!-- 突发事件 / 困境弹窗 -->
+    <div id="modal" class="modal-backdrop" hidden>
+      <section class="event-dialog" role="dialog" aria-modal="true" aria-label="突发事件">
+        <p id="modalKicker" class="eyebrow">困境抉择</p>
+        <h2 id="modalTitle">事件标题</h2>
+        <div id="modalArt" class="modal-art" hidden></div>
+        <p id="modalText" class="event-text"></p>
+        <div id="modalOptions" class="event-options"></div>
+      </section>
+    </div>
+
+    <!-- 重要战情停时简报弹窗（病原确认 / 研发里程碑 / 重点新闻 / 危机预警） -->
+    <div id="briefingModal" class="modal-backdrop" hidden>
+      <section class="briefing-dialog" role="dialog" aria-modal="true" aria-label="重要战情停时简报">
+        <header class="briefing-head">
+          <div id="briefingIcon" class="briefing-icon" aria-hidden="true"></div>
+          <div class="briefing-head-copy">
+            <p id="briefingKicker" class="eyebrow">TACTICAL BRIEFING · PAUSED</p>
+            <h2 id="briefingTitle">重要战情简报</h2>
+          </div>
+          <span id="briefingWeek" class="pill">第 0 周</span>
+        </header>
+        <div id="briefingArt" class="modal-art" hidden></div>
+        <p id="briefingBody" class="briefing-body"></p>
+        <div id="briefingAdvice" class="briefing-advice" hidden></div>
+        <footer class="briefing-foot">
+          <label class="briefing-pref">
+            <input type="checkbox" id="briefingAutoPauseChk" checked />
+            <span>重要里程碑与重点新闻自动停时</span>
+          </label>
+          <div class="briefing-actions">
+            <button type="button" id="briefingJumpBtn" class="btn ghost sm" hidden>前往处理</button>
+            <button type="button" id="briefingAckBtn" class="btn primary">收到，继续指挥</button>
+          </div>
+        </footer>
+      </section>
+    </div>
+
+    <!-- 终局报告弹窗 -->
+    <div id="end" class="modal-backdrop" hidden>
+      <section class="end-dialog" role="dialog" aria-modal="true" aria-label="终局战报">
+        <p id="endKicker" class="eyebrow">终局战报</p>
+        <h2 id="endTitle">行动结束</h2>
+        <div id="endArt" class="modal-art" hidden></div>
+        <p id="endReason" class="end-reason"></p>
+        <div class="end-metrics">
+          <div class="grade-badge" id="endGrade">A</div>
+          <div><span>结局码</span><b id="endCode">H4+P3+Q3</b></div>
+          <div><span>耗时</span><b id="endWeeks">65 周</b></div>
+          <div><span>最终稳定</span><b id="endAuth">88</b></div>
+          <div><span>累计死亡</span><b id="endDeaths">0</b></div>
+        </div>
+        <div id="endSparkline" class="spark-wrap mb-12"></div>
+        <div id="endRoster" class="row-gap flex-wrap mb-12"></div>
+        <div id="endNarrative" class="end-narrative"></div>
+        <div id="endAchievements" class="end-achievements mb-12"></div>
+        <footer class="end-actions">
+          <button type="button" id="endRestart" class="btn primary">开启新一局</button>
+          <button type="button" id="endClose" class="btn ghost">查看地图复盘</button>
+        </footer>
+      </section>
+    </div>
+
+    <!-- 指挥手册 -->
+    <div id="help" class="modal-backdrop" hidden>
+      <section class="help-dialog" role="dialog" aria-modal="true" aria-label="指挥手册">
+        <header class="sheet-head">
+          <div><p class="eyebrow">FIELD MANUAL</p><h2>指挥手册</h2></div>
+          <button type="button" class="icon-btn" data-close="help" aria-label="关闭">×</button>
+        </header>
+        <div class="help-grid">
+          <article><h3>快捷键与地图拖拽</h3><p>空格 / 0：暂停或继续；1–4：切换 0.5×/1×/2×/4× 流速；T：手段网；C：全球态势；M：静音；H：手册；Esc：关闭弹窗。地图上可直接拖动「实地/科研」干员徽章至城市、灰色未勘探区块或右下角召回区。</p></article>
+          <article><h3>开局节奏</h3><p>① 建实验室并派驻科研员加速识别与解析；② 拖派实地组侦察灰色区块并拦截敌情；③ 完成病原复核后根据专属机制切换对策。</p></article>
+          <article><h3>经济与收支调节</h3><p>所有政策、封锁和专项设施均有每周维护费；点击顶栏「调度点 ▾」可打开收支明细并一键关闭高耗措施。未勘探城市爆发死亡同样拖累全局稳定度。</p></article>
+          <article><h3>12 型差异机制</h3><p>常规 4 型（V/B/F/Pn）侧重耐药/变异/孢子/潜伏；科幻 4 型（Z/D/T/N）扭曲规则甚至明牌倒计时；生态 4 型（Bl/G/R1/R2）包含暗影牧场、绿蚀难民潮与三阶段外交。</p></article>
+        </div>
+      </section>
+    </div>
+
+    <!-- 财政收支明细弹窗 -->
+    <div id="fiscalModal" class="modal-backdrop" hidden>
+      <section class="help-dialog fiscal-dialog" role="dialog" aria-modal="true" aria-label="财政收支明细">
+        <header class="sheet-head">
+          <div><p class="eyebrow">FISCAL BREAKDOWN</p><h2>调度点收支明细</h2></div>
+          <button type="button" class="icon-btn" data-close="fiscalModal" aria-label="关闭">×</button>
+        </header>
+        <div id="fiscalBody"></div>
+      </section>
+    </div>
+
+    <!-- 掀桌协议（作弊控制台） -->
+    <div id="cheat" class="modal-backdrop" hidden>
+      <section class="cheat-dialog" role="dialog" aria-modal="true" aria-label="掀桌协议">
+        <header class="sheet-head">
+          <div><p class="eyebrow">CHEAT CONSOLE</p><h2>掀桌协议</h2></div>
+          <button type="button" class="icon-btn" data-close="cheat" aria-label="关闭">×</button>
+        </header>
+        <p class="warn-banner">仅禁用本局成就；重新开局后自动恢复正常成就记录。</p>
+        <div id="cheatList" class="cheat-list"></div>
+        <div class="cheat-cmd">
+          <input id="cheatCommand" type="text" placeholder="输入口令，如：我要掀桌-全部开启" />
+          <button type="button" id="cheatCommandRun" class="btn ghost sm">执行</button>
+        </div>
+        <footer class="row-gap end-row">
+          <button type="button" id="cheatApply" class="btn primary">应用到本局</button>
+          <button type="button" data-close="cheat" class="btn ghost">关闭</button>
+        </footer>
+      </section>
+    </div>
+  </div>
+
+  <!-- Core Simulation Modules (Zero external build required, file:// safe) -->
+  <script src="src/core/rng.js"></script>
+  <script src="src/core/skill-gen.js"></script>
+  <script src="src/core/plagues.js"></script>
+  <script src="src/core/special.js"></script>
+  <script src="src/core/cheat.js"></script>
+  <script src="src/core/custom-pack.js"></script>
+  <script src="src/core/news.js"></script>
+  <script src="src/core/sim.js"></script>
+
+  <!-- UI Modules -->
+  <script src="src/ui/icons.js"></script>
+  <script src="src/ui/dom.js"></script>
+  <script src="src/ui/audio.js"></script>
+  <script src="src/ui/map-view.js"></script>
+  <script src="src/ui/strategy-view.js"></script>
+  <script src="src/ui/app.js"></script>
+</body>
+</html>

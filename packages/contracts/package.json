@@ -4,6 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./fixtures/anthropic-messages-stream.json": "./fixtures/anthropic-messages-stream.json",
+    "./fixtures/gemini-generate-content-stream.json": "./fixtures/gemini-generate-content-stream.json",
+    "./fixtures/openai-responses-stream.json": "./fixtures/openai-responses-stream.json",
+    "./local-ai-discovery": "./src/local-ai-discovery.ts",
+    "./local-image-assets": "./src/local-image-assets.ts",
     "./admin": {
       "types": "./src/admin.ts",
       "import": "./src/admin.ts",
@@ -14,6 +19,7 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./arena-generation-ranking": "./src/arena-generation-ranking.ts",
     "./arena-room": {
       "types": "./src/arena-room.ts",
       "import": "./src/arena-room.ts",
@@ -34,10 +40,30 @@
       "import": "./src/desktop-ipc.ts",
       "default": "./src/desktop-ipc.ts"
     },
+    "./desktop-release": {
+      "types": "./src/desktop-release.ts",
+      "import": "./src/desktop-release.ts",
+      "default": "./src/desktop-release.ts"
+    },
     "./desktop-cloud": {
       "types": "./src/desktop-cloud.ts",
       "import": "./src/desktop-cloud.ts",
       "default": "./src/desktop-cloud.ts"
+    },
+    "./desktop-magic-tea-party": {
+      "types": "./src/desktop-magic-tea-party.ts",
+      "import": "./src/desktop-magic-tea-party.ts",
+      "default": "./src/desktop-magic-tea-party.ts"
+    },
+    "./desktop-config": {
+      "types": "./src/desktop-config.ts",
+      "import": "./src/desktop-config.ts",
+      "default": "./src/desktop-config.ts"
+    },
+    "./announcements": {
+      "types": "./src/announcements.ts",
+      "import": "./src/announcements.ts",
+      "default": "./src/announcements.ts"
     },
     "./game-card": {
       "types": "./src/game-card.ts",
@@ -48,6 +74,11 @@
       "types": "./src/ai-execution.ts",
       "import": "./src/ai-execution.ts",
       "default": "./src/ai-execution.ts"
+    },
+    "./ai-reasoning": {
+      "types": "./src/ai-reasoning.ts",
+      "import": "./src/ai-reasoning.ts",
+      "default": "./src/ai-reasoning.ts"
     },
     "./provider-profile": {
       "types": "./src/provider-profile.ts",
@@ -74,7 +105,73 @@
       "types": "./src/zip.ts",
       "import": "./src/zip.ts",
       "default": "./src/zip.ts"
-    }
+    },
+    "./messages": {
+      "types": "./src/messages.ts",
+      "import": "./src/messages.ts",
+      "default": "./src/messages.ts"
+    },
+    "./provider-target": {
+      "types": "./src/provider-target.ts",
+      "import": "./src/provider-target.ts",
+      "default": "./src/provider-target.ts"
+    },
+    "./desktop-arena-hosted": {
+      "types": "./src/desktop-arena-hosted.ts",
+      "import": "./src/desktop-arena-hosted.ts",
+      "default": "./src/desktop-arena-hosted.ts"
+    },
+    "./arena-companion": {
+      "types": "./src/arena-companion.ts",
+      "import": "./src/arena-companion.ts",
+      "default": "./src/arena-companion.ts"
+    },
+    "./desktop-arena-hosted-json": {
+      "types": "./src/desktop-arena-hosted-json.ts",
+      "import": "./src/desktop-arena-hosted-json.ts",
+      "default": "./src/desktop-arena-hosted-json.ts"
+    },
+    "./arena-reconciliation": {
+      "types": "./src/arena-reconciliation.ts",
+      "import": "./src/arena-reconciliation.ts",
+      "default": "./src/arena-reconciliation.ts"
+    },
+    "./desktop-arena-story": "./src/desktop-arena-story.ts",
+    "./arena-story": {
+      "types": "./src/arena-story.ts",
+      "import": "./src/arena-story.ts",
+      "default": "./src/arena-story.ts"
+    },
+    "./desktop-arena-story-transport": "./src/desktop-arena-story-transport.ts",
+    "./fixtures/desktop-story-branch-copy.json": "./fixtures/desktop-story-branch-copy.json",
+    "./desktop-arena-story-tail-rewrite": {
+      "types": "./src/desktop-arena-story-tail-rewrite.ts",
+      "import": "./src/desktop-arena-story-tail-rewrite.ts",
+      "default": "./src/desktop-arena-story-tail-rewrite.ts"
+    },
+    "./desktop-arena-story-branch": "./src/desktop-arena-story-branch.ts",
+    "./fixtures/desktop-story-tail-rewrite-storage.json": "./fixtures/desktop-story-tail-rewrite-storage.json",
+    "./fixtures/desktop-story-branch-storage.json": "./fixtures/desktop-story-branch-storage.json",
+    "./arena-strict-preflight": "./src/arena-strict-preflight.ts",
+    "./fixtures/arena-strict-preflight.json": "./fixtures/arena-strict-preflight.json",
+    "./battle-report-history": "./src/battle-report-history.ts",
+    "./fixtures/battle-report-history.json": "./fixtures/battle-report-history.json",
+    "./public-ranking": "./src/public-ranking.ts",
+    "./fixtures/public-ranking.json": "./fixtures/public-ranking.json",
+    "./desktop-room-session": "./src/desktop-room-session.ts",
+    "./fixtures/desktop-room-session.json": "./fixtures/desktop-room-session.json",
+    "./desktop-room-ipc": "./src/desktop-room-ipc.ts",
+    "./fixtures/desktop-room-ipc.json": "./fixtures/desktop-room-ipc.json",
+    "./fixtures/desktop-cloud.json": "./fixtures/desktop-cloud.json",
+    "./fixtures/desktop-tea-branch-summary.json": "./fixtures/desktop-tea-branch-summary.json",
+    "./fixtures/desktop-magic-tea-party.json": "./fixtures/desktop-magic-tea-party.json",
+    "./tavern-completion": "./src/tavern-completion.ts",
+    "./fixtures/desktop-room-proposals.json": "./fixtures/desktop-room-proposals.json",
+    "./fixtures/arena-room-proposal-reconciliation.json": "./fixtures/arena-room-proposal-reconciliation.json",
+    "./fixtures/desktop-room-generation-start.json": "./fixtures/desktop-room-generation-start.json",
+    "./fixtures/desktop-room-starting-cancel.json": "./fixtures/desktop-room-starting-cancel.json",
+    "./fixtures/desktop-room-generation-read.json": "./fixtures/desktop-room-generation-read.json",
+    "./local-ai-launch": "./src/local-ai-launch.ts"
   },
   "scripts": {
     "test": "vitest run --config vitest.config.ts",
@@ -82,14 +179,14 @@
     "build": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "zod": "^4.1.13"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
+    "@types/node": "^26.6.12",
+    "@typescript-eslint/parser": "^8.77.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^5.1.2"
   }
 }

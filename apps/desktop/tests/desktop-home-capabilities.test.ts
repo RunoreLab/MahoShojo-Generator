@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { HOME_FEATURE_CATEGORIES } from '@mahoshojo/ui-web/home';
 
 import { readCapability } from '@mahoshojo/ui-web/capability';
 
@@ -9,16 +11,32 @@ import { DELIVERED_ROUTES } from '../src/app/delivered-routes';
 describe('desktop capability snapshot', () => {
   const snapshot = buildCapabilitySnapshot();
 
+  it('includes every actually delivered homepage logo in the shared asset output', () => {
+    const { brand } = JSON.parse(readFileSync(new URL('../../../content/sync-manifest.json', import.meta.url), 'utf8')) as { brand: { shared: string[] } };
+    for (const feature of HOME_FEATURE_CATEGORIES.flatMap((category) => category.features)) {
+      if (readCapability(snapshot, feature.href).kind !== 'available') continue;
+      expect(brand.shared, `${feature.href} needs its homepage logo ${feature.assetFile}`).toContain(feature.assetFile);
+      // The repository generator tests independently verify that each shared entry reaches both outputs byte-for-byte.
+      expect(readFileSync(new URL(`../../../content/brand/${feature.assetFile}`, import.meta.url)).byteLength).toBeGreaterThan(0);
+    }
+  });
+
   it('covers every navigation entry, including external ones', () => {
     for (const href of DECLARED_PRODUCT_PATHS) {
       expect(snapshot, `能力快照缺少入口 ${href}`).toHaveProperty(href);
     }
   });
 
-  it('does not declare Web-only homepage entries', () => {
-    for (const href of ['/canshou', '/character-party', '/magic-tea-party', '/card-forge']) {
-      expect(readCapability(snapshot, href).kind).toBe('unknown');
-    }
+  it('exposes the delivered local party route', () => {
+    expect(readCapability(snapshot, '/character-party').kind).toBe('available');
+  });
+
+  it('exposes the delivered local card forge route', () => {
+    expect(readCapability(snapshot, '/card-forge').kind).toBe('available');
+  });
+
+  it('exposes the actual local text tea journey', () => {
+    expect(readCapability(snapshot, '/magic-tea-party').kind).toBe('available');
   });
 
   it('marks exactly the delivered routes as available', () => {
@@ -27,8 +45,10 @@ describe('desktop capability snapshot', () => {
     }
   });
 
-  it('marks undelivered product pages as not implemented rather than unknown', () => {
-    const undelivered = DECLARED_PRODUCT_PATHS.filter((href) => !DELIVERED_ROUTES.includes(href));
+  it('marks undelivered internal product pages as not implemented rather than unknown', () => {
+    const undelivered = DECLARED_PRODUCT_PATHS.filter(
+      (href) => !href.startsWith('http') && !DELIVERED_ROUTES.includes(href),
+    );
     expect(undelivered.length).toBeGreaterThan(0);
 
     for (const href of undelivered) {
@@ -40,15 +60,12 @@ describe('desktop capability snapshot', () => {
     }
   });
 
-  it('marks external entries as blocked by the missing opener capability', () => {
-    // 站外入口的问题不是「本仓库没声明」，是宿主没有打开外部站点的能力。理由不同，文案也不同。
+  it('marks external entries available — open_external_url makes them real capabilities', () => {
+    // 受控外链命令（D5.1-P1）交付后，站外入口经 native 校验 + 系统浏览器打开
+    // 已是真实能力：标可用交给 `onNavigateExternal`，而不是伪装不可点。
     const external = ['https://wantu-waystation.pages.dev/'];
     for (const href of external) {
-      const availability = readCapability(snapshot, href);
-      expect(availability.kind, `${href} 不应是未声明`).toBe('unavailable');
-      if (availability.kind === 'unavailable') {
-        expect(availability.detail).toContain('系统浏览器');
-      }
+      expect(readCapability(snapshot, href)).toEqual({ kind: 'available' });
     }
   });
 

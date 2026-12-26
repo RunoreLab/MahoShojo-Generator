@@ -6,13 +6,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArenaReportFormatSelector, ArenaWebReport } from '@/components/arena/components/ArenaWebReport';
 import { SoloArenaWebPackageSection } from '@/components/arena/editor/features/web-package/SoloArenaWebPackageSection';
 import { downloadBlob } from '@/lib/client/blobUrl';
+import * as webPackageCache from '@/lib/web-package/cache';
 import { BattleResultPresentation } from '@/components/arena/components/BattleResultPresentation';
 import { BaseModal } from '@/components/shared/BaseModal';
+import type { WebPackageArtifact } from '@mahoshojo/contracts/web-package';
 import {
   BUILTIN_ARENA_NEWS_PACKAGE_REF,
   BUILTIN_WEB_PACKAGE_PRESETS,
   clearLocalWebPackageSessionStaging,
   createWebPackageOverlay,
+  importWebPackageArchive,
   resolveWebPackage,
   stageLocalWebPackage,
   verifyWebPackage,
@@ -77,7 +80,8 @@ afterEach(async () => {
   container.remove();
   vi.restoreAllMocks();
   vi.clearAllMocks();
-  useBattleStore.setState({ webPackageRef: null, isGenerating: false }, true);
+  vi.unstubAllGlobals();
+  useBattleStore.setState(useBattleStore.getInitialState(), true);
 });
 
 const buildLocalPackage = async (version: string, id = 'local.ui-replay-package') => {
@@ -95,6 +99,41 @@ const buildLocalPackage = async (version: string, id = 'local.ui-replay-package'
 };
 
 describe('Web 战报的本地执行许可', () => {
+  it('真实战报卡在安全源码、恢复完成及隔离预览间保留一份模型用量和品牌', async () => {
+    const content = '<!doctype html><html><body><script>unsafe()</script>完整故事</body></html>';
+    const { generatedContent: _generated, ...artifact } = await createWebPackageOverlay(BUILTIN_ARENA_NEWS_PACKAGE_REF, content);
+    expect(_generated).toBe(content);
+    const render = (ready: boolean, withUsage = true) => <BattleResultPresentation report={{
+      format: 'stream-web', content, webPackage: artifact, webConsentScope: 'metadata-owner', webReady: ready,
+      isStreaming: !ready, aiModel: withUsage ? 'actual-web-package-model' : null,
+      aiUsage: withUsage ? { promptTokens: 12, reasoningTokens: 2, completionTokens: 8 } : null,
+    }} />;
+    await act(async () => root.render(render(false)));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const expectMetadata = () => {
+      expect(container.textContent?.match(/模型：actual-web-package-model/g)).toHaveLength(1);
+      expect(container.textContent).toContain('输入 12｜推理 2｜输出 6');
+      expect(container.querySelectorAll('img[src="/arena-white.svg"]')).toHaveLength(1);
+    };
+    expectMetadata();
+    expect(container.querySelector('pre')?.textContent).toContain('<script>unsafe()</script>');
+    expect(container.querySelector('script, iframe')).toBeNull();
+    await act(async () => root.render(render(false, false)));
+    expect(container.textContent).toContain('模型：未提供');
+    expect(container.textContent).toContain('输入 未提供｜推理 未提供｜输出 未提供');
+    await act(async () => root.render(render(true)));
+    await waitForReact(() => expect(document.body.textContent).toContain('启用 Web 战报'));
+    expectMetadata();
+    expect(container.querySelector('iframe')).toBeNull();
+    await click('继续使用 Web');
+    expect(container.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
+    expectMetadata();
+    await click('普通显示');
+    expectMetadata();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('pre')?.textContent).toContain('<script>unsafe()</script>');
+  });
+
   it('offers first-party presets in the picker modal and disables selection while generating', async () => {
     // 网格已经移进模态框：生成方式区块只保留当前选择与入口。
     const openPicker = async (): Promise<void> => {
@@ -137,7 +176,10 @@ describe('Web 战报的本地执行许可', () => {
   it.each(BUILTIN_WEB_PACKAGE_PRESETS)(
     'executes the $title preset through the real Arena report consumer', async ({ packageRef }) => {
       const base = await resolveWebPackage(packageRef);
-      const content = '<!doctype html><html><head><title>独立创作的竞技场新闻</title><link rel="stylesheet" href="styles/tokens.css"></head><body><h1>独立创作的竞技场新闻</h1></body></html>';
+      const mediaType = base.manifest.generation.mediaType;
+      const content = mediaType === 'application/json'
+        ? new TextDecoder().decode(base.readFile(base.manifest.generation.example ?? base.manifest.generation.target)!)
+        : '<!doctype html><html><head><title>独立创作的竞技场新闻</title><link rel="stylesheet" href="styles/tokens.css"></head><body><h1>独立创作的竞技场新闻</h1></body></html>';
       const { generatedContent: _generated, ...artifact } = await createWebPackageOverlay(packageRef, content);
       expect(_generated).toBe(content);
       window.localStorage.setItem('arena.web-report-consent.v1.room.creative', 'accepted');
@@ -148,7 +190,7 @@ describe('Web 战报的本地执行许可', () => {
       ));
       await waitForReact(() => expect(container.querySelector('iframe')).toBeTruthy());
       expect(container.querySelector('iframe')!.getAttribute('sandbox')).toBe('allow-scripts');
-      expect(base.manifest.generation.mediaType).toBe('text/html');
+      expect(mediaType).toMatch(/^(text\/html|application\/json)$/);
       expect(container.querySelector('iframe')!.getAttribute('src')).toContain('/__web-package__/runner?instance=');
       expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toBeNull();
       expect(container.querySelector('iframe')!.dataset.webPackageMode).toBe('restricted');
@@ -178,12 +220,12 @@ describe('Web 战报的本地执行许可', () => {
     // Builtin 与本地包都通过同一个静态运行页，不在主站 srcdoc 继承 CSP。
     expect(frame.getAttribute('src')).toContain('/__web-package__/runner?instance=');
     expect(frame.getAttribute('srcdoc')).toBeNull();
-    await click('⬇ 下载生成目标');
+    await click('下载生成目标');
     expect(downloadBlob).toHaveBeenCalledWith(expect.any(Blob), expect.stringMatching(/\.html$/));
     const [targetBlob, targetName] = vi.mocked(downloadBlob).mock.calls[0]!;
     expect(targetName).toBe('index.html');
     expect(await targetBlob.text()).toBe(content);
-    const htmlButton = [...document.querySelectorAll('button')].find((item) => item.textContent === '🌐 下载 HTML')!;
+    const htmlButton = [...document.querySelectorAll('button')].find((item) => item.textContent === '下载 HTML')!;
     expect(htmlButton.disabled).toBe(false);
     await act(async () => root.render(render(true, { ...artifact, generatedDigest: `sha256:${'0'.repeat(64)}` })));
     await waitForReact(() => {
@@ -244,6 +286,76 @@ describe('Web 战报的本地执行许可', () => {
     expect(container.textContent).not.toContain('不同版本的 Web 包');
     expect(container.querySelector('iframe')).toBeNull();
     expect(container.querySelector('pre')?.textContent).toContain('缺失包故事');
+  });
+
+  it('成功重导入精确 revision 后仍展示规范化诊断', async () => {
+    const content = '<!doctype html><html><body>导入已修复</body></html>';
+    const local = await buildLocalPackage('1.0.0', 'local.import-diagnostic');
+    stageLocalWebPackage(local);
+    const { generatedContent: _generated, ...artifact } = await createWebPackageOverlay(local.ref, content);
+    expect(_generated).toBe(content);
+    clearLocalWebPackageSessionStaging();
+    vi.spyOn(webPackageCache, 'importLocalWebPackageArchive').mockImplementation(async () => {
+      stageLocalWebPackage(local);
+      return { pkg: local, diagnostics: ['兼容入口已规范化，原包身份保留'] };
+    });
+    await act(async () => root.render(<ArenaWebReport roomId="import-diagnostic" ready content={content} webPackage={artifact}>
+      {(web, actions) => <section>{web}<div>{actions}</div></section>}
+    </ArenaWebReport>));
+    await waitForReact(() => { expect(container.querySelector('input[type="file"]')).toBeTruthy(); });
+    const file = new File(['test'], 'base.zip');
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => new ArrayBuffer(0) });
+    await act(async () => {
+      const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await waitForReact(() => {
+      expect(container.textContent).toContain('受限模式（未授予本站同源权限）');
+      expect(container.querySelector('input[type="file"]')).toBeNull();
+    });
+    expect(container.textContent).toContain('兼容入口已规范化，原包身份保留');
+    expect(container.textContent).not.toContain('重新导入本地 Web 包');
+    expect(container.querySelector('iframe')).toBeNull();
+  });
+
+  it.each(['file-read', 'archive-import'] as const)('重导入在 %s 后切换结果 scope 不发布迟到诊断或重放', async (phase) => {
+    const content = '<!doctype html><html><body>受控导入</body></html>';
+    const local = await buildLocalPackage('1.0.0', 'local.import-scope');
+    stageLocalWebPackage(local);
+    const { generatedContent: _generated, ...artifact } = await createWebPackageOverlay(local.ref, content);
+    expect(_generated).toBe(content);
+    clearLocalWebPackageSessionStaging();
+    let finishRead!: (bytes: ArrayBuffer) => void;
+    let finishImport!: () => void;
+    const importArchive = vi.spyOn(webPackageCache, 'importLocalWebPackageArchive').mockImplementation(async () => {
+      if (phase === 'archive-import') await new Promise<void>((resolve) => { finishImport = resolve; });
+      return { pkg: local, diagnostics: ['迟到诊断不应出现在新结果'] };
+    });
+    const renderScope = async (roomId: string) => {
+      await act(async () => root.render(<ArenaWebReport roomId={roomId} ready content={content} webPackage={artifact}>
+        {(web, actions) => <section>{web}<div>{actions}</div></section>}
+      </ArenaWebReport>));
+    };
+    await renderScope('old-import-scope');
+    await waitForReact(() => { expect(container.querySelector('input[type="file"]')).toBeTruthy(); });
+    const file = new File(['test'], 'base.zip');
+    Object.defineProperty(file, 'arrayBuffer', { value: () => phase === 'file-read'
+      ? new Promise<ArrayBuffer>((resolve) => { finishRead = resolve; })
+      : Promise.resolve(new ArrayBuffer(0)) });
+    await act(async () => {
+      const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(importArchive).toHaveBeenCalledTimes(phase === 'file-read' ? 0 : 1);
+    await renderScope('new-import-scope');
+    await act(async () => { if (phase === 'file-read') finishRead(new ArrayBuffer(0)); else finishImport(); });
+    expect(importArchive).toHaveBeenCalledTimes(phase === 'file-read' ? 0 : 1);
+    expect(container.textContent).not.toContain('迟到诊断不应出现在新结果');
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('pre')?.textContent).toContain('受控导入');
   });
 
   it('同 id 不同版本需显式选择兼容重放并展示不一致警告', async () => {
@@ -335,6 +447,7 @@ describe('Web 战报的本地执行许可', () => {
         scenarioName: '场景.json', mode: 'daily', reporterInfo: { name: '记者甲', publication: '日报' },
         narrativeHistoryReadCount: 0, userGuidance: '引导内容', cardWidthPx: 900,
       }} />));
+      await act(async () => { await vi.dynamicImportSettled(); });
       const header = container.querySelector('[data-testid="arena-web-header"]')!;
       const frame = container.querySelector('iframe')!;
       const card = container.querySelector<HTMLElement>('.result-card')!;
@@ -455,17 +568,76 @@ describe('Web 战报的本地执行许可', () => {
     expect(toolbar.textContent).not.toContain('重新加载');
   });
 
+  it('Android Edge 取消保存后可重试记录、HTML、生成目标和 Web 包 ZIP', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+      'Mozilla/5.0 (Linux; Android 10; K) Chrome/151.0.0.0 Mobile Safari/537.36 EdgA/151.0.0.0',
+    );
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const write = vi.fn<(blob: Blob) => Promise<void>>().mockResolvedValue(undefined);
+    const close = vi.fn().mockResolvedValue(undefined);
+    const createWritable = vi.fn().mockResolvedValue({ write, close });
+    const showSaveFilePicker = vi.fn().mockResolvedValue({ createWritable });
+    vi.stubGlobal('showSaveFilePicker', showSaveFilePicker);
+
+    const exportAfterCancel = async (label: string, filename: string | RegExp) => {
+      const writesBefore = write.mock.calls.length;
+      showSaveFilePicker.mockRejectedValueOnce(new DOMException('Picker closed', 'AbortError'));
+      await click(label);
+      expect(write).toHaveBeenCalledTimes(writesBefore);
+      expect(alert).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain('导出失败');
+      await click(label);
+      const suggestedName = showSaveFilePicker.mock.lastCall?.[0].suggestedName;
+      if (typeof filename === 'string') expect(suggestedName).toBe(filename);
+      else expect(suggestedName).toMatch(filename);
+      expect(write).toHaveBeenCalledTimes(writesBefore + 1);
+      return write.mock.calls[writesBefore]![0];
+    };
+
+    const content = '<!doctype html><html><head><title>月下试演</title></head><body>完整战报</body></html>';
+    window.localStorage.setItem('arena.web-report-consent.v1.room.mobile-download', 'accepted');
+    const renderReport = async (webPackage?: WebPackageArtifact) => {
+      await act(async () => root.render(<BattleResultPresentation report={{
+        format: 'stream-web', content, webReady: true, webConsentScope: 'mobile-download', webPackage,
+      }} />));
+      await act(async () => { await vi.dynamicImportSettled(); });
+    };
+    await renderReport();
+    await click('普通显示');
+    const markdown = await exportAfterCancel('📄 下载记录', /\.md$/u);
+    expect(await markdown.text()).toContain('完整战报');
+    const html = await exportAfterCancel('下载 HTML', '魔法少女速报_月下试演.html');
+    expect(await html.text()).toBe(content);
+
+    const { generatedContent, ...artifact } = await createWebPackageOverlay(BUILTIN_ARENA_NEWS_PACKAGE_REF, content);
+    expect(generatedContent).toBe(content);
+    await renderReport(artifact);
+    await waitForReact(() => {
+      const button = [...container.querySelectorAll('button')].find((item) => item.textContent === '下载 Web 包 ZIP');
+      expect(button?.disabled).toBe(false);
+    });
+    const target = await exportAfterCancel('下载生成目标', 'index.html');
+    expect(await target.text()).toBe(content);
+    const zip = await exportAfterCancel('下载 Web 包 ZIP', 'mahoshojo.arena-news@1.0.0.zip');
+    const { pkg } = await importWebPackageArchive(new Uint8Array(await zip.arrayBuffer()));
+    expect(pkg.ref).toEqual(BUILTIN_ARENA_NEWS_PACKAGE_REF);
+    expect(showSaveFilePicker).toHaveBeenCalledTimes(8);
+    expect(createWritable).toHaveBeenCalledTimes(4);
+    expect(close).toHaveBeenCalledTimes(4);
+    expect(downloadBlob).not.toHaveBeenCalled();
+  });
+
   it('仅完整战报可下载 HTML；取消执行后仍可下载，保留脚本并移除机器 meta', async () => {
     const content = `${source}\n<!-- MAHOSHOJO_ARENA_META {"version":1,"report":{"winner":"甲"}} -->`;
     await act(async () => root.render(viewer('download', false, content)));
-    await click('🌐 下载 HTML');
+    await click('下载 HTML');
     expect(downloadBlob).not.toHaveBeenCalled();
     await act(async () => root.render(viewer('download', true, content)));
     await click('取消');
     expect(container.querySelector('legend')?.textContent).toBe('显示方式');
     expect(container.querySelector('[data-testid="ordinary"]')?.nextElementSibling?.classList.contains('buttons-container')).toBe(true);
     expect(container.textContent).toContain('不再受本站沙箱保护');
-    await click('🌐 下载 HTML');
+    await click('下载 HTML');
     expect(document.querySelector('iframe')).toBeNull();
     expect(downloadBlob).toHaveBeenCalledOnce();
     const [blob, filename] = vi.mocked(downloadBlob).mock.calls[0];
@@ -480,11 +652,11 @@ describe('Web 战报的本地执行许可', () => {
     expect(downloaded).toBe(source);
     await click('Web 显示');
     await click('继续使用 Web');
-    await click('🌐 下载 HTML');
+    await click('下载 HTML');
     expect(downloadBlob).toHaveBeenCalledTimes(2);
     expect(document.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
     await act(async () => root.render(viewer('download', false, content)));
-    await click('🌐 下载 HTML');
+    await click('下载 HTML');
     expect(downloadBlob).toHaveBeenCalledTimes(2);
   });
 
@@ -498,7 +670,7 @@ describe('Web 战报的本地执行许可', () => {
         </section>}
       </ArenaWebReport>
     ));
-    await click('🌐 下载 HTML');
+    await click('下载 HTML');
     expect(vi.mocked(downloadBlob).mock.calls[0]?.[1]).toBe('魔法少女速报_月下决战：白百合与黑曜.html');
   });
 
@@ -506,7 +678,7 @@ describe('Web 战报的本地执行许可', () => {
     window.localStorage.setItem('arena.web-report-consent.v1.room.title-fallback', 'accepted');
     const titled = '<!doctype html><html><head><title>月下决战：白百合与黑曜</title></head><body>x</body></html>';
     await act(async () => root.render(viewer('title-fallback', true, titled)));
-    await click('🌐 下载 HTML');
+    await click('下载 HTML');
     expect(vi.mocked(downloadBlob).mock.calls[0]?.[1]).toBe('魔法少女速报_月下决战：白百合与黑曜.html');
   });
 
@@ -522,7 +694,7 @@ describe('Web 战报的本地执行许可', () => {
         scenarioName: '雨夜车站',
       }} />
     ));
-    await click('🌐 下载 HTML');
+    await click('下载 HTML');
     expect(vi.mocked(downloadBlob).mock.calls[0]?.[1]).toBe('魔法少女速报_月下决战.html');
   });
 
@@ -545,7 +717,7 @@ describe('Web 战报的本地执行许可', () => {
     expect(notes.textContent).toContain('下面是本场特别战报');
     expect(notes.textContent).toContain('希望你喜欢这场战斗');
 
-    await click('🌐 下载 HTML');
+    await click('下载 HTML');
     const [blob] = vi.mocked(downloadBlob).mock.calls[0];
     const downloaded = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -562,10 +734,12 @@ describe('Web 战报的本地执行许可', () => {
 
     const originalFrame = document.querySelector('iframe');
     expect(originalFrame).toBeTruthy();
+    const framePolicy = "publickey-credentials-create 'none'; publickey-credentials-get 'none'";
+    expect(originalFrame?.getAttribute('allow')).toBe(framePolicy);
     await click('沉浸体验');
     expect(document.querySelector('[data-testid="arena-web-immersive"]')).toBeTruthy();
     expect(document.querySelector('iframe')).toBe(originalFrame);
-    expect(document.querySelector('iframe')?.getAttribute('allow')).toBeNull();
+    expect(originalFrame?.getAttribute('allow')).toBe(framePolicy);
     expect(document.body.style.overflow).toBe('hidden');
     expect(document.documentElement.style.overflow).toBe('hidden');
     expect(container.querySelector('.buttons-container')?.textContent).toBe('');
@@ -670,6 +844,34 @@ describe('Web 战报的本地执行许可', () => {
     expect(window.localStorage.getItem('arena.web-report-consent.v1')).toBeNull();
   });
 
+  it('共享普通确认保留取消后的勾选状态与房间会话许可，未勾选不持久保存', async () => {
+    const change = vi.fn();
+    const renderSelector = (key: string, roomId = 'selector-shared-consent') => (
+      <ArenaReportFormatSelector key={key} value="markdown" onChange={change} roomId={roomId} />
+    );
+    await act(async () => root.render(renderSelector('first')));
+    await click('Web（实验性）');
+    const checkbox = () => document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(checkbox().checked).toBe(false);
+    await act(async () => checkbox().click());
+    await click('取消');
+    expect(change).not.toHaveBeenCalled();
+    await click('Web（实验性）');
+    expect(checkbox().checked).toBe(true);
+    await act(async () => checkbox().click());
+    await click('继续使用 Web');
+    expect(change).toHaveBeenCalledExactlyOnceWith('web');
+    expect(window.localStorage.getItem('arena.web-report-consent.v1.room.selector-shared-consent')).toBeNull();
+    await act(async () => root.render(renderSelector('remounted')));
+    await click('Web（实验性）');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(change).toHaveBeenCalledTimes(2);
+    await act(async () => root.render(renderSelector('other-room', 'selector-shared-consent-other')));
+    await click('Web（实验性）');
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    expect(change).toHaveBeenCalledTimes(2);
+  });
+
   it('未完成时不确认、不挂载；完成并确认后只用 allow-scripts，移除机器 meta', async () => {
     const content = `${source}\n<!-- MAHOSHOJO_ARENA_META {"version":1,"report":{"winner":"甲"}} -->`;
     await act(async () => root.render(viewer('final-only', false, content)));
@@ -690,8 +892,8 @@ describe('Web 战报的本地执行许可', () => {
     await click('Web 显示');
     expect(document.querySelector('iframe')).toBeTruthy();
     const oldFrame = document.querySelector('iframe');
-    expect(container.querySelector('.buttons-container')?.textContent).toContain('↻ 重新加载');
-    await click('↻ 重新加载');
+    expect(container.querySelector('.buttons-container')?.textContent).toContain('重新加载');
+    await click('重新加载');
     expect(document.querySelector('iframe')).not.toBe(oldFrame);
     await act(async () => root.render(viewer('final-only', false, content)));
     expect(document.querySelector('iframe')).toBeNull();

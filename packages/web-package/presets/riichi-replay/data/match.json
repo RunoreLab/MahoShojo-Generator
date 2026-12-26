@@ -1,0 +1,80 @@
+{
+  "isPlaceholder": true,
+  "meta": {
+    "roundLabel": "东1局",
+    "roundWind": "东",
+    "honba": 0,
+    "doraIndicators": ["1万"],
+    "uraDoraIndicators": [],
+    "remainingTiles": 70,
+    "riichiSticks": 0
+  },
+  "players": [
+    {
+      "seat": "东",
+      "name": "等待生成角色1",
+      "source": "user",
+      "isBuiltinBot": false,
+      "scoreBefore": 25000,
+      "scoreAfter": 25000,
+      "initialHand": ["1万", "2万", "3万", "4筒", "5筒", "6筒", "2索", "3索", "4索", "东", "东", "白", "白", "9索"],
+      "moodAfter": "等待开局",
+      "isWinner": false,
+      "impactText": "未胡牌"
+    },
+    {
+      "seat": "南",
+      "name": "松花",
+      "source": "builtin",
+      "isBuiltinBot": true,
+      "scoreBefore": 25000,
+      "scoreAfter": 25000,
+      "initialHand": ["2万", "3万", "4万", "7万", "8万", "1筒", "2筒", "3筒", "6索", "7索", "8索", "中", "中"],
+      "moodAfter": "想吃火锅",
+      "isWinner": false,
+      "impactText": "未胡牌"
+    },
+    {
+      "seat": "西",
+      "name": "雪绒",
+      "source": "builtin",
+      "isBuiltinBot": true,
+      "scoreBefore": 25000,
+      "scoreAfter": 25000,
+      "initialHand": ["1万", "9万", "1筒", "9筒", "1索", "9索", "东", "南", "西", "北", "白", "发", "中"],
+      "moodAfter": "从容微笑",
+      "isWinner": false,
+      "impactText": "未胡牌"
+    },
+    {
+      "seat": "北",
+      "name": "艾草",
+      "source": "builtin",
+      "isBuiltinBot": true,
+      "scoreBefore": 25000,
+      "scoreAfter": 25000,
+      "initialHand": ["3万", "3万", "5万", "6万", "7万", "4筒", "4筒", "5索", "6索", "7索", "8索", "发", "发"],
+      "moodAfter": "专注观察",
+      "isWinner": false,
+      "impactText": "未胡牌"
+    }
+  ],
+  "spectators": [],
+  "events": [
+    {
+      "turn": 1,
+      "seat": "东",
+      "type": "discard",
+      "tile": "9索",
+      "thinkingMs": 600,
+      "speech": "等待对局生成，请点击右上角「载入演示回放」查看完整回放示例。",
+      "actionDesc": "占位初始帧"
+    }
+  ],
+  "result": {
+    "outcome": "流局",
+    "winners": [],
+    "summaryText": "当前为占位数据，请由生成流程写入 data/match.json。",
+    "isFinalMatchOver": false
+  }
+}

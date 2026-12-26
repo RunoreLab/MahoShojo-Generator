@@ -1,7 +1,9 @@
+import { ROOM_GENERATION_START_GATE_VERSION, sameRoomGenerationAdmission, type RoomGenerationAdmission } from './room-start';
 import {
   generationCancelCode,
   isArenaPreparationSeed,
   isArenaPreparationVersion,
+  isGenerationCancelReason,
 } from './service';
 import type {
   GenerationReplayStore,
@@ -9,12 +11,16 @@ import type {
   GenerationStreamEvent,
 } from './service';
 
+const PRE_CANCELLED_PAYLOAD_HASH = '__PRE_CANCELLED__';
+
 export type MemoryGenerationReplayStoreOptions = {
   maxEvents?: number;
   maxGenerations?: number;
   activeTtlMs?: number;
   terminalTtlMs?: number;
   now?: () => number;
+  /** Synchronous authority check shares this test adapter's atomic turn. Missing authority denies. */
+  verifyRoomAdmission?: (_admission: RoomGenerationAdmission, _producerTokenDigest: string | undefined, _now: number) => boolean;
 };
 
 const cloneState = (state: GenerationReplayStoreState): GenerationReplayStoreState => ({
@@ -113,6 +119,20 @@ export const createMemoryGenerationReplayStore = (
       const requestKey = `${input.actorKey}\u0000${input.generationRequestId}`;
       const previous = requests.get(requestKey);
       if (previous) {
+        if (previous.payloadHash === PRE_CANCELLED_PAYLOAD_HASH) {
+          const existingState = states.get(previous.generationId);
+          if (!existingState || existingState.identityCheckPending === true) return { kind: 'pre-cancel-pending' };
+          if (existingState.status !== 'cancelled' || existingState.terminal?.status !== 'cancelled') return { kind: 'conflict' };
+          previous.payloadHash = input.payloadHash;
+          // Matching a late request must not extend the pre-cancel tombstone.
+          states.set(previous.generationId, { ...existingState, payloadHash: input.payloadHash });
+          return {
+            kind: 'reused',
+            generationId: previous.generationId,
+            preparationSeed: previous.preparationSeed,
+            preparationVersion: previous.preparationVersion,
+          };
+        }
         return previous.payloadHash === input.payloadHash
           ? {
             kind: 'reused',
@@ -122,6 +142,8 @@ export const createMemoryGenerationReplayStore = (
           }
           : { kind: 'conflict' };
       }
+      // Match Redis: a different request must not overwrite a generation state.
+      if (states.has(input.generationId)) return { kind: 'conflict' };
       requests.set(requestKey, {
         payloadHash: input.payloadHash,
         generationId: input.generationId,
@@ -133,9 +155,12 @@ export const createMemoryGenerationReplayStore = (
         generationId: input.generationId,
         generationRequestId: input.generationRequestId,
         payloadHash: input.payloadHash,
+        ...(input.strictRandomMatch ? { strictRandomMatch: true } : {}),
+        ...(input.identityCheckPending ? { identityCheckPending: true } : {}),
         mode: input.mode ?? null,
         ...(input.multiplayerParticipation ? { multiplayerParticipation: structuredClone(input.multiplayerParticipation) } : {}),
         producerToken: input.producerToken,
+        ...(input.roomAdmission ? { roomAdmission: structuredClone(input.roomAdmission), producerTokenDigest: input.producerTokenDigest } : {}),
         status: 'reserved',
         lastEventId: null,
         updatedAt: input.now,
@@ -156,21 +181,88 @@ export const createMemoryGenerationReplayStore = (
       };
     },
 
+    async confirmIdentity(input) {
+      prune();
+      const state = states.get(input.generationId);
+      if (
+        !state
+        || state.status !== 'reserved'
+        || state.producerToken !== input.producerToken
+        || state.identityCheckPending !== true
+        || state.payloadHash === PRE_CANCELLED_PAYLOAD_HASH
+        || state.terminal
+        || !ownsUnexpiredLease(state, input.now)
+      ) return { owned: false };
+      // Like Redis KEEPTTL, confirming identity must not extend the reservation.
+      const confirmed = { ...state };
+      delete confirmed.identityCheckPending;
+      states.set(input.generationId, confirmed);
+      return { owned: true };
+    },
+
+    async confirmPreCancel(input) {
+      prune();
+      const state = states.get(input.generationId);
+      if (
+        !state
+        || state.actorKey !== input.actorKey
+        || state.status !== 'reserved'
+        || state.producerToken !== input.producerToken
+        || state.identityCheckPending !== true
+        || state.payloadHash !== PRE_CANCELLED_PAYLOAD_HASH
+        || state.terminal
+        || !isGenerationCancelReason(state.cancelReason)
+        || !ownsUnexpiredLease(state, input.now)
+      ) return { owned: false };
+      const reason = state.cancelReason;
+      const cancelCode = generationCancelCode(reason);
+      const sequence = (sequences.get(input.generationId) ?? 0) + 1;
+      const terminalEvent: GenerationStreamEvent = {
+        id: `${sequence}-0`, type: 'done', data: { ok: false, status: 'cancelled', code: cancelCode },
+      };
+      const cancelled = { ...state };
+      delete cancelled.identityCheckPending;
+      sequences.set(input.generationId, sequence);
+      events.set(input.generationId, [...(events.get(input.generationId) ?? []), terminalEvent].slice(-maxEvents));
+      writeState({
+        ...cancelled,
+        status: 'cancelled',
+        lastEventId: terminalEvent.id,
+        updatedAt: input.now,
+        leaseExpiresAt: null,
+        snapshot: null,
+        terminal: { status: 'cancelled', code: cancelCode },
+        intendedTerminal: null,
+        cancelRequested: true,
+        cancelReason: reason,
+      });
+      return { owned: true, cancelReason: reason };
+    },
+
     async markRunning(input) {
       prune();
       const state = states.get(input.generationId);
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || state.status !== 'reserved'
         || !ownsUnexpiredLease(state, input.now)
       ) {
         return { owned: false, cancelRequested: false };
       }
+      if (state.roomAdmission || input.roomAdmission) {
+        if (!input.roomAdmission || !sameRoomGenerationAdmission(state.roomAdmission, input.roomAdmission)
+          || !options.verifyRoomAdmission?.(input.roomAdmission, state.producerTokenDigest, now())
+          || (input.roomAdmission.version === ROOM_GENERATION_START_GATE_VERSION
+            && (!(Date.parse(state.leaseExpiresAt!) > now()) || !(Date.parse(input.leaseExpiresAt) > now())))) {
+          return { owned: false, cancelRequested: false };
+        }
+      }
       if (state.cancelRequested) {
         writeState({
           ...state,
-          status: 'finalizing',
+          status: state.roomAdmission?.version === ROOM_GENERATION_START_GATE_VERSION ? 'reserved' : 'finalizing',
           updatedAt: input.now,
           leaseExpiresAt: input.leaseExpiresAt,
         });
@@ -195,6 +287,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || !ownsUnexpiredLease(state, input.now)
       ) return { kind: 'fenced' };
       if (state.cancelRequested) {
@@ -227,6 +320,7 @@ export const createMemoryGenerationReplayStore = (
       const state = states.get(input.generationId);
       if (!state) return { kind: 'not-found' };
       if (state.actorKey !== input.actorKey) return { kind: 'forbidden' };
+      if (state.identityCheckPending === true) return { kind: 'not-expired' };
       if (state.terminal) return { kind: 'terminal', status: state.terminal.status };
       if (!state.leaseExpiresAt || Date.parse(state.leaseExpiresAt) > Date.parse(input.now)) {
         return { kind: 'not-expired' };
@@ -268,6 +362,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || (state.status !== 'running' && state.status !== 'finalizing')
         || !ownsUnexpiredLease(state, input.now)
       ) {
@@ -293,6 +388,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || (state.status !== 'running' && state.status !== 'finalizing')
         || !ownsUnexpiredLease(state, input.now)
       ) {
@@ -323,6 +419,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || !statusMatchesLifecycle
         || (!state.terminal && !ownsUnexpiredLease(state, input.now))
       ) return { owned: false };
@@ -383,6 +480,7 @@ export const createMemoryGenerationReplayStore = (
       if (
         !state
         || state.producerToken !== input.producerToken
+        || state.identityCheckPending === true
         || (!state.terminal && !ownsUnexpiredLease(state, input.now))
       ) {
         return { owned: false, applied: false };
@@ -434,10 +532,85 @@ export const createMemoryGenerationReplayStore = (
     async requestCancel(input) {
       prune();
       const state = states.get(input.generationId);
-      if (!state) return { kind: 'not-found' };
+      if (!state) {
+        if (input.preCancelRequestId && !input.roomAdmission) {
+          const requestKey = `${input.actorKey}\u0000${input.preCancelRequestId}`;
+          const existingRequest = requests.get(requestKey);
+          // A surviving identity without its state is not evidence that a new
+          // pre-cancel can safely replace it.
+          if (existingRequest) return { kind: 'not-found' };
+          if (input.preCancelCheck) {
+            requests.set(requestKey, {
+              payloadHash: PRE_CANCELLED_PAYLOAD_HASH,
+              generationId: input.generationId,
+              preparationSeed: null,
+              preparationVersion: null,
+            });
+            writeState({
+              actorKey: input.actorKey,
+              generationId: input.generationId,
+              generationRequestId: input.preCancelRequestId,
+              payloadHash: PRE_CANCELLED_PAYLOAD_HASH,
+              mode: null,
+              producerToken: input.preCancelCheck.producerToken,
+              identityCheckPending: true,
+              status: 'reserved',
+              lastEventId: null,
+              updatedAt: input.now,
+              leaseExpiresAt: input.preCancelCheck.leaseExpiresAt,
+              snapshot: null,
+              terminal: null,
+              intendedTerminal: null,
+              cancelRequested: false,
+              cancelReason: input.reason,
+              preparationSeed: null,
+              preparationVersion: null,
+            });
+            return { kind: 'pre-cancel-pending' };
+          }
+          const cancelCode = generationCancelCode(input.reason);
+          const terminalEvent: GenerationStreamEvent = {
+            id: '1-0',
+            type: 'done',
+            data: { ok: false, status: 'cancelled', code: cancelCode },
+          };
+          sequences.set(input.generationId, 1);
+          events.set(input.generationId, [terminalEvent]);
+          requests.set(requestKey, {
+            payloadHash: PRE_CANCELLED_PAYLOAD_HASH,
+            generationId: input.generationId,
+            preparationSeed: null,
+            preparationVersion: null,
+          });
+          writeState({
+            actorKey: input.actorKey,
+            generationId: input.generationId,
+            generationRequestId: input.preCancelRequestId,
+            payloadHash: PRE_CANCELLED_PAYLOAD_HASH,
+            mode: null,
+            producerToken: `pre-cancel:${input.generationId}`,
+            status: 'cancelled',
+            lastEventId: terminalEvent.id,
+            updatedAt: input.now,
+            leaseExpiresAt: null,
+            snapshot: null,
+            terminal: { status: 'cancelled', code: cancelCode },
+            intendedTerminal: null,
+            cancelRequested: true,
+            cancelReason: input.reason,
+            preparationSeed: null,
+            preparationVersion: null,
+          });
+          return { kind: 'accepted', cancelReason: input.reason };
+        }
+        return { kind: 'not-found' };
+      }
       if (state.actorKey !== input.actorKey) return { kind: 'forbidden' };
+      if (input.roomAdmission && (!sameRoomGenerationAdmission(state.roomAdmission, input.roomAdmission)
+        || (input.producerTokenDigest !== null && state.producerTokenDigest !== input.producerTokenDigest))) return { kind: 'forbidden' };
       if (state.terminal) return { kind: 'terminal', status: state.terminal.status };
       if (state.status === 'finalizing') return { kind: 'finalizing' };
+      if (state.strictRandomMatch === true || state.identityCheckPending === true) return { kind: 'strict-active' };
       const cancelReason = state.cancelRequested
         ? state.cancelReason ?? 'user'
         : input.reason;
@@ -447,7 +620,7 @@ export const createMemoryGenerationReplayStore = (
         cancelReason,
         updatedAt: input.now,
       });
-      return { kind: 'accepted', cancelReason };
+      return { kind: 'accepted', cancelReason, ...(input.roomAdmission ? { previousStatus: state.status as 'reserved' | 'running' } : {}) };
     },
   };
   return Object.freeze(store);

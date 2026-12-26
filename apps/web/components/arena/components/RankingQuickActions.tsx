@@ -5,15 +5,25 @@ import { useQuery } from '@tanstack/react-query';
 
 import { AI_PROVIDER_CATALOG } from '@/lib/ai/constants';
 import { isStrictRankedModelBlacklisted } from '@/lib/arena/ranked-model-policy';
+import {
+  buildStrictSetupConfiguration,
+  formatStrictReason,
+  buildStrictSetupMissingReasons,
+  normalizeStrictStoryGuidance,
+  projectStrictSetupQuestionnaires,
+  type LoadedStrictQuestionnairePreset,
+} from '@mahoshojo/domain/arena-strict-setup';
+import { formatBattleModeLabel } from '@mahoshojo/domain/public-ranking';
+import { StrictSetupChecklist } from '@mahoshojo/ui-web/arena';
 import { authStorage } from '@/lib/auth';
 import { normalizeQuestionnaireDefinition, type QuestionnairePresetEntry } from '@/lib/questionnaires';
 import { randomUUID } from '@/lib/crypto';
-import { deriveSeasonStrictRules, formatSeasonTitle, getCurrentSeason, type SeasonBattleMode, type SeasonsConfig } from '@/lib/seasons';
+import { deriveSeasonStrictRules, formatSeasonTitle, getCurrentSeason, type SeasonsConfig } from '@/lib/seasons';
 import { getScenarioPresetByFilename } from '@/lib/scenario-presets';
 import { useAuth } from '@/lib/useAuth';
 
 import { useBattleActions } from '../hooks/useBattleActions';
-import { useBattleStore } from '../stores/useBattleStore';
+import { getArenaRosterCombatantKey, useBattleStore } from '../stores/useBattleStore';
 import type { BattleStoreState, CombatantData } from '../types';
 
 type StrictRangeInfo = {
@@ -59,110 +69,12 @@ const fetchJson = async <T,>(url: string): Promise<T> => {
   return (await res.json()) as T;
 };
 
-const normalizeStrictStoryGuidance = (value: unknown): string => {
-  if (typeof value !== 'string') return '';
-  const trimmed = value.trim();
-  if (!trimmed) return '';
-  return trimmed.slice(0, 200);
-};
-
 const requireLore = (questionnaire: { title?: string; loreMarkdown?: string | null | undefined }) => {
   const lore = typeof questionnaire.loreMarkdown === 'string' ? questionnaire.loreMarkdown.trim() : '';
   if (!lore) {
     const title = typeof questionnaire.title === 'string' ? questionnaire.title.trim() : '';
     throw new Error(title ? `「${title}」不包含 loreMarkdown，无法用于设定注入` : '该问卷不包含 loreMarkdown，无法用于设定注入');
   }
-};
-
-const formatBattleModeLabel = (mode: SeasonBattleMode): string => {
-  const map: Record<SeasonBattleMode, string> = {
-    classic: '经典',
-    scenario: '情景',
-    daily: '日常',
-    kizuna: '羁绊',
-  };
-  return map[mode] ?? mode;
-};
-
-const buildStrictSetupMissingReasons = (input: {
-  isAuthenticated: boolean;
-  battleMode: string;
-  requiredMode: SeasonBattleMode;
-  requiredStoryGuidance: string;
-  requiredScenarioPresetFilename: string | null;
-  scenarioFileName: string | null;
-  scenarioIsPreset: boolean;
-  rankableCombatants: CombatantData[];
-  userGuidance: string;
-  selectedLanguage: string;
-  readArenaHistory: boolean;
-  readCurrentState: boolean;
-  readNarrativeHistory: boolean;
-  adjudicationEventCount: number;
-  userProviderConfigModelId: string | null;
-  scenarioEnabled: boolean;
-  auxScenarioCount: number;
-  materialCount: number;
-  questionnaireLoreEnabled: boolean;
-  questionnaireLoreAllowed: boolean;
-  requiredQuestionnaireLorePresetIds: string[];
-  questionnaireLoreIds: string[];
-}): string[] => {
-  const reasons: string[] = [];
-  if (!input.isAuthenticated) reasons.push('需要先登录');
-  if (input.battleMode !== input.requiredMode) reasons.push(`模式需为「${formatBattleModeLabel(input.requiredMode)}」`);
-  if (input.rankableCombatants.length <= 0) reasons.push('需先选择 1 位可计分的参战角色（数据卡/预设）');
-  if (input.selectedLanguage !== 'zh-CN') reasons.push('生成语言需为「简体中文」');
-
-  const actualStoryGuidance = normalizeStrictStoryGuidance(input.userGuidance);
-  if (input.requiredStoryGuidance) {
-    if (actualStoryGuidance !== input.requiredStoryGuidance) {
-      reasons.push('需使用赛季指定的「故事引导」');
-    }
-  } else if (actualStoryGuidance) {
-    reasons.push('需清空「故事引导」');
-  }
-
-  if (input.readArenaHistory) reasons.push('需关闭「读取历战」');
-  if (input.readCurrentState) reasons.push('需关闭「读取当前状态」');
-  if (input.readNarrativeHistory) reasons.push('需关闭「读取叙事历史」');
-  if (input.adjudicationEventCount > 0) reasons.push('需清空「随机判定器事件」');
-  if (input.rankableCombatants.some((c) => (c.characterGuidance ?? '').trim())) reasons.push('需清空「角色行动引导」');
-  if (input.requiredQuestionnaireLorePresetIds.length > 0) {
-    const requiredSet = new Set(input.requiredQuestionnaireLorePresetIds);
-    const actualSet = new Set(input.questionnaireLoreIds);
-    let ok = requiredSet.size === actualSet.size;
-    if (ok) {
-      for (const id of requiredSet) {
-        if (!actualSet.has(id)) {
-          ok = false;
-          break;
-        }
-      }
-    }
-    if (!ok) reasons.push('需启用赛季指定的「问卷/设定卡 Lore 注入」');
-  } else if (input.questionnaireLoreEnabled && !input.questionnaireLoreAllowed) {
-    reasons.push('需关闭「问卷/设定卡 Lore 注入」');
-  }
-
-  if (input.requiredMode === 'scenario') {
-    if (!input.scenarioEnabled) reasons.push('需启用「情景模式」并选择主情景');
-    if (input.requiredScenarioPresetFilename) {
-      const fileName = typeof input.scenarioFileName === 'string' ? input.scenarioFileName.trim() : '';
-      if (!input.scenarioIsPreset || fileName !== input.requiredScenarioPresetFilename) {
-        reasons.push('需选择赛季指定的「预设情景」');
-      }
-    }
-  } else if (input.scenarioEnabled) {
-    reasons.push('需关闭「情景模式」');
-  }
-
-  if (input.auxScenarioCount > 0) reasons.push('需移除「辅助情景」');
-  if (input.materialCount > 0) reasons.push('需移除「素材」');
-  if (input.userProviderConfigModelId && isStrictRankedModelBlacklisted(input.userProviderConfigModelId)) {
-    reasons.push('需改用支持严格排位计分的 AI 模型');
-  }
-  return reasons;
 };
 
 const pickNonBlacklistedModelForProvider = (providerId: string): string | null => {
@@ -201,41 +113,6 @@ const pickNonBlacklistedModelForProvider = (providerId: string): string | null =
   return firstNonBlacklisted?.value ?? null;
 };
 
-const formatStrictReason = (code: string): string => {
-  const map: Record<string, string> = {
-    'need-login': '需要先登录',
-    'mode-not-classic': '需使用「经典模式」',
-    'mode-not-season': '需使用赛季指定模式',
-    'combatant-count-not-2': '需 2 人对战',
-    'combatants-unrankable': '参战者需为数据卡/预设',
-    'season-questionnaire-lore-not-allowed': '赛季规则不允许使用「问卷/设定卡 Lore 注入」',
-    'season-questionnaire-lore-mismatch': '「问卷/设定卡 Lore 注入」不符合赛季规则',
-    'strict-card-missing': '数据卡不存在/已删除（严格排位不计分）',
-    'strict-not-character': '仅“角色”数据卡可参与严格排位计分',
-    'strict-not-public': '严格排位仅允许公开角色卡',
-    'strict-not-approved': '严格排位仅允许已审核通过的公开角色卡',
-    'strict-out-of-range': '对手分差过大（不计严格排位）',
-    'dedup-user-pair': '同一对手组合仍处于计分冷却期（严格去重）',
-    'pair-daily-limit': '同一对手组合今日计分已达上限（严格去重）',
-    'strict-check-failed': '严格计分检查失败（已降级为不计）',
-    'language-not-zh-cn': '生成语言需为「简体中文」',
-    'has-user-guidance': '需清空「故事引导」',
-    'season-user-guidance-missing': '需填写赛季指定「故事引导」',
-    'season-user-guidance-mismatch': '「故事引导」与赛季规则不一致',
-    'has-adjudication-events': '需清空「随机判定器事件」',
-    'read-arena-history': '需关闭「读取历战」',
-    'read-current-state': '需关闭「读取当前状态」',
-    'read-narrative-history': '需关闭「读取叙事历史」',
-    'has-character-guidance': '需清空「角色行动引导」',
-    'season-scenario-missing': '需选择主情景（赛季规则）',
-    'season-scenario-preset-mismatch': '主情景需为赛季指定预设',
-    'season-aux-scenarios-not-allowed': '需移除「辅助情景」（赛季规则）',
-    'has-materials': '需移除「素材」',
-    'daily-limit': '今日严格排位计分次数已达上限（按 UTC 00:00/北京时间 08:00 刷新）',
-    'ai-model-blacklisted': '选择了不支持严格排位计分的模型',
-  };
-  return map[code] ?? code;
-};
 
 const formatStrictTimeHint = (iso: string | null): string | null => {
   if (typeof iso !== 'string' || !iso.trim()) return null;
@@ -256,6 +133,8 @@ const formatStrictReasonWithDetails = (
   range: StrictRangeInfo | null,
   pair: StrictPairInfo | null,
 ): string => {
+  if (code === 'random-disabled') return '请开启严格排位随机匹配';
+  if (code === 'random-owner') return '请只选择一张自己的公开、已审核角色卡';
   if (code === 'strict-out-of-range') {
     if (!range || typeof range !== 'object') return formatStrictReason(code);
 
@@ -300,6 +179,8 @@ export function RankingQuickActions() {
   const setSelectedLanguage = useBattleSelector((state) => state.setSelectedLanguage);
   const arenaFreeRankingEnabled = useBattleSelector((state) => state.arenaFreeRankingEnabled);
   const setArenaFreeRankingEnabled = useBattleSelector((state) => state.setArenaFreeRankingEnabled);
+  const strictRandomMatchEnabled = useBattleSelector((state) => state.strictRandomMatchEnabled);
+  const setStrictRandomMatchEnabled = useBattleSelector((state) => state.setStrictRandomMatchEnabled);
   const storyLength = useBattleSelector((state) => state.storyLength);
   const settings = useBattleSelector((state) => state.settings);
   const updateSettings = useBattleSelector((state) => state.updateSettings);
@@ -462,67 +343,26 @@ export function RankingQuickActions() {
       }
     }
 
-    setBattleMode(seasonStrictRules.mode);
-    setSelectedLanguage('zh-CN');
-    updateSettings({
-      userGuidance: seasonStrictRules.storyGuidance ? seasonStrictRules.storyGuidance : '',
-      readArenaHistory: false,
-      readCurrentState: false,
-      readNarrativeHistory: false,
-    });
-    setAdjudicationEvents([]);
-    readableCombatants.forEach((c) => updateCombatantCharacterGuidance(c.filename, ''));
-    if (seasonStrictRules.mode !== 'scenario') {
-      clearScenario();
-    }
-    clearAuxScenarios();
-    clearMaterials();
+    const configuration = buildStrictSetupConfiguration(seasonStrictRules, readableCombatants.map(getArenaRosterCombatantKey));
+    setBattleMode(configuration.battleMode);
+    setSelectedLanguage(configuration.selectedLanguage);
+    updateSettings(configuration.settings);
+    setAdjudicationEvents(configuration.adjudicationEvents);
+    configuration.characterGuidanceUpdates.forEach(({ filename, characterGuidance }) => updateCombatantCharacterGuidance({ rosterKey: filename }, characterGuidance));
+    if (configuration.clearScenario) clearScenario();
+    if (configuration.clearAuxScenarios) clearAuxScenarios();
+    if (configuration.clearMaterials) clearMaterials();
 
     let questionnaireAdjustmentMessage: string | null = null;
-    let disabledQuestionnaireLoreCount = 0;
-    let addedQuestionnaireLoreCount = 0;
     try {
       const requiredPresetIds = seasonStrictRules.questionnaireLorePresetIds;
+      const loadedPresets: LoadedStrictQuestionnairePreset[] = [];
       if (requiredPresetIds.length > 0) {
         const index = await fetchJson<{ presets?: QuestionnairePresetEntry[] }>('/questionnaires/presets/index.json');
         const presetEntries = Array.isArray(index?.presets) ? index.presets : [];
-        const requiredIdSet = new Set(requiredPresetIds);
-
-        const usedSelectionIds = new Set<string>();
-        selectedQuestionnaires.forEach((selection) => {
-          const key = (selection.selectionId ?? selection.questionnaire.id).trim();
-          if (key) usedSelectionIds.add(key);
-        });
-
-        const createSelectionSuffix = () => {
-          try {
-            return randomUUID();
-          } catch {
-            // ignore
-          }
-          return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-        };
-
-        const allocSelectionId = (base: string): string => {
-          const cleaned = base.trim() || 'questionnaire';
-          if (!usedSelectionIds.has(cleaned)) {
-            usedSelectionIds.add(cleaned);
-            return cleaned;
-          }
-          const pick1 = `${cleaned}::season`;
-          if (!usedSelectionIds.has(pick1)) {
-            usedSelectionIds.add(pick1);
-            return pick1;
-          }
-          const pick2 = `${cleaned}::${createSelectionSuffix()}`;
-          usedSelectionIds.add(pick2);
-          return pick2;
-        };
-
-        const requiredSelectionsById = new Map<string, BattleStoreState['selectedQuestionnaires'][number]>();
         for (const presetId of requiredPresetIds) {
           const id = presetId.trim();
-          if (!id || requiredSelectionsById.has(id)) continue;
+          if (!id || loadedPresets.some((preset) => preset.presetId === id)) continue;
           const matchedEntry = presetEntries.find((entry) => entry.id === id);
           if (!matchedEntry) throw new Error(`未找到赛季指定的预设问卷：${id}`);
           const data = await fetchJson<unknown>(matchedEntry.path);
@@ -534,68 +374,34 @@ export function RankingQuickActions() {
             nativeAllowed,
           });
           if (!normalized) throw new Error(`预设问卷解析失败：${id}`);
+          if (normalized.id !== id) throw new Error(`预设问卷标识不匹配：${id}`);
           requireLore(normalized);
-
-          const existingPresetSelection = selectedQuestionnaires.find((selection) => selection.source === 'preset' && selection.questionnaire.id === id) ?? null;
-          if (existingPresetSelection) {
-            requiredSelectionsById.set(id, { ...existingPresetSelection, questionnaire: normalized, useLore: true });
-          } else {
-            const selectionId = allocSelectionId(id);
-            requiredSelectionsById.set(id, { source: 'preset', questionnaire: normalized, useLore: true, selectionId });
-            addedQuestionnaireLoreCount += 1;
-          }
+          loadedPresets.push({ presetId: id, questionnaire: normalized });
         }
+      }
 
-        const appendedRequiredIds = new Set<string>();
-        const nextSelections = selectedQuestionnaires.map((selection) => {
-          const id = selection.questionnaire.id.trim();
-          const lore = selection.questionnaire.loreMarkdown;
-          const wasInjecting = selection.useLore !== false && typeof lore === 'string' && Boolean(lore.trim());
-
-          if (requiredIdSet.has(id) && selection.source === 'preset') {
-            if (appendedRequiredIds.has(id)) {
-              if (wasInjecting) disabledQuestionnaireLoreCount += 1;
-              return selection.useLore === false ? { ...selection, useLore: false } : { ...selection, useLore: false };
-            }
-            appendedRequiredIds.add(id);
-            const requiredSelection = requiredSelectionsById.get(id);
-            const willInject = true;
-            if (wasInjecting && !willInject) disabledQuestionnaireLoreCount += 1;
-            return requiredSelection ? requiredSelection : { ...selection, useLore: true };
+      const projection = projectStrictSetupQuestionnaires({
+        rules: seasonStrictRules,
+        selectedQuestionnaires,
+        loadedPresets,
+        createSelectionSuffix: () => {
+          try {
+            return randomUUID();
+          } catch {
+            // ignore
           }
-
-          const willInject = false;
-          if (wasInjecting && !willInject) disabledQuestionnaireLoreCount += 1;
-          return selection.useLore === false ? selection : { ...selection, useLore: false };
-        });
-
-        requiredPresetIds.forEach((presetId) => {
-          const id = presetId.trim();
-          if (!id || appendedRequiredIds.has(id)) return;
-          const selection = requiredSelectionsById.get(id);
-          if (!selection) return;
-          appendedRequiredIds.add(id);
-          nextSelections.push(selection);
-        });
-
-        setQuestionnaireSelections(nextSelections);
-
+          return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        },
+      });
+      if (projection.changed) setQuestionnaireSelections(projection.selections);
+      const { addedQuestionnaireLoreCount, disabledQuestionnaireLoreCount } = projection;
+      if (requiredPresetIds.length > 0) {
         const parts: string[] = [];
         if (addedQuestionnaireLoreCount > 0) parts.push(`已自动添加赛季问卷设定卡 ${addedQuestionnaireLoreCount} 张`);
         if (disabledQuestionnaireLoreCount > 0) parts.push(`已关闭其它设定注入 ${disabledQuestionnaireLoreCount} 张`);
         questionnaireAdjustmentMessage = parts.length > 0 ? parts.join(' / ') : null;
-      } else if (!seasonStrictRules.questionnaireLoreAllowed && questionnaireLoreEnabled) {
-        const nextSelections = selectedQuestionnaires.map((selection) => {
-          if (selection.useLore === false) return selection;
-          const lore = selection.questionnaire?.loreMarkdown;
-          const wasInjecting = typeof lore === 'string' && Boolean(lore.trim());
-          if (wasInjecting) disabledQuestionnaireLoreCount += 1;
-          return { ...selection, useLore: false };
-        });
-        setQuestionnaireSelections(nextSelections);
-        if (disabledQuestionnaireLoreCount > 0) {
-          questionnaireAdjustmentMessage = `已关闭问卷/设定卡 Lore 注入 ${disabledQuestionnaireLoreCount} 张`;
-        }
+      } else if (disabledQuestionnaireLoreCount > 0) {
+        questionnaireAdjustmentMessage = `已关闭问卷/设定卡 Lore 注入 ${disabledQuestionnaireLoreCount} 张`;
       }
     } catch (error) {
       setError(`❌ 无法应用赛季问卷/设定卡规则：${error instanceof Error ? error.message : '未知错误'}`);
@@ -705,7 +511,8 @@ export function RankingQuickActions() {
     if (battleMode !== seasonStrictRules.mode) {
       reasons.push(seasonStrictRules.mode === 'classic' ? 'mode-not-classic' : 'mode-not-season');
     }
-    if (combatants.length !== 2) reasons.push('combatant-count-not-2');
+    if (!strictRandomMatchEnabled) reasons.push('random-disabled');
+    if (combatants.length !== 1 || readableCombatants.length !== 1 || readableCombatants[0]?.isPreset) reasons.push('random-owner');
     if (selectedLanguage !== 'zh-CN') reasons.push('language-not-zh-cn');
 
     const actualStoryGuidance = normalizeStrictStoryGuidance(settings.userGuidance);
@@ -754,7 +561,7 @@ export function RankingQuickActions() {
       if (auxScenarios.length > 0) reasons.push('season-aux-scenarios-not-allowed');
     }
 
-    if (combatants.length === 2) {
+    if (combatants.length === 1) {
       const invalid = readableCombatants.some((c) => {
         if (c.isPreset) return !(typeof c.filename === 'string' && c.filename.trim());
         return !(typeof c.sourceDataCardId === 'string' && c.sourceDataCardId.trim());
@@ -768,6 +575,7 @@ export function RankingQuickActions() {
     auxScenarios.length,
     materials.length,
     battleMode,
+    strictRandomMatchEnabled,
     combatants.length,
     isAuthenticated,
     readableCombatants,
@@ -795,7 +603,7 @@ export function RankingQuickActions() {
       setIsCheckingStrictPreflight(false);
       return;
     }
-    if (localStrictReasons.length > 0) {
+    if (isGenerating || localStrictReasons.length > 0) {
       setStrictPreflight(null);
       setIsCheckingStrictPreflight(false);
       return;
@@ -835,7 +643,7 @@ export function RankingQuickActions() {
       controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [isAuthenticated, localStrictReasons.length, strictPreflightPayload]);
+  }, [isAuthenticated, localStrictReasons.length, strictPreflightPayload, isGenerating]);
 
   const strictIndicator = useMemo(() => {
     if (strictPreflight?.success === true) {
@@ -859,7 +667,6 @@ export function RankingQuickActions() {
   }, [localStrictReasons, strictPreflight]);
 
   const freeRankingToggleId = 'arena-free-ranking-enabled';
-  const strictSetupReady = strictSetupMissingReasons.length === 0;
   const strictCountReady = strictIndicator.willCount;
 
   return (
@@ -929,34 +736,15 @@ export function RankingQuickActions() {
           </div>
         </label>
 
+        <label className={`flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3 ${isGenerating ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'}`}>
+          <div className="min-w-0"><div className="text-sm font-medium text-gray-900">严格排位随机匹配</div>
+            <p className="mt-1 text-xs text-gray-600">只选一张自己的公开角色卡。点击生成后随机匹配并决定顺序，锁定即扣 1 次，生成失败不自动返还。</p></div>
+          <input type="checkbox" role="switch" checked={strictRandomMatchEnabled} disabled={isGenerating}
+            onChange={(event) => setStrictRandomMatchEnabled(event.target.checked)} aria-label="启用严格排位随机匹配" />
+        </label>
+
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-gray-200 bg-white/60 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-gray-900">严格计分基础条件</div>
-              <span
-                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                  strictSetupReady ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
-                }`}
-              >
-                {strictSetupReady ? '已就绪' : `缺少 ${strictSetupMissingReasons.length} 项`}
-              </span>
-            </div>
-            {strictSetupReady ? (
-              <div className="mt-2 text-xs text-gray-600">配置已对齐，可尝试计分。</div>
-            ) : (
-              <details className="group mt-2">
-                <summary className="flex cursor-pointer items-center justify-between gap-2 text-xs font-medium text-gray-700 hover:text-gray-900 [&::-webkit-details-marker]:hidden">
-                  <span>查看缺少项</span>
-                  <span className="text-gray-400 transition-transform group-open:rotate-180">▾</span>
-                </summary>
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-gray-700">
-                  {strictSetupMissingReasons.map((reason) => (
-                    <li key={reason}>{reason}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-          </div>
+          <StrictSetupChecklist reasons={strictSetupMissingReasons} />
 
           <div className="rounded-xl border border-gray-200 bg-white/60 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -980,7 +768,7 @@ export function RankingQuickActions() {
                         : '按 UTC 统计：每日 UTC 00:00 刷新（北京时间 08:00）'
                     }
                   >
-                    今日严格 {strictIndicator.daily.used}/{strictIndicator.daily.limit}
+                    今日已用 {strictIndicator.daily.used}/{strictIndicator.daily.limit}
                   </span>
                 ) : null}
                 {strictIndicator.source === 'server' && strictIndicator.pair?.used != null ? (
@@ -1000,7 +788,7 @@ export function RankingQuickActions() {
                     strictCountReady ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
                   }`}
                 >
-                  {strictCountReady ? '可计分' : '不可计分'}
+                  {strictCountReady ? '可申请匹配' : '未就绪'}
                 </span>
               </div>
             </div>

@@ -2,15 +2,15 @@ import React from 'react';
 import { expect, test } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { BuildRulePanel } from '@/components/creator/BuildRulePanel';
-import { BuildRulePicker } from '@/components/creator/BuildRulePicker';
-import { BuildSummaryPanel } from '@/components/creator/BuildSummaryPanel';
+import { BuildRulePanel } from '@mahoshojo/ui-web/creator';
+import { BuildRulePicker } from '@mahoshojo/ui-web/creator';
+import { BuildSummaryPanel } from '@mahoshojo/ui-web/creator';
 import { CreatorAdvancedSidebarPanel } from '@/components/creator/CreatorAdvancedSidebarPanel';
-import { FreeformBriefPanel } from '@/components/creator/FreeformBriefPanel';
-import { CreatorMainStage } from '@/components/creator/CreatorMainStage';
-import { CreatorSidebar } from '@/components/creator/CreatorSidebar';
-import { CreatorWorkbenchLayout } from '@/components/creator/CreatorWorkbenchLayout';
-import { TemplateSelector } from '@/components/creator/TemplateSelector';
+import { FreeformBriefPanel } from '@mahoshojo/ui-web/creator';
+import { CreatorMainStage } from '@mahoshojo/ui-web/creator';
+import { CreatorSidebar } from '@mahoshojo/ui-web/creator';
+import { CreatorWorkbenchLayout } from '@mahoshojo/ui-web/creator';
+import { TemplateSelector } from '@mahoshojo/ui-web/creator';
 import { CREATOR_PAGE_COPY } from '@/lib/creator/page-copy';
 import { evaluateBuildRuleState } from '@/lib/creator/build-rule-runtime';
 import { createDefaultBuildRuleInputs, loadBuildRulePresetById, loadBuildRulePresetIndex } from '@/lib/creator/build-rules';
@@ -35,6 +35,18 @@ test('TemplateSelector 显示 5 个模板并标出流式边界', () => {
   expect(html).not.toContain('md:grid-cols-2');
   expect(html).toContain('data-creator-surface="panel"');
   expect(html).toContain('data-creator-surface="subpanel"');
+});
+
+test('scenario 模板在 TemplateSelector 中展示但禁用并附说明（G3-r1 决策）', () => {
+  const html = renderToStaticMarkup(
+    <TemplateSelector value="general" onChange={() => {}} />
+  );
+
+  // 未接通的模板仍展示，但渲染为禁用态并如实说明，而非允许选择后提交时失败。
+  expect(html).toContain('情景（结构化）');
+  expect(html).toContain('暂未接通');
+  expect(html).toContain('暂未接入生成通路');
+  expect(html).toContain('disabled=""');
 });
 
 test('FreeformBriefPanel 渲染自由补充说明输入区', () => {
@@ -257,10 +269,10 @@ test('BuildRulePanel 在属性超预算时于属性区立即显示错误提示',
   expect(html).toContain('已超出 280 点上限');
 });
 
-test('CreatorAdvancedSidebarPanel 使用统一的工作台子卡片外观', () => {
+test.each(['一段示例输入', null])('CreatorAdvancedSidebarPanel 使用统一的工作台子卡片外观及真实估算状态 %s', (tokenEstimateText) => {
   const html = renderToStaticMarkup(
     <CreatorAdvancedSidebarPanel
-      tokenEstimateText="一段示例输入"
+      tokenEstimateText={tokenEstimateText}
       selectedLanguage="zh-CN"
       languages={[
         { code: 'zh-CN', name: '简体中文' },
@@ -277,19 +289,21 @@ test('CreatorAdvancedSidebarPanel 使用统一的工作台子卡片外观', () =
       providerCooldownMode="system"
       isCooldown={false}
       otherRemainingTime={0}
-      showBulkFillSection
-      onToggleBulkFillSection={() => {}}
-      bulkAnswers=""
-      onChangeBulkAnswers={() => {}}
-      onBulkFill={() => {}}
-      onClearDraft={() => {}}
     />
   );
 
+  expect(html).toContain('输入内容近似估算');
+  expect(html).toContain('不含系统指令、模板包装和输出');
+  if (tokenEstimateText === null) {
+    expect(html).toContain('当前输入暂不可估算');
+    expect(html).not.toContain(' tokens');
+  } else {
+    expect(html).toContain(' tokens');
+  }
   expect(html).toContain('data-creator-advanced-card="language"');
   expect(html).toContain('data-creator-advanced-card="generation-mode"');
   expect(html).toContain('data-creator-advanced-card="provider"');
-  expect(html).toContain('data-creator-advanced-card="bulk-fill"');
+  expect(html).not.toContain('一键填充答案');
   expect(html).toContain('data-creator-surface="subpanel"');
 });
 

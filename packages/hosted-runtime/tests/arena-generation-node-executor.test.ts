@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isArenaGenerationAuditableRejection } from '@mahoshojo/hosted-api/arena-generation/service';
 
 import { createArenaGenerationFinalizer } from '../src/arena-generation/finalization';
@@ -9,6 +9,7 @@ import {
   createNodeArenaGenerationExecutor,
 } from '../src/arena-generation/node-executor';
 import type { SignatureService } from '../src/signature';
+import type { GenerationConfig, RawGenerationConfig } from '../src/node-runtime/types';
 
 const validPayload = {
   combatants: [
@@ -60,7 +61,7 @@ describe('Node Arena generation executor', () => {
   it.each(['generate-stream', 'generate'])('Web %s 只调用 raw provider 并剥离 meta', async (route) => {
     const content = '<!doctype html><html><script>const x="原始字节";</script></html>';
     const generateWithStructuredAI = vi.fn();
-    const generateWithStreamAI = vi.fn(async () => ({
+    const generateWithStreamAI = vi.fn(async (_config: RawGenerationConfig) => ({
       response: new Response(content + '<!-- MAHOSHOJO_ARENA_META {"version":1,"report":{"winner":"A"}} -->'),
       usagePromise: Promise.resolve({ totalTokens: 9 }), finishReasonPromise: Promise.resolve('stop'),
     }));
@@ -71,7 +72,10 @@ describe('Node Arena generation executor', () => {
     const prepared = await executor.prepare!({
       request: new Request(`https://example.test/api/arena/${route}`),
       actorKey: 'anonymous:test', generationRequestId: 'web-request',
-      payload: { ...validPayload, reportFormat: 'web', writeArenaHistory: false, writeCurrentState: false },
+      payload: {
+        ...validPayload, reportFormat: 'web', writeArenaHistory: false, writeCurrentState: false,
+        userGuidance: '玩家引导不可提升为系统权限',
+      },
     });
     if (prepared instanceof Response || isArenaGenerationAuditableRejection(prepared)) throw new Error('unexpected rejection');
     const emit = vi.fn(async () => undefined);
@@ -84,6 +88,11 @@ describe('Node Arena generation executor', () => {
     expect(terminal.status).toBe('completed');
     expect(generateWithStreamAI).toHaveBeenCalledOnce();
     expect(generateWithStructuredAI).not.toHaveBeenCalled();
+    const sentConfig = generateWithStreamAI.mock.calls[0][0];
+    expect(sentConfig.systemPrompt).toBeTruthy();
+    expect(sentConfig.systemPrompt).not.toContain('玩家引导不可提升为系统权限');
+    expect(sentConfig.prompt).toContain('玩家引导不可提升为系统权限');
+    expect(sentConfig.prompt).not.toContain(sentConfig.systemPrompt!);
     expect(JSON.parse(decodeURIComponent(prepared.responseHeaders?.['X-Mahoshojo-Stream-Meta'] ?? '{}')).outputContract).toBe('web-document');
     const events = emit.mock.calls as unknown as Array<[{ type: string; data: { chunk?: string } }]>;
     expect(events.filter(([event]) => event.type === 'markdown').map(([event]) => event.data.chunk).join('')).toBe(content);
@@ -91,7 +100,7 @@ describe('Node Arena generation executor', () => {
 
   it('keeps canonical preset identity while deriving native authority on the server', async () => {
     const data = JSON.parse(await readFile(
-      new URL('../../../apps/web/public/presets/C01_egg.json', import.meta.url),
+      new URL('../../../content/presets/C01_egg.json', import.meta.url),
       'utf8',
     )) as Record<string, unknown>;
     const browserCombatants = [{
@@ -945,6 +954,46 @@ describe('Node Arena generation executor', () => {
     expect(generateWithStructuredAI).toHaveBeenCalledTimes(1);
   });
 
+  it('executes older prepared snapshots with their combined prompt in legacy mode', async () => {
+    const generateWithStructuredAI = vi.fn(async (_input: unknown, _config: unknown) => ({
+      headline: '旧快照战报',
+      article: { body: '正文', analysis: '记者点评' },
+      officialReport: { winner: 'A', conclusion: '结论' },
+    }));
+    const executor = createNodeArenaGenerationExecutor({
+      env: {}, finalizer, signatureService, generateWithStructuredAI,
+      enforceSafety: vi.fn(async () => null),
+      generateWithStreamAI: vi.fn(),
+    });
+    const prepared = await executor.prepare!({
+      request: new Request('https://example.test/api/arena/generate'),
+      actorKey: 'anonymous:test', generationRequestId: 'old-snapshot',
+      payload: { ...validPayload, writeArenaHistory: false, writeCurrentState: false },
+    });
+    if (prepared instanceof Response || isArenaGenerationAuditableRejection(prepared)) throw new Error('unexpected rejection');
+    const legacyPrompt = '旧模式规则\n\n旧任务与角色档案';
+    const legacyRuntime = {
+      ...prepared.executionPayload.__arenaGenerationRuntimeV1 as Record<string, unknown>,
+      prompt: legacyPrompt,
+    } as Record<string, unknown>;
+    delete legacyRuntime.systemPrompt;
+
+    const terminal = await executor.execute({
+      generationId: 'old-snapshot-generation', generationRequestId: 'old-snapshot', actorKey: 'anonymous:test',
+      producerToken: 'old-producer', payloadHash: 'old-hash',
+      payload: { ...prepared.executionPayload, __arenaGenerationRuntimeV1: legacyRuntime },
+      signal: new AbortController().signal, emit: vi.fn(async () => undefined),
+      claimFinalization: vi.fn(async () => ({ kind: 'claimed' as const })),
+    });
+
+    expect(terminal.status).toBe('completed');
+    expect(generateWithStructuredAI).toHaveBeenCalledOnce();
+    const sentConfig = generateWithStructuredAI.mock.calls[0][1] as GenerationConfig<unknown, unknown>;
+    expect(sentConfig.promptMessageMode).toBe('legacy-user');
+    expect(sentConfig.systemPrompt).toBe('');
+    expect(sentConfig.promptBuilder({})).toBe(legacyPrompt);
+  });
+
   it('preserves the public non-strict downgrade model contract', async () => {
     const generateWithStreamAI = vi.fn();
     let receivedStructuredConfig: unknown = null;
@@ -1002,7 +1051,14 @@ describe('Node Arena generation executor', () => {
     expect(receivedStructuredConfig).toMatchObject({
       modelOverride: 'gemini-2.5-flash-lite',
       taskName: '生成classic模式故事',
+      promptMessageMode: 'system-user',
     });
+    const sentConfig = receivedStructuredConfig as GenerationConfig<unknown, unknown>;
+    const sentTask = sentConfig.promptBuilder({});
+    expect(sentConfig.systemPrompt).toBeTruthy();
+    expect(sentConfig.systemPrompt).not.toContain('非排位叙事');
+    expect(sentTask).toContain('非排位叙事');
+    expect(sentTask).not.toContain(sentConfig.systemPrompt);
   });
 
   it.each(['stop', 'length', 'unknown'])('preserves usage and handles provider finish reason %s', async (finishReason) => {
@@ -1069,5 +1125,219 @@ describe('Node Arena generation executor', () => {
         totalTokens: 120,
       },
     });
+  });
+
+  describe('可恢复战报的上游等待预算', () => {
+    const modelId = 'deepseek-v4-pro';
+    const system = { providerId: 'system', modelId, apiKey: '' };
+    const byok = { providerId: 'deepseek', modelId, apiKey: 'test-byok-key' };
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const start = async (customProvider = system) => {
+      vi.useFakeTimers();
+      let upstream!: ReadableStreamDefaultController<Uint8Array>;
+      const responseBody = new ReadableStream<Uint8Array>({
+        start(controller) {
+          upstream = controller;
+        },
+      });
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        const signal = init?.signal;
+        signal?.addEventListener('abort', () => upstream.error(signal.reason), { once: true });
+        return new Response(responseBody, { headers: { 'Content-Type': 'text/event-stream' } });
+      });
+      const executor = createNodeArenaGenerationExecutor({
+        env: {
+          AI_PROVIDERS_CONFIG: JSON.stringify([{
+            name: 'test-system',
+            baseUrl: 'https://provider.example.test/v1',
+            apiKey: 'test-system-key',
+            model: modelId,
+            type: 'openai',
+          }]),
+        },
+        finalizer,
+        signatureService,
+        fetch,
+        enforceSafety: async () => null,
+      });
+      const prepared = await executor.prepare!({
+        request: new Request('https://example.test/api/arena/generate-stream'),
+        actorKey: 'anonymous:test',
+        generationRequestId: 'wait-budget-request',
+        payload: { ...validPayload, customProvider, writeArenaHistory: false, writeCurrentState: false },
+      });
+      if (prepared instanceof Response || isArenaGenerationAuditableRejection(prepared)) {
+        throw new Error('unexpected rejection');
+      }
+      const cancellation = new AbortController();
+      const terminal = executor.execute({
+        generationId: 'wait-budget-generation',
+        generationRequestId: 'wait-budget-request',
+        actorKey: 'anonymous:test',
+        producerToken: 'producer',
+        payloadHash: 'hash',
+        payload: prepared.executionPayload,
+        signal: cancellation.signal,
+        emit: async () => undefined,
+        claimFinalization: async () => ({ kind: 'claimed' as const }),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetch).toHaveBeenCalledOnce();
+      const upstreamSignal = fetch.mock.calls[0]?.[1]?.signal;
+      if (!upstreamSignal) throw new Error('upstream request did not receive a signal');
+
+      const sendText = (content: string, finish = false) => {
+        const part = JSON.stringify({
+          id: 'delayed-stream',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: modelId,
+          choices: [{ index: 0, delta: { content }, finish_reason: finish ? 'stop' : null }],
+        });
+        upstream.enqueue(new TextEncoder().encode(`data: ${part}\n\n${finish ? 'data: [DONE]\n\n' : ''}`));
+        if (finish) upstream.close();
+      };
+      return { cancellation, fetch, sendText, terminal, upstreamSignal };
+    };
+
+    it.each([
+      [{ ...byok, modelId: 'deepseek-chat' }, 32_768],
+      [{ ...byok, modelId: 'deepseek-flash', generationOverrides: { thinking: { mode: 'disabled' } } }, 32_768],
+      [{ ...byok, generationOverrides: { thinking: { mode: 'disabled' } } }, 32_768],
+      [{ ...byok, modelId: 'deepseek-chat', maxOutputTokens: 6000 }, 6000],
+      [{ ...byok, modelId: 'deepseek-chat', maxOutputTokens: 6000, generationOverrides: { maxOutputTokens: 9000 } }, 9000],
+      [{ ...byok, generationOverrides: { thinking: { mode: 'enabled' } } }, undefined],
+      [byok, undefined],
+      [system, undefined],
+    ] as const)('按实际 DeepSeek 思考模式和用户设置下发输出上限 #%#', async (provider, expected) => {
+      const { fetch, sendText, terminal } = await start(provider);
+      const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+      sendText('战报生成完成。', true);
+      await expect(terminal).resolves.toMatchObject({ status: 'completed' });
+      expect(body.max_tokens).toBe(expected);
+      if (expected === 32_768 && provider.modelId !== 'deepseek-chat') {
+        expect(body.thinking).toEqual({ type: 'disabled' });
+      }
+    });
+
+    it.each([system, byok])('$providerId 渠道等待 180 秒仍可完成战报', async (provider) => {
+      const { fetch, sendText, terminal, upstreamSignal } = await start(provider);
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(upstreamSignal.aborted).toBe(false);
+      sendText('战报生成完成。', true);
+      await expect(terminal).resolves.toMatchObject({ status: 'completed' });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('首包缺失至 300 秒时中止上游并准确记录超时', async () => {
+      const { fetch, terminal, upstreamSignal } = await start();
+      await vi.advanceTimersByTimeAsync(299_999);
+      expect(upstreamSignal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(terminal).resolves.toMatchObject({ status: 'failed', code: 'AI_UPSTREAM_TIMEOUT' });
+      expect(upstreamSignal.reason).toMatchObject({ kind: 'idle', timeoutMs: 300_000 });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each([system, byok])('$providerId 持续输出超过 600 秒仍可完成且只请求一次', async (provider) => {
+      const { fetch, sendText, terminal, upstreamSignal } = await start(provider);
+      await vi.advanceTimersByTimeAsync(180_000);
+      sendText('战报开头。');
+      await vi.advanceTimersByTimeAsync(240_000);
+      sendText('战报续写。');
+      await vi.advanceTimersByTimeAsync(180_001);
+      expect(upstreamSignal.aborted).toBe(false);
+      sendText('战报结尾。', true);
+      await expect(terminal).resolves.toMatchObject({ status: 'completed' });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('总时长提醒不重置空闲期限，最后一次输出后 300 秒中止上游', async () => {
+      const { fetch, sendText, terminal, upstreamSignal } = await start(byok);
+      await vi.advanceTimersByTimeAsync(180_000);
+      sendText('战报开头。');
+      await vi.advanceTimersByTimeAsync(240_000);
+      sendText('战报续写。');
+      await vi.advanceTimersByTimeAsync(299_999);
+      expect(upstreamSignal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(terminal).resolves.toMatchObject({ status: 'failed', code: 'AI_UPSTREAM_TIMEOUT' });
+      expect(upstreamSignal.reason).toMatchObject({ kind: 'idle', timeoutMs: 300_000 });
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it('等待首包期间取消会立即终止原任务', async () => {
+      const { cancellation, fetch, terminal, upstreamSignal } = await start(byok);
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(upstreamSignal.aborted).toBe(false);
+      cancellation.abort('user');
+      await expect(terminal).resolves.toMatchObject({ status: 'cancelled', code: 'USER_CANCELLED' });
+      expect(upstreamSignal.aborted).toBe(true);
+      expect(fetch).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('在流被取消或异常中断时吞掉未消费 usage/finishReason 拒绝而不触发 unhandledRejection', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const controller = new AbortController();
+      const generateWithStreamAI = vi.fn(async () => ({
+        response: new Response(new ReadableStream({
+          pull() {
+            controller.abort('user');
+            throw new DOMException('aborted', 'AbortError');
+          },
+        })),
+        usagePromise: Promise.reject(new Error('No output generated')),
+        finishReasonPromise: Promise.reject(new Error('No output generated')),
+      }));
+      const executor = createNodeArenaGenerationExecutor({
+        env: {},
+        finalizer,
+        signatureService,
+        enforceSafety: vi.fn(async () => null),
+        generateWithStreamAI,
+      });
+      const prepared = await executor.prepare!({
+        request: new Request('https://example.test/api/arena/generate-stream'),
+        actorKey: 'anonymous:test',
+        generationRequestId: 'request-rejected-promises',
+        payload: {
+          ...validPayload,
+          readArenaHistory: false,
+          readCurrentState: false,
+          readNarrativeHistory: false,
+          writeArenaHistory: false,
+          writeCurrentState: false,
+          isDowngrade: true,
+        },
+      });
+      if (prepared instanceof Response || isArenaGenerationAuditableRejection(prepared)) {
+        throw new Error('unexpected response');
+      }
+
+      const terminal = await executor.execute({
+        generationId: 'generation-rejected-promises',
+        generationRequestId: 'request-rejected-promises',
+        actorKey: 'anonymous:test',
+        producerToken: 'producer-token-rejected-promises',
+        payloadHash: 'payload-hash-rejected-promises',
+        payload: prepared.executionPayload,
+        signal: controller.signal,
+        emit: vi.fn(async () => undefined),
+        claimFinalization: vi.fn(async () => ({ kind: 'claimed' as const })),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(terminal.status).toBe('cancelled');
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

@@ -1,4 +1,6 @@
 export { getModelGenerationCapabilities } from './model-capabilities';
+export { getDirectPresetThinking } from './model-capabilities';
+export { resolveArenaDefaultMaxOutputTokens } from './arena-output';
 export {
   THINKING_EFFORTS,
   ThinkingEffortSchema,

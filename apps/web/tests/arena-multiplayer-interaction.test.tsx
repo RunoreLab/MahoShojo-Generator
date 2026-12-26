@@ -101,6 +101,7 @@ vi.mock('@/components/arena/stores/useBattleStore', () => ({
   useBattleStore: { getState: vi.fn(() => ({ safe: 'battle-state' })) },
 }));
 
+import { buildArenaRoomInviteText } from '@/lib/arena-room/join-code';
 import { ArenaMultiplayerContextPanel } from '@/components/arena/multiplayer/ArenaMultiplayerPanel';
 
 const readyState: ArenaRoomControllerState = {
@@ -414,6 +415,29 @@ describe('Arena multiplayer panel real React interactions', () => {
     expect(mocks.join).toHaveBeenCalledWith('room-visible-1', '测试玩家');
   });
 
+  it.each([
+    [buildArenaRoomInviteText('https://untrusted.invalid', '5f0c9a2e-3b1d-4c8a-9e2f-7a6b5c4d3e2f'), '5f0c9a2e-3b1d-4c8a-9e2f-7a6b5c4d3e2f', null],
+    ['这段邀请没有可用房间码', null, '未识别到有效房间码'],
+    ['5f0c9a2e-3b1d-4c8a-9e2f-7a6b5c4d3e2f 0f0c9a2e-3b1d-4c8a-9e2f-7a6b5c4d3e20', null, '检测到多个房间码'],
+  ])('真实 Web 加入入口解析邀请输入：%s', async (text, roomId, error) => {
+    await act(async () => button('打开多人房间').click());
+    const input = document.body.querySelector<HTMLInputElement>('#arena-room-join-code')!;
+    const location = window.location.href;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(mocks.join).not.toHaveBeenCalled();
+    await act(async () => button('加入房间').click());
+    if (roomId) {
+      expect(mocks.join).toHaveBeenCalledExactlyOnceWith(roomId, '测试玩家');
+    } else {
+      expect(mocks.join).not.toHaveBeenCalled();
+      expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(error);
+    }
+    expect(window.location.href).toBe(location);
+  });
+
   it('公开房间 Modal 有界展示 cursor 第二页入口', async () => {
     mocks.state = {
       ...readyState,
@@ -681,6 +705,11 @@ describe('Arena multiplayer panel real React interactions', () => {
     await act(async () => openMoreMenu());
     await act(async () => button('房间成员与操作').click());
     await act(async () => button('关闭房间').click());
+    expect(document.activeElement).toBe(button('确认关闭房间'));
+    await act(async () => button('取消').click());
+    expect(document.activeElement).toBe(button('关闭房间'));
+    expect(mocks.close).not.toHaveBeenCalled();
+    await act(async () => button('关闭房间').click());
     await act(async () => button('确认关闭房间').click());
     expect(mocks.close).toHaveBeenCalledOnce();
   });
@@ -792,9 +821,14 @@ describe('Arena multiplayer panel real React interactions', () => {
     await act(async () => button('查看差异').click());
     expect(document.body.querySelectorAll('[role="dialog"][aria-modal="true"]')).toHaveLength(1);
     expect(document.body.textContent).toContain('与房间当前设置相比，本地修改了');
-    expect(document.body.querySelector('[aria-labelledby="arena-host-config-diff-heading"] details')).not.toBeNull();
+    // 共享视图用 useId 避免多个实例重复 ID；按可访问标题定位同一差异区。
+    const diffSection = () => [...document.body.querySelectorAll('section[aria-labelledby]')].find(section => (
+      document.getElementById(section.getAttribute('aria-labelledby')!)?.textContent?.trim()
+        === '与房间当前设置相比，本地修改了'
+    ));
+    expect(diffSection()?.querySelector('details')).toBeTruthy();
     await act(async () => button('收起差异').click());
-    expect(document.body.querySelector('[aria-labelledby="arena-host-config-diff-heading"]')).toBeNull();
+    expect(diffSection()).toBeUndefined();
     await act(async () => button('同步房间配置').click());
     await act(async () => button('保留本地修改并重新发布').click());
     expect(mocks.syncRoom).toHaveBeenCalledOnce();
@@ -838,9 +872,9 @@ describe('Arena multiplayer panel real React interactions', () => {
     await act(async () => button('配置待处理').click());
 
     expect(document.body.textContent).toContain('自动同步房间配置失败');
-    expect(document.body.textContent).toContain('重试同步房间配置');
+    expect(document.body.textContent).toContain('读取并同步最新房间配置');
 
-    await act(async () => button('重试同步房间配置').click());
+    await act(async () => button('读取并同步最新房间配置').click());
     expect(mocks.syncRoom).toHaveBeenCalledOnce();
   });
 });
@@ -859,6 +893,13 @@ it('成员名额与在线人数分开，断线和旧服务端不显示假在线'
   expect(document.body.querySelectorAll('[data-member-presence="online"]')).toHaveLength(1);
   expect(document.body.querySelectorAll('[data-member-presence="offline"]')).toHaveLength(1);
   expect(document.body.textContent).toContain('仍保留成员席位和提案');
+  const validPresence = mocks.state.presence!;
+  for (const mismatch of [{ roomId: 'another-room' }, { roomEpoch: 'old-epoch' }]) {
+    mocks.state = { ...connected, presence: { ...validPresence, ...mismatch } };
+    await act(async () => root.render(<ArenaMultiplayerContextPanel {...props} />));
+    expect(document.body.querySelectorAll('[data-member-presence="unknown"]')).toHaveLength(2);
+    expect(document.body.textContent).toContain('当前 2 位成员；在线状态暂不可用。');
+  }
   mocks.state = { ...mocks.state!, phase: 'reconnecting' };
   await act(async () => root.render(<ArenaMultiplayerContextPanel {...props} />));
   expect(document.body.textContent).toContain('当前 2 位成员；在线状态暂不可用。');
@@ -867,4 +908,26 @@ it('成员名额与在线人数分开，断线和旧服务端不显示假在线'
   await act(async () => root.render(<ArenaMultiplayerContextPanel {...props} />));
   expect(document.body.textContent).toContain('在线状态暂不可用');
   expect(document.body.textContent).not.toContain('2 人在线');
+});
+
+
+it('共享退出确认仍由 Web Modal 的 Escape 关闭，取消后重开不残留动作', async () => {
+  mocks.state = connectedHostState(sharedConfig);
+  await act(async () => root.render(<ArenaMultiplayerContextPanel {...props} />));
+  await act(async () => openMoreMenu());
+  await act(async () => button('房间成员与操作').click());
+  await act(async () => button('关闭房间').click());
+  expect(document.activeElement).toBe(button('确认关闭房间'));
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(document.body.querySelector('#arena-room-overview-dialog-heading')).toBeNull();
+  expect(mocks.close).not.toHaveBeenCalled();
+  expect(mocks.leave).not.toHaveBeenCalled();
+  expect(mocks.cancelGeneration).not.toHaveBeenCalled();
+  await act(async () => openMoreMenu());
+  await act(async () => button('房间成员与操作').click());
+  expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(button('关闭房间').disabled).toBe(false);
 });

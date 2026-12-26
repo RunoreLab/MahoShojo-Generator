@@ -24,6 +24,7 @@ pub type SharedConnection = Arc<Mutex<Connection>>;
 
 /// 打开（或创建）共享连接，并跑完 PRAGMA 配置与迁移阶梯。
 ///
+/// 文件启动调用方必须已持有 `InstanceGuard`；不在这里另建跨进程锁。
 /// 迁移只在**这一处**执行。四条连接各自跑一遍阶梯曾经是可行的，但那是"四条连接"的
 /// 副产品，不是设计：一旦合并成一条连接，跑四次就成了四次无谓的 DDL 与 journal 写入。
 pub fn open_shared_connection(paths: &LocalStorePaths) -> Result<SharedConnection, StoreError> {
@@ -31,6 +32,17 @@ pub fn open_shared_connection(paths: &LocalStorePaths) -> Result<SharedConnectio
         std::fs::create_dir_all(parent).map_err(|_| StoreError::Unavailable)?;
     }
 
+    // InstanceGuard belongs to the caller (LocalLibrary's startup contract).
+    // Keep this before configuration/migration and before StoryStore reclamation.
+    let upgrade_root = paths
+        .database()
+        .parent()
+        .filter(|_| supported_schema_version() >= 11);
+    let had_sidecars = upgrade_root
+        .map(crate::backup::check_upgrade_source_path)
+        .transpose()
+        .map_err(StoreError::UpgradeBackup)?
+        .unwrap_or(false);
     let connection = Connection::open_with_flags(
         paths.database(),
         OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -39,7 +51,35 @@ pub fn open_shared_connection(paths: &LocalStorePaths) -> Result<SharedConnectio
     )
     .map_err(|_| StoreError::Unavailable)?;
 
-    configure_and_migrate(&connection)?;
+    if let Some(root) = upgrade_root {
+        // Failed fresh/source verification must not checkpoint or remove an
+        // existing WAL merely because this unopened library's connection drops.
+        use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
+        let previous = connection
+            .db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE)
+            .map_err(|_| StoreError::Unavailable)?;
+        connection
+            .set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+            .map_err(|_| StoreError::Unavailable)?;
+        if user_version(&connection)? > supported_schema_version() {
+            return Err(StoreError::Unavailable);
+        }
+        #[cfg(test)]
+        crate::arena_story::branch::resource_probe::mark("upgrade.pre-backup.before");
+        crate::backup::backup_before_history_upgrade(root, &connection, had_sidecars)
+            .map_err(StoreError::UpgradeBackup)?;
+        #[cfg(test)]
+        crate::arena_story::branch::resource_probe::mark("upgrade.pre-backup.after");
+        connection
+            .set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, previous)
+            .map_err(|_| StoreError::Unavailable)?;
+        // The file backup barrier already validated installed schemas before
+        // configuration writes; do not repeat the Tea document audit here.
+        configure(&connection)?;
+        migrate_verified(&connection)?;
+    } else {
+        configure_and_migrate(&connection)?;
+    }
 
     Ok(Arc::new(Mutex::new(connection)))
 }
@@ -56,7 +96,14 @@ pub fn open_in_memory_connection() -> Result<SharedConnection, StoreError> {
 pub fn lock_connection(
     connection: &SharedConnection,
 ) -> Result<MutexGuard<'_, Connection>, StoreError> {
-    connection.lock().map_err(|_| StoreError::Failure)
+    let connection = connection.lock().map_err(|_| StoreError::Failure)?;
+    // Public operations never inherit a transaction from a previous mutex owner.
+    // A failed rollback must not expose an uncommitted receipt as durable evidence,
+    // or let unrelated stores accidentally append writes to that transaction.
+    if !connection.is_autocommit() {
+        return Err(StoreError::TransactionUnresolved);
+    }
+    Ok(connection)
 }
 
 /// 把 `query_map` 的结果**完整**收集成 `Vec`，任一行出错即整体失败。
@@ -95,7 +142,31 @@ pub fn scalar_i64(connection: &Connection, sql: &str) -> Result<i64, StoreError>
 /// D1 引入 `provider_profile`（版本 1）；D2.0 在**同一个库**上增加本地卡（版本 2）；
 /// D2.1 增加内容寻址 blob 与 Web 包记录（版本 3、4）。刻意不新开数据库文件：Profile、
 /// 本地卡、Web 包与 blob 同属一台设备上的用户资产，分库会让备份、迁移与"重开应用"各自多一套路径。
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 12;
+
+pub(crate) fn supported_schema_version() -> i64 {
+    #[cfg(test)]
+    if CANDIDATE_HISTORY_SCHEMA.get() {
+        return 13;
+    }
+    SCHEMA_VERSION
+}
+#[cfg(test)]
+thread_local! { static CANDIDATE_HISTORY_SCHEMA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+/// Explicit synthetic-library test scope. Release builds contain neither this
+/// switch nor an environment/IPC override; ordinary open continues to reject candidate 13.
+#[cfg(test)]
+pub(crate) fn with_history_schema_for_test<T>(run: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CANDIDATE_HISTORY_SCHEMA.set(self.0);
+        }
+    }
+    let _reset = Reset(CANDIDATE_HISTORY_SCHEMA.replace(true));
+    run()
+}
 
 /// 单条文档的 UTF-8 字节上限。
 ///
@@ -106,6 +177,8 @@ pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
     Unavailable,
+    /// No migration ran: retain the live library and all backup attempts.
+    UpgradeBackup(crate::backup::BackupError),
     InvalidDocument,
     DocumentTooLarge,
     /// 调用方声明的索引列与 document 中的实际值不一致。以此拒绝而不是写入自相矛盾的行。
@@ -122,6 +195,8 @@ pub enum StoreError {
     InvalidQuery,
     /// 本地库正处于维护窗口，写入被拒（`DESK-065`）。**不是**数据损坏：调用方应当重试。
     MaintenanceBusy,
+    /// A prior transaction did not end. Fail closed until this library is reopened.
+    TransactionUnresolved,
     Failure,
 }
 
@@ -144,6 +219,7 @@ impl StoreError {
     pub fn code(&self) -> &'static str {
         match self {
             StoreError::Unavailable => "store-unavailable",
+            StoreError::UpgradeBackup(_) => "upgrade-backup-failed",
             StoreError::InvalidDocument => "invalid-document",
             StoreError::DocumentTooLarge => "document-too-large",
             StoreError::IndexMismatch => "index-mismatch",
@@ -153,13 +229,19 @@ impl StoreError {
             StoreError::NonMonotonicTimestamp => "non-monotonic-timestamp",
             StoreError::InvalidQuery => "invalid-query",
             StoreError::MaintenanceBusy => "maintenance-busy",
-            StoreError::Failure => "store-failure",
+            StoreError::TransactionUnresolved | StoreError::Failure => "store-failure",
         }
     }
 
     pub fn message(&self) -> &'static str {
         match self {
             StoreError::Unavailable => "local store is unavailable",
+            StoreError::UpgradeBackup(crate::backup::BackupError::SourceUnavailable) =>
+                "pre-upgrade backup storage is unavailable; check free space and permissions. No migration started; the library and backup attempts were retained",
+            StoreError::UpgradeBackup(crate::backup::BackupError::Corrupt | crate::backup::BackupError::UnsupportedVersion | crate::backup::BackupError::Incomplete) =>
+                "pre-upgrade backup or source failed verification. No migration started; the library and backup attempts were retained",
+            StoreError::UpgradeBackup(_) =>
+                "pre-upgrade backup failed. No migration started; the library and backup attempts were retained",
             StoreError::InvalidDocument => "local store rejected the document",
             StoreError::DocumentTooLarge => "local store document exceeds its byte ceiling",
             StoreError::IndexMismatch => "local store index columns disagree with the document",
@@ -171,6 +253,7 @@ impl StoreError {
             StoreError::NonMonotonicTimestamp => "local store refuses a backwards timestamp",
             StoreError::InvalidQuery => "local store rejected the query",
             StoreError::MaintenanceBusy => "the local library is being maintained; retry shortly",
+            StoreError::TransactionUnresolved => "local store transaction is unresolved; restart the application before reading or writing",
             StoreError::Failure => "local store operation failed",
         }
     }
@@ -219,7 +302,17 @@ pub fn applied_migrations(connection: &Connection) -> Result<Vec<i64>, StoreErro
 ///
 /// 迁移只向前。已应用的版本不会重复执行，因此重复打开同一个数据库是安全的。
 pub fn migrate(connection: &Connection) -> Result<(), StoreError> {
-    apply_steps(connection, MIGRATION_STEPS)
+    verify_installed_schema(connection)?;
+    migrate_verified(connection)
+}
+
+fn migrate_verified(connection: &Connection) -> Result<(), StoreError> {
+    apply_steps(connection, MIGRATION_STEPS)?;
+    #[cfg(test)]
+    if supported_schema_version() == 13 && user_version(connection)? < 13 {
+        migrate_history_candidate_for_test(connection)?;
+    }
+    Ok(())
 }
 
 const MIGRATION_STEPS: &[MigrationStep] = &[
@@ -239,14 +332,47 @@ const MIGRATION_STEPS: &[MigrationStep] = &[
         version: 4,
         sql: crate::web_package::MIGRATION_4,
     },
+    MigrationStep {
+        version: 5,
+        sql: crate::arena_story::MIGRATION_5,
+    },
+    MigrationStep {
+        version: 6,
+        sql: crate::arena_story::pending::MIGRATION_6,
+    },
+    MigrationStep {
+        version: 7,
+        sql: crate::arena_story::pending::MIGRATION_7,
+    },
+    MigrationStep {
+        version: 8,
+        sql: crate::arena_story::pending::MIGRATION_8,
+    },
+    MigrationStep {
+        version: 9,
+        sql: crate::arena_story::branch::schema::MIGRATION_9,
+    },
+    MigrationStep {
+        version: 10,
+        sql: crate::arena_story::branch::schema::MIGRATION_10,
+    },
+    MigrationStep {
+        version: 11,
+        sql: crate::magic_tea_party::MIGRATION_11,
+    },
+    MigrationStep {
+        version: 12,
+        sql: crate::image_asset::MIGRATION_12,
+    },
 ];
 
 #[cfg(test)]
 pub(crate) fn migrate_to_version_for_test(connection: &Connection, version: i64) {
     assert!((1..=SCHEMA_VERSION).contains(&version));
+    let current = user_version(connection).expect("historical version");
     for step in MIGRATION_STEPS
         .iter()
-        .filter(|step| step.version <= version)
+        .filter(|step| current < step.version && step.version <= version)
     {
         apply_step(connection, step).expect("apply historical migration");
     }
@@ -257,11 +383,26 @@ pub(crate) fn migrate_to_version_for_test(connection: &Connection, version: i64)
 /// 拆出来是为了让测试能传入**故意失败**的步骤；生产路径只有 `migrate` 一个调用方。
 fn apply_steps(connection: &Connection, steps: &[MigrationStep]) -> Result<(), StoreError> {
     let current = user_version(connection)?;
-    if current > SCHEMA_VERSION {
+    if current > supported_schema_version() {
         return Err(StoreError::Unavailable);
     }
     for step in steps.iter().filter(|step| step.version > current) {
         apply_step(connection, step)?;
+    }
+    Ok(())
+}
+
+/// Validate an installed Tea/history library before PRAGMA writes or reclamation.
+/// Also used by same-version migration, which otherwise has no DDL to validate.
+fn verify_installed_schema(connection: &Connection) -> Result<(), StoreError> {
+    let version = user_version(connection)?;
+    if version > supported_schema_version() {
+        return Err(StoreError::Unavailable);
+    }
+    if version >= 11 {
+        crate::backup::verify_sqlite_schema(connection).map_err(|_| StoreError::InvalidDocument)?;
+    } else {
+        crate::magic_tea_party::verify_schema(connection, version)?;
     }
     Ok(())
 }
@@ -314,14 +455,48 @@ pub fn timestamp_sort_key(updated_at: &str) -> Result<i64, StoreError> {
 /// `user_version` 写在事务内部因此会随回滚一起撤销：失败的迁移在磁盘上不留痕迹，下次
 /// 启动仍是"未应用"状态。
 fn apply_step(connection: &Connection, step: &MigrationStep) -> Result<(), StoreError> {
+    #[cfg(test)]
+    if step.version == 13 {
+        crate::arena_story::branch::resource_probe::mark("migration13.begin.before");
+    }
     connection
         .execute_batch("BEGIN IMMEDIATE")
         .map_err(|_| StoreError::Failure)?;
+    #[cfg(test)]
+    if step.version == 13 {
+        crate::arena_story::branch::resource_probe::mark("migration13.begin.after");
+    }
 
     let outcome = (|| {
+        if step.version == 11 {
+            crate::magic_tea_party::verify_schema(connection, step.version - 1)?;
+            crate::arena_story::branch::history::verify_schema(connection, step.version - 1)
+                .map_err(|_| StoreError::InvalidDocument)?;
+        }
+        if step.version == 13 {
+            #[cfg(test)]
+            crate::arena_story::branch::resource_probe::mark("migration13.pre-audit.before");
+            crate::magic_tea_party::verify_schema(connection, step.version - 1)?;
+            crate::arena_story::branch::history::verify_schema(connection, step.version - 1)
+                .map_err(|_| StoreError::InvalidDocument)?;
+            crate::arena_story::branch::audit::audit_relations(connection)
+                .map_err(|_| StoreError::InvalidDocument)?;
+            crate::arena_story::pending::audit(connection)
+                .map_err(|_| StoreError::InvalidDocument)?;
+            #[cfg(test)]
+            crate::arena_story::branch::resource_probe::mark("migration13.pre-audit.after");
+        }
+        #[cfg(test)]
+        if step.version == 13 {
+            crate::arena_story::branch::resource_probe::mark("migration13.sql.before");
+        }
         connection
             .execute_batch(step.sql)
             .map_err(|_| StoreError::Failure)?;
+        #[cfg(test)]
+        if step.version == 13 {
+            crate::arena_story::branch::resource_probe::mark("migration13.sql.after");
+        }
         connection
             .execute(
                 "INSERT OR IGNORE INTO schema_migration (version, applied_at) VALUES (?1, ?2)",
@@ -331,16 +506,85 @@ fn apply_step(connection: &Connection, step: &MigrationStep) -> Result<(), Store
         connection
             .execute_batch(&format!("PRAGMA user_version = {}", step.version))
             .map_err(|_| StoreError::Failure)?;
+        if step.version == 11 {
+            crate::magic_tea_party::verify_schema(connection, step.version)?;
+            crate::arena_story::branch::history::verify_schema(connection, step.version)
+                .map_err(|_| StoreError::InvalidDocument)?;
+        }
+        if step.version == 13 {
+            #[cfg(test)]
+            crate::arena_story::branch::resource_probe::mark("migration13.post-audit.before");
+            crate::magic_tea_party::verify_schema(connection, 13)?;
+            crate::arena_story::branch::history::verify_schema(connection, 13)
+                .map_err(|_| StoreError::InvalidDocument)?;
+            crate::arena_story::branch::history::audit_relations(connection)
+                .map_err(|_| StoreError::InvalidDocument)?;
+            let invalid: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|_| StoreError::Failure)?;
+            if invalid {
+                return Err(StoreError::InvalidDocument);
+            }
+            #[cfg(test)]
+            crate::arena_story::branch::resource_probe::mark("migration13.post-audit.after");
+        }
         Ok(())
     })();
 
     if let Err(error) = outcome {
-        let _ = connection.execute_batch("ROLLBACK");
+        rollback_migration(connection)?;
         return Err(error);
     }
-    connection
-        .execute_batch("COMMIT")
-        .map_err(|_| StoreError::Failure)
+    #[cfg(test)]
+    if step.version == 13 {
+        crate::arena_story::branch::resource_probe::mark("migration13.commit.before");
+    }
+    if connection.execute_batch("COMMIT").is_err() {
+        // Deferred FK or disk failures can surface only at COMMIT. Do not leave
+        // the migration transaction active with a misleading new user_version.
+        rollback_migration(connection)?;
+        return Err(StoreError::Failure);
+    }
+    #[cfg(test)]
+    if step.version == 13 {
+        crate::arena_story::branch::resource_probe::mark("migration13.commit.after");
+    }
+    Ok(())
+}
+
+fn rollback_migration(connection: &Connection) -> Result<(), StoreError> {
+    if !connection.is_autocommit() {
+        connection
+            .execute_batch("ROLLBACK")
+            .map_err(|_| StoreError::TransactionUnresolved)?;
+    }
+    if connection.is_autocommit() {
+        Ok(())
+    } else {
+        Err(StoreError::TransactionUnresolved)
+    }
+}
+
+/// Candidate-only entry. Normal open remains at image schema 12 until history compatibility
+/// tests and activation review are complete; never accepts a user-supplied SQL step.
+#[cfg(test)]
+pub(crate) fn migrate_history_candidate_for_test(
+    connection: &Connection,
+) -> Result<(), StoreError> {
+    if user_version(connection)? != 12 {
+        return Err(StoreError::Unavailable);
+    }
+    apply_step(
+        connection,
+        &MigrationStep {
+            version: 13,
+            sql: crate::arena_story::branch::schema::MIGRATION_13,
+        },
+    )
 }
 
 /// 迁移步骤。抽出结构是为了让测试能注入一个**故意失败**的步骤，
@@ -377,6 +621,7 @@ fn configure(connection: &Connection) -> Result<(), StoreError> {
 /// **MUST** 用同一份 PRAGMA 与迁移，否则会出现"Profile 库开了 WAL、卡片库没开"这类
 /// 按类型分叉的隐性差异。
 pub fn configure_and_migrate(connection: &Connection) -> Result<(), StoreError> {
+    verify_installed_schema(connection)?;
     configure(connection)?;
     migrate(connection)
 }
@@ -626,11 +871,71 @@ mod tests {
 
         let versions = applied_migrations(&store.connection.lock().expect("lock"))
             .expect("migration journal must be readable");
-        assert_eq!(versions, vec![1, 2, 3, 4]);
+        assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
         // 重复打开同一个库不会重复执行迁移。
         let reopened = LocalStore::open_in_memory().expect("reopen");
         assert_eq!(reopened.schema_version().expect("version"), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn formal_tea11_adds_only_tea_tables_and_keeps_story_history_closed() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        super::migrate_to_version_for_test(&c, 10);
+        crate::arena_story::branch::schema::tests::fixture(&c, true);
+        let story = crate::arena_story::branch::schema::tests::all_column_hashes(&c);
+        let legacy_schema = |c: &Connection| {
+            c.prepare("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE tbl_name NOT LIKE 'magic_tea_%' ORDER BY type,name")
+                .unwrap()
+                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        let old_journal = |c: &Connection| {
+            c.prepare("SELECT version,applied_at FROM schema_migration WHERE version<=10 ORDER BY version")
+                .unwrap()
+                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        let schema = legacy_schema(&c);
+        let journal = old_journal(&c);
+        super::migrate_to_version_for_test(&c, 11);
+        assert_eq!(user_version(&c), Ok(11));
+        assert_eq!(
+            applied_migrations(&c).unwrap(),
+            (1..=11).collect::<Vec<_>>()
+        );
+        assert_eq!(legacy_schema(&c), schema);
+        assert_eq!(old_journal(&c), journal);
+        assert_eq!(
+            crate::arena_story::branch::schema::tests::all_column_hashes(&c),
+            story
+        );
+        for table in [
+            "magic_tea_session",
+            "magic_tea_message",
+            "magic_tea_receipt",
+            "magic_tea_catalog",
+        ] {
+            assert!(table_exists(&c, table));
+        }
+        for index in ["magic_tea_session_updated", "magic_tea_message_session"] {
+            assert!(c
+                .prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?1")
+                .unwrap()
+                .exists([index])
+                .unwrap());
+        }
+        crate::magic_tea_party::verify_schema(&c, 11).unwrap();
+        crate::arena_story::branch::history::verify_schema(&c, 11).unwrap();
+        assert_eq!(crate::arena_story::branch::history::enabled(&c), Ok(false));
+        let changes = c.total_changes();
+        super::migrate_to_version_for_test(&c, 11);
+        assert_eq!(c.total_changes(), changes);
     }
 
     #[test]
@@ -675,7 +980,7 @@ mod tests {
         );
         let versions = applied_migrations(&store.connection.lock().expect("lock"))
             .expect("migration journal must be readable");
-        assert_eq!(versions, vec![1, 2, 3, 4]);
+        assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -769,7 +1074,7 @@ mod tests {
             assert_eq!(store.schema_version().expect("version"), SCHEMA_VERSION);
             let versions = applied_migrations(&store.connection.lock().expect("lock"))
                 .expect("journal must be readable");
-            assert_eq!(versions, vec![1, 2, 3, 4]);
+            assert_eq!(versions, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
         }
 
         // 第三次打开：全部已完成，不重复执行。
@@ -777,7 +1082,7 @@ mod tests {
             let store = LocalStore::open(&LocalStorePaths::under(&root)).expect("third open");
             assert_eq!(
                 applied_migrations(&store.connection.lock().expect("lock")).expect("journal"),
-                vec![1, 2, 3, 4]
+                vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
             );
         }
 
@@ -918,5 +1223,21 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deferred_commit_failure_rolls_back_migration_version_journal_and_ddl() {
+        let connection = Connection::open_in_memory().unwrap();
+        configure(&connection).unwrap();
+        let steps = [
+            MigrationStep {version: 1, sql: MIGRATION_1},
+            MigrationStep {version: 2, sql: "CREATE TABLE migration_parent(id INTEGER PRIMARY KEY); CREATE TABLE migration_child(id INTEGER REFERENCES migration_parent(id) DEFERRABLE INITIALLY DEFERRED); INSERT INTO migration_child VALUES(1);"},
+        ];
+        assert_eq!(apply_steps(&connection, &steps), Err(StoreError::Failure));
+        assert!(connection.is_autocommit());
+        assert_eq!(user_version(&connection).unwrap(), 1);
+        assert_eq!(applied_migrations(&connection).unwrap(), vec![1]);
+        assert!(!table_exists(&connection, "migration_parent"));
+        assert!(!table_exists(&connection, "migration_child"));
     }
 }

@@ -101,9 +101,16 @@ describe('workspace dependency boundaries', () => {
       'apps/web/src/index.ts': [
         "import magicalQuestionnaire from '../public/questionnaires/presets/magical-girl-default.json';",
         "import flowers from '@/public/flowers.json';",
+        // 整个 questionnaires/presets/ 目录与 languages.json 都已是生成物（canshou 随
+        // 问卷迁入 content/ 后，目录级与根文件级规则必须同样拦下它们）。
         "import canshouQuestionnaire from '../public/questionnaires/presets/canshou-default.json';",
+        "import languages from '@/public/languages.json';",
+        "import character from '@/public/presets/C01_egg.json';",
+        "import scenario from '@/public/scenario-presets/S01_queen_will.json';",
+        "import appOwnedData from '@/public/journalists.json';",
         "import canonicalQuestionnaire from '../../../content/questionnaires/presets/magical-girl-default.json';",
-        'void magicalQuestionnaire; void flowers; void canshouQuestionnaire; void canonicalQuestionnaire;',
+        'void magicalQuestionnaire; void flowers; void canshouQuestionnaire;',
+        'void languages; void appOwnedData; void canonicalQuestionnaire;',
       ].join('\n'),
     });
 
@@ -111,10 +118,55 @@ describe('workspace dependency boundaries', () => {
       (violation) => violation.rule === 'MONO-006-GENERATED-PUBLIC-IMPORT',
     );
 
-    expect(violations).toHaveLength(2);
+    expect(violations).toHaveLength(6);
     expect(violations.map((violation) => violation.module)).toEqual([
       '../public/questionnaires/presets/magical-girl-default.json',
       '@/public/flowers.json',
+      '../public/questionnaires/presets/canshou-default.json',
+      '@/public/languages.json',
+      '@/public/presets/C01_egg.json',
+      '@/public/scenario-presets/S01_queen_will.json',
+    ]);
+  });
+
+  it('rejects fs reads of generator-owned public paths while allowing app-owned data and runtime URLs', async () => {
+    const rootDir = await createWorkspaceFixture({
+      'apps/web/package.json': manifest('@mahoshojo/web'),
+      // 仓库根相对路径：测试里曾经真实的干净检出失败形态。
+      'apps/web/tests/contract.test.ts': [
+        "import { readFileSync } from 'node:fs';",
+        "const preset = JSON.parse(readFileSync('apps/web/public/questionnaires/presets/canshou-default.json', 'utf8'));",
+        'void preset;',
+      ].join('\n'),
+      // app 工作目录相对路径：resolve(process.cwd(), 'public/…') 形态。
+      'tests/index-check.test.ts': [
+        "import { readFileSync } from 'node:fs';",
+        "const index = readFileSync('public/questionnaires/presets/index.json', 'utf8');",
+        'void index;',
+      ].join('\n'),
+      // 不应被拦截：app 自有（非生成）public 数据、运行时 URL、import specifier 形态。
+      'apps/web/lib/owned-static.ts': [
+        "import { readFileSync } from 'node:fs';",
+        "const seeds = readFileSync('apps/web/public/journalists.json', 'utf8');",
+        "const runtimeUrl = '/questionnaires/presets/index.json';",
+        "import specLike from '../public/journalists.json';",
+        'void seeds; void runtimeUrl; void specLike;',
+      ].join('\n'),
+    });
+
+    const violations = checkWorkspaceBoundaries(rootDir).filter(
+      (violation) => violation.rule === 'MONO-006-GENERATED-PUBLIC-READ',
+    );
+
+    expect(violations).toHaveLength(2);
+    // 期望值用片段断言：完整的 public/ 字面量会被本条规则自身标记。
+    expect(violations.map((violation) => violation.file)).toEqual([
+      expect.stringContaining('apps/web/tests/contract.test.ts'),
+      expect.stringContaining('tests/index-check.test.ts'),
+    ]);
+    expect(violations.map((violation) => violation.module)).toEqual([
+      expect.stringContaining('questionnaires/presets/canshou-default.json'),
+      expect.stringContaining('questionnaires/presets/index.json'),
     ]);
   });
 

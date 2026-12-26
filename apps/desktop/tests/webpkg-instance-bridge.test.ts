@@ -9,6 +9,7 @@ import {
   BEGIN_WEB_PACKAGE_INSTANCE_COMMAND,
   DesktopWebPackageInstanceError,
   OPEN_WEB_PACKAGE_INSTANCE_COMMAND,
+  openFreeHtmlInIsolatedWebview,
   openWebPackageInstanceInIsolatedWebview,
 } from '../src/platform/webpkg-instance-bridge';
 
@@ -98,10 +99,11 @@ describe('Web Package 受限 webview 桥接（D4b）', () => {
       '示例包',
     );
 
-    // begin 的声明表与 snapshot 逐文件对齐。
+    // begin 的声明表与 snapshot 逐文件对齐，策略固定为包类型。
     expect(ipc.structuredCalls[0]?.command).toBe(BEGIN_WEB_PACKAGE_INSTANCE_COMMAND);
     expect(ipc.structuredCalls[0]?.args).toEqual({
       request: {
+        contentKind: 'web-package',
         entry: 'index.html',
         title: '示例包',
         files: [
@@ -127,6 +129,26 @@ describe('Web Package 受限 webview 桥接（D4b）', () => {
     expect(ipc.structuredCalls[1]?.command).toBe(OPEN_WEB_PACKAGE_INSTANCE_COMMAND);
     expect(ipc.structuredCalls[1]?.args).toEqual({ request: { instanceId: 'wpk-7' } });
     expect(opened).toEqual({ instanceId: 'wpk-7', webviewLabel: 'webpkg-wpk-7' });
+  });
+
+  it('包快照的额外字段不能覆盖固定 contentKind 或注入执行策略', async () => {
+    const snapshot = Object.assign(
+      makeSnapshot([['index.html', 'text/html', encode('<html></html>')]]),
+      { contentKind: 'free-html', csp: 'default-src *', url: 'https://example.com', allowNetwork: true },
+    );
+    const ipc = makeIpc(okHandlers());
+
+    await openWebPackageInstanceInIsolatedWebview(ipc.invoke, ipc.rawInvoke, snapshot, 't');
+
+    expect(ipc.structuredCalls[0]?.args).toEqual({
+      request: {
+        contentKind: 'web-package',
+        entry: 'index.html',
+        title: 't',
+        files: [{ path: 'index.html', mediaType: 'text/html', byteLength: '<html></html>'.length }],
+      },
+    });
+    expect(ipc.structuredCalls[1]?.args).toEqual({ request: { instanceId: 'wpk-7' } });
   });
 
   it('资源路径按 encodeURIComponent 逐段编码进 header', async () => {
@@ -278,5 +300,142 @@ describe('Web Package 受限 webview 桥接（D4b）', () => {
     ).rejects.toBeInstanceOf(DesktopWebPackageInstanceError);
     // `not-an-id` 不是合法 instance id：begin 响应在契约边界就被拒，一个 append 都不会发出。
     expect(ipc.rawCalls).toHaveLength(0);
+  });
+});
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+};
+
+describe('Web Package bridge owner lifecycle', () => {
+  const snapshot = () => makeSnapshot([
+    ['index.html', 'text/html', encode('<html></html>')],
+    ['data.bin', 'application/octet-stream', new Uint8Array(MAX_DESKTOP_WEBPKG_APPEND_CHUNK_BYTES + 3)],
+  ]);
+
+  it('does not begin for an already expired owner', async () => {
+    const ipc = makeIpc(okHandlers());
+    const outcome = await openWebPackageInstanceInIsolatedWebview(ipc.invoke, ipc.rawInvoke, snapshot(), 't', () => false).catch((error: unknown) => error);
+    expect(outcome).toMatchObject({ name: 'AbortError' });
+    expect(ipc.structuredCalls).toHaveLength(0);
+    expect(ipc.rawCalls).toHaveLength(0);
+  });
+
+  it('does not append or open after a late begin response', async () => {
+    const begin = deferred<{ instanceId: string }>();
+    let current = true;
+    const ok = okHandlers();
+    const ipc = makeIpc({ ...ok, structured: (command) => command === BEGIN_WEB_PACKAGE_INSTANCE_COMMAND ? begin.promise : ok.structured(command) });
+    const result = openWebPackageInstanceInIsolatedWebview(ipc.invoke, ipc.rawInvoke, snapshot(), 't', () => current).catch((error: unknown) => error);
+    expect(ipc.structuredCalls).toHaveLength(1);
+    current = false; begin.resolve({ instanceId: 'wpk-7' });
+    expect(await result).toMatchObject({ name: 'AbortError' });
+    expect(ipc.rawCalls).toHaveLength(0);
+    expect(ipc.structuredCalls.map(({ command }) => command)).toEqual([BEGIN_WEB_PACKAGE_INSTANCE_COMMAND]);
+  });
+
+  it('does not send the next chunk or open after owner expires during append', async () => {
+    const append = deferred<{ receivedByteLength: number }>();
+    let current = true;
+    const ok = okHandlers();
+    const ipc = makeIpc({ ...ok, raw: (command, bytes, headers) => headers['x-webpkg-path'] === 'data.bin' && headers['x-webpkg-offset'] === '0' ? append.promise : ok.raw(command, bytes, headers) });
+    const result = openWebPackageInstanceInIsolatedWebview(ipc.invoke, ipc.rawInvoke, snapshot(), 't', () => current).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(ipc.rawCalls).toHaveLength(2));
+    current = false; append.resolve({ receivedByteLength: MAX_DESKTOP_WEBPKG_APPEND_CHUNK_BYTES });
+    expect(await result).toMatchObject({ name: 'AbortError' });
+    expect(ipc.rawCalls).toHaveLength(2);
+    expect(ipc.structuredCalls.map(({ command }) => command)).toEqual([BEGIN_WEB_PACKAGE_INSTANCE_COMMAND]);
+  });
+
+  it('discards a late open receipt without claiming that its window was revoked', async () => {
+    const open = deferred<{ label: string }>();
+    let current = true;
+    const ok = okHandlers();
+    const ipc = makeIpc({ ...ok, structured: (command) => command === OPEN_WEB_PACKAGE_INSTANCE_COMMAND ? open.promise : ok.structured(command) });
+    const result = openWebPackageInstanceInIsolatedWebview(ipc.invoke, ipc.rawInvoke, snapshot(), 't', () => current).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(ipc.structuredCalls).toHaveLength(2));
+    current = false; open.resolve({ label: 'webpkg-wpk-7' });
+    expect(await result).toMatchObject({ name: 'AbortError', message: expect.stringContaining('窗口可能已建立') });
+    expect(ipc.structuredCalls.map(({ command }) => command)).toEqual([BEGIN_WEB_PACKAGE_INSTANCE_COMMAND, OPEN_WEB_PACKAGE_INSTANCE_COMMAND]);
+  });
+
+  it('does not surface stale native failure details after ownership changes', async () => {
+    const begin = deferred<unknown>();
+    let current = true;
+    const ipc = makeIpc({ structured: () => begin.promise });
+    const result = openWebPackageInstanceInIsolatedWebview(ipc.invoke, ipc.rawInvoke, snapshot(), 't', () => current).catch((error: unknown) => error);
+    current = false; begin.reject({ code: 'webpkg-window-unavailable', message: 'stale native failure' });
+    expect(await result).toMatchObject({ name: 'AbortError' });
+    expect(ipc.rawCalls).toHaveLength(0);
+  });
+});
+
+describe('自由 HTML 受限 webview 桥接', () => {
+  it('提取归一化完整文档，固定自由 HTML 策略与单文件，不发送附言或伪造包身份', async () => {
+    const document = '<!doctype html>\n<html><body>中文<script>const contentKind = "web-package";</script></body></html>';
+    const source = `前言\n\`\`\`html\n${document.replace(/\n/g, '\r\n')}\n\`\`\`\n后记`;
+    const ipc = makeIpc(okHandlers());
+    await expect(openFreeHtmlInIsolatedWebview(ipc.invoke, ipc.rawInvoke, source, '自由文档'))
+      .resolves.toEqual({ instanceId: 'wpk-7', webviewLabel: 'webpkg-wpk-7' });
+    expect(ipc.structuredCalls[0]).toEqual({ command: BEGIN_WEB_PACKAGE_INSTANCE_COMMAND, args: { request: {
+      contentKind: 'free-html', entry: 'index.html', title: '自由文档',
+      files: [{ path: 'index.html', mediaType: 'text/html', byteLength: encode(document).byteLength }],
+    } } });
+    expect(ipc.rawCalls).toHaveLength(1);
+    expect(ipc.rawCalls[0]?.bytes).toEqual(encode(document));
+    expect(ipc.rawCalls[0]?.headers).toEqual({ 'x-webpkg-instance': 'wpk-7', 'x-webpkg-path': 'index.html', 'x-webpkg-offset': '0' });
+    expect(ipc.structuredCalls[1]).toEqual({ command: OPEN_WEB_PACKAGE_INSTANCE_COMMAND, args: { request: { instanceId: 'wpk-7' } } });
+  });
+
+  it.each(['', '<div>仅片段</div>', '<html><body>尚未完成', '<html><script>const text = "</html>";'])
+  ('不完整输出不创建实例：%s', async (source) => {
+    const ipc = makeIpc(okHandlers());
+    await expect(openFreeHtmlInIsolatedWebview(ipc.invoke, ipc.rawInvoke, source, '不完整输出'))
+      .rejects.toMatchObject({ code: 'webpkg-invalid', message: expect.stringContaining('未识别完整 HTML') });
+    expect(ipc.structuredCalls).toHaveLength(0);
+    expect(ipc.rawCalls).toHaveLength(0);
+  });
+
+  it('自由 HTML 同样按字节分块并核对累计回执', async () => {
+    const document = `<html><body>${'a'.repeat(MAX_DESKTOP_WEBPKG_APPEND_CHUNK_BYTES)}</body></html>`;
+    const ipc = makeIpc(okHandlers());
+    await openFreeHtmlInIsolatedWebview(ipc.invoke, ipc.rawInvoke, document, '跨块');
+    expect(ipc.rawCalls.map((call) => call.headers['x-webpkg-offset'])).toEqual(['0', String(MAX_DESKTOP_WEBPKG_APPEND_CHUNK_BYTES)]);
+    expect(ipc.rawCalls.map((call) => call.bytes.byteLength)).toEqual([MAX_DESKTOP_WEBPKG_APPEND_CHUNK_BYTES, '<html><body></body></html>'.length]);
+    const bad = makeIpc(okHandlers(false));
+    await expect(openFreeHtmlInIsolatedWebview(bad.invoke, bad.rawInvoke, document, '错误回执'))
+      .rejects.toMatchObject({ code: 'webpkg-resource-mismatch' });
+    expect(bad.rawCalls).toHaveLength(1);
+    expect(bad.structuredCalls.map(({ command }) => command)).toEqual([BEGIN_WEB_PACKAGE_INSTANCE_COMMAND]);
+  });
+
+  it('过期 owner 不 begin，begin 迟到后不 append', async () => {
+    const ipc = makeIpc(okHandlers());
+    await expect(openFreeHtmlInIsolatedWebview(ipc.invoke, ipc.rawInvoke, '<html></html>', '过期', () => false))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(ipc.structuredCalls).toHaveLength(0);
+    const begin = deferred<{ instanceId: string }>();
+    const late = makeIpc({ structured: () => begin.promise });
+    let current = true;
+    const result = openFreeHtmlInIsolatedWebview(late.invoke, late.rawInvoke, '<html></html>', '迟到', () => current).catch((error: unknown) => error);
+    current = false; begin.resolve({ instanceId: 'wpk-7' });
+    expect(await result).toMatchObject({ name: 'AbortError' });
+    expect(late.structuredCalls.map(({ command }) => command)).toEqual([BEGIN_WEB_PACKAGE_INSTANCE_COMMAND]);
+    expect(late.rawCalls).toHaveLength(0);
+  });
+
+  it('已发 open 的迟到成功不冒称撤销窗口，也不自动重发', async () => {
+    const open = deferred<{ label: string }>();
+    const normal = okHandlers();
+    const ipc = makeIpc({ ...normal, structured: (command) => command === OPEN_WEB_PACKAGE_INSTANCE_COMMAND ? open.promise : normal.structured(command) });
+    let current = true;
+    const result = openFreeHtmlInIsolatedWebview(ipc.invoke, ipc.rawInvoke, '<html></html>', '迟到打开', () => current).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(ipc.structuredCalls).toHaveLength(2));
+    current = false; open.resolve({ label: 'webpkg-wpk-7' });
+    expect(await result).toMatchObject({ name: 'AbortError', message: expect.stringContaining('窗口可能已建立') });
+    expect(ipc.structuredCalls.map(({ command }) => command)).toEqual([BEGIN_WEB_PACKAGE_INSTANCE_COMMAND, OPEN_WEB_PACKAGE_INSTANCE_COMMAND]);
   });
 });

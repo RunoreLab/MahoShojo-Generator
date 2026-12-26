@@ -117,6 +117,7 @@ export async function readTextAndReasoningStreamFromResponse(
   const readWithTimeout = createStreamReadWithTimeout({
     label: options.label,
     mode: timeoutMode,
+    totalTimeoutMode: 'soft',
     idleTimeoutMs: options.idleTimeoutMs ?? STREAM_READ_IDLE_TIMEOUT_MS,
     totalTimeoutMs: options.totalTimeoutMs ?? STREAM_READ_TOTAL_TIMEOUT_MS,
     onTimeout: () => {

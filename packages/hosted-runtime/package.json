@@ -4,10 +4,20 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./admin/strict-match": {
+      "types": "./src/admin/strict-match.ts",
+      "import": "./src/admin/strict-match.ts",
+      "default": "./src/admin/strict-match.ts"
+    },
     "./admin/audit-text": {
       "types": "./src/admin/audit-text.ts",
       "import": "./src/admin/audit-text.ts",
       "default": "./src/admin/audit-text.ts"
+    },
+    "./auto-review": {
+      "types": "./src/auto-review/index.ts",
+      "import": "./src/auto-review/index.ts",
+      "default": "./src/auto-review/index.ts"
     },
     "./database-provider": {
       "types": "./src/database-provider.ts",
@@ -63,6 +73,11 @@
       "types": "./src/node-runtime/provider-fetch.ts",
       "import": "./src/node-runtime/provider-fetch.ts",
       "default": "./src/node-runtime/provider-fetch.ts"
+    },
+    "./node-runtime/provider-model": {
+      "types": "./src/node-runtime/provider-model.ts",
+      "import": "./src/node-runtime/provider-model.ts",
+      "default": "./src/node-runtime/provider-model.ts"
     },
     "./node-runtime/providers": {
       "types": "./src/node-runtime/providers.ts",
@@ -309,6 +324,7 @@
       "import": "./src/generation-lifecycle.ts",
       "default": "./src/generation-lifecycle.ts"
     },
+    "./db/data-card-owned-deletion": "./src/db/data-card-owned-deletion.ts",
     "./db/drizzle": {
       "types": "./src/db/drizzle.ts",
       "import": "./src/db/drizzle.ts",
@@ -391,7 +407,8 @@
     "./admin/ai-review-prompt": "./src/admin/ai-review-prompt.ts",
     "./admin/ai-review": "./src/admin/ai-review.ts",
     "./admin/actions/metrics": "./src/admin/actions/metrics.ts",
-    "./admin/actions/moderation": "./src/admin/actions/moderation.ts"
+    "./admin/actions/moderation": "./src/admin/actions/moderation.ts",
+    "./auto-review": "./src/auto-review/index.ts"
   },
   "scripts": {
     "assets:questionnaires": "node scripts/generate-questionnaire-assets.mjs",
@@ -401,28 +418,28 @@
     "build": "node scripts/generate-questionnaire-assets.mjs --check && tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@ai-sdk/deepseek": "^2.0.35",
-    "@ai-sdk/google": "^3.0.75",
-    "@ai-sdk/openai": "^3.0.64",
+    "@ai-sdk/deepseek": "3.0.105",
+    "@ai-sdk/google": "4.0.149",
+    "@ai-sdk/openai": "4.0.144",
     "@mahoshojo/ai-core": "workspace:*",
     "@mahoshojo/contracts": "workspace:*",
     "@mahoshojo/domain": "workspace:*",
     "@mahoshojo/hosted-api": "workspace:*",
     "@mahoshojo/web-package": "workspace:*",
-    "ai": "^6.0.184",
+    "ai": "7.1.20",
     "aws4fetch": "^1.0.20",
-    "drizzle-orm": "^0.45.2",
-    "pinyin-pro": "^3.27.0",
-    "zod": "^4.1.13",
-    "jose": "^6.2.10"
+    "drizzle-orm": "^0.45.4",
+    "pinyin-pro": "^3.29.5",
+    "zod": "4.6.7",
+    "jose": "^6.3.1"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
+    "@types/node": "^26.6.12",
+    "@typescript-eslint/parser": "^8.77.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.7",
-    "miniflare": "5.20260820.0-alpha"
+    "vitest": "^5.1.2",
+    "miniflare": "5.20261217.1"
   }
 }

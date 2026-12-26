@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { MiddlewareHandler } from 'hono';
+import { routePath } from 'hono/route';
 import {
   instrumentStreamingResponse,
   isStreamingResponse,
@@ -47,7 +48,8 @@ export const requestMetadata = (
       console.info('[hono][request]', {
         requestId,
         method: context.req.method,
-        route: context.req.routePath || 'unmatched',
+        // Hono v5 restores the middleware index after next(); log the matched endpoint.
+        route: routePath(context, -1) || 'unmatched',
         status: context.res.status,
         durationMs,
       });

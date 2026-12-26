@@ -5,14 +5,22 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ArenaRoomControllerState } from '@/lib/arena-room/controller';
-import type { UserAIProviderConfig } from '@/lib/ai/custom-provider';
+import { useBattleStore } from '@/components/arena/stores/useBattleStore';
+import { useNarrativeHistoryStore } from '@/components/arena/stores/useNarrativeHistoryStore';
+import { useNarrativeDraftsStore } from '@/components/arena/stores/useNarrativeDraftsStore';
+import type { BattleStoreState } from '@/components/arena/types';
 import type { ArenaGenerationConnectionState } from '@/lib/arena/resumable-generation-client';
+import type { ArenaUnconfirmedCancelPrompt } from '@/components/arena/hooks/useBattleEngine';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
   handleGenerate: vi.fn(async () => {}),
   stopGeneration: vi.fn(),
+  confirmGenerateAfterUnconfirmedCancel: vi.fn(),
+  unconfirmedCancelPrompt: null as ArenaUnconfirmedCancelPrompt | null,
+  dismissUnconfirmedCancelPrompt: vi.fn(),
+  isCooldown: false,
   isGenerating: false,
   arenaGenerationConnectionState: null as ArenaGenerationConnectionState | null,
   isRecoveringArenaGeneration: false,
@@ -33,12 +41,15 @@ vi.mock('@/components/arena/hooks/useBattleEngine', () => ({
   useBattleEngine: () => ({
     handleGenerate: mocks.handleGenerate,
     stopGeneration: mocks.stopGeneration,
+    confirmGenerateAfterUnconfirmedCancel: mocks.confirmGenerateAfterUnconfirmedCancel,
+    unconfirmedCancelPrompt: mocks.unconfirmedCancelPrompt,
+    dismissUnconfirmedCancelPrompt: mocks.dismissUnconfirmedCancelPrompt,
     isGenerating: mocks.isGenerating,
     arenaGenerationConnectionState: mocks.arenaGenerationConnectionState,
     isRecoveringArenaGeneration: mocks.isRecoveringArenaGeneration,
     arenaGenerationStatusNotice: mocks.arenaGenerationStatusNotice,
-    isCooldown: false,
-    remainingTime: 0,
+    isCooldown: mocks.isCooldown,
+    remainingTime: mocks.isCooldown ? 30 : 0,
     providerCooldownMode: 'system',
     otherRemainingTime: 0,
     streamSoftTimeoutWarning: null,
@@ -47,37 +58,7 @@ vi.mock('@/components/arena/hooks/useBattleEngine', () => ({
   }),
 }));
 
-const battleState = {
-  combatants: [{ data: { name: '甲' } }, { data: { name: '乙' } }],
-  battleMode: 'classic',
-  generationMode: 'stream',
-  scenario: { content: null },
-  auxScenarios: [],
-  selectedLanguage: 'zh-CN',
-  storyLength: 'default',
-  settings: {
-    userGuidance: '',
-    readArenaHistory: false,
-    readArenaHistoryLimit: 3,
-    isArenaHistoryUnlimited: false,
-    readCurrentState: false,
-    readNarrativeHistory: false,
-    readNarrativeHistoryLimit: 10,
-    isNarrativeHistoryUnlimited: false,
-  },
-  teams: [],
-  userProviderConfig: null as UserAIProviderConfig | null,
-};
-
-vi.mock('@/components/arena/stores/useBattleStore', () => ({
-  useBattleStore: (selector: (state: typeof battleState) => unknown) => selector(battleState),
-}));
-
-vi.mock('@/components/arena/stores/useNarrativeHistoryStore', () => ({
-  useNarrativeHistoryStore: (selector: (state: { entries: unknown[]; lastUpdatedAt: null }) => unknown) => (
-    selector({ entries: [], lastUpdatedAt: null })
-  ),
-}));
+let battleState: BattleStoreState;
 
 vi.mock('@/components/arena/multiplayer/useArenaRoom', () => ({
   useArenaRoomContext: () => (
@@ -164,9 +145,20 @@ let root: Root;
 let container: HTMLDivElement;
 
 beforeEach(() => {
-  battleState.combatants.splice(0, battleState.combatants.length, { data: { name: '甲' } }, { data: { name: '乙' } });
+  localStorage.clear();
+  const initial = useBattleStore.getInitialState();
+  useBattleStore.setState({ ...initial, battleMode: 'classic', generationMode: 'stream', combatants: ['甲', '乙'].map(name => ({
+    type: 'general-character', filename: `${name}.json`, data: { name }, isValid: true, isPreset: false,
+  })) });
+  useNarrativeHistoryStore.setState(useNarrativeHistoryStore.getInitialState());
+  useNarrativeDraftsStore.setState(useNarrativeDraftsStore.getInitialState());
+  battleState = useBattleStore.getState();
   mocks.handleGenerate.mockClear();
   mocks.stopGeneration.mockClear();
+  mocks.confirmGenerateAfterUnconfirmedCancel.mockClear();
+  mocks.unconfirmedCancelPrompt = null;
+  mocks.dismissUnconfirmedCancelPrompt.mockClear();
+  mocks.isCooldown = false;
   mocks.isGenerating = false;
   mocks.arenaGenerationConnectionState = null;
   mocks.isRecoveringArenaGeneration = false;
@@ -248,18 +240,64 @@ describe('Arena multiplayer BattleActions authority gate', () => {
     expect(mocks.stopGeneration).toHaveBeenCalledOnce();
   });
 
-  it('停止生成请求处理中统一展示文案并禁用重复操作', async () => {
-    mocks.isGenerating = true;
+  it('本地结束后立即恢复主按钮并在下方继续显示服务器确认状态且移除停止按钮', async () => {
+    mocks.isGenerating = false;
     mocks.arenaGenerationConnectionState = 'cancelling';
-    mocks.arenaGenerationStatusNotice = '正在请求服务器停止生成，请稍候。';
+    mocks.arenaGenerationStatusNotice = '已停止本地接收，正在请求服务器停止生成。';
 
     const button = await render();
-    expect(button.textContent).toContain('正在停止生成');
+    expect(button.textContent).toContain('生成独家新闻');
+    expect(button.disabled).toBe(false);
+    expect(document.body.querySelector('[data-arena-generation-status]')?.textContent).toContain('已停止本地接收');
 
     const stopButton = document.body.querySelector<HTMLButtonElement>('[aria-label="正在停止…"]');
-    expect(stopButton).not.toBeNull();
-    expect(stopButton?.disabled).toBe(true);
-    expect(stopButton?.textContent).toContain('正在停止…');
+    expect(stopButton).toBeNull();
+  });
+
+  it.each([false, true])('取消未确认时主按钮立即可用、下方显式提示重复费用风险并遵守冷却（冷却=%s）', async (cooldown) => {
+    mocks.arenaGenerationConnectionState = 'cancel_unconfirmed';
+    mocks.arenaGenerationStatusNotice = '生成可能仍在后台继续。';
+    mocks.isCooldown = cooldown;
+    const button = await render();
+    expect(button.disabled).toBe(cooldown);
+    expect(button.textContent).toContain(cooldown ? '请等待 30 秒' : '生成独家新闻');
+    const notice = document.body.querySelector('[data-arena-generation-status]')!;
+    expect(notice.textContent).toContain('可能仍在运行并产生费用');
+    const riskButton = notice.querySelector('button')!;
+    expect(riskButton.className).toContain('ui-web-generation-action--secondary');
+    expect(riskButton.disabled).toBe(cooldown);
+    await act(async () => riskButton.click());
+    expect(mocks.confirmGenerateAfterUnconfirmedCancel).toHaveBeenCalledTimes(cooldown ? 0 : 1);
+    if (cooldown) expect(notice.textContent).toContain('还需 30 秒');
+  });
+
+  it.each([false, true])('点击主按钮触发 unconfirmedCancelPrompt 时打开风险确认弹窗并遵守冷却（冷却=%s）', async (cooldown) => {
+    mocks.arenaGenerationConnectionState = 'cancel_unconfirmed';
+    mocks.unconfirmedCancelPrompt = {
+      state: 'cancel_unconfirmed',
+      requestId: 'request-unconfirmed-modal-1',
+    };
+    mocks.isCooldown = cooldown;
+
+    await render();
+
+    const dialog = document.body.querySelector('[role="dialog"]');
+    expect(dialog).toBeTruthy();
+    expect(dialog?.textContent).toContain('确认是否重新生成');
+    expect(dialog?.textContent).toContain('消耗额度或产生费用');
+
+    const dialogButtons = Array.from(dialog!.querySelectorAll<HTMLButtonElement>('button'));
+    const confirmButton = dialogButtons.find((item) => item.textContent?.includes('确认风险并重新生成'))!;
+    const dismissButton = dialogButtons.find((item) => item.textContent?.trim() === '暂不生成')!;
+    expect(confirmButton).toBeTruthy();
+    expect(dismissButton).toBeTruthy();
+    expect(confirmButton.disabled).toBe(cooldown);
+
+    await act(async () => confirmButton.click());
+    expect(mocks.confirmGenerateAfterUnconfirmedCancel).toHaveBeenCalledTimes(cooldown ? 0 : 1);
+
+    await act(async () => dismissButton.click());
+    expect(mocks.dismissUnconfirmedCancelPrompt).toHaveBeenCalledOnce();
   });
 
   it('成员只显示等待房主且按钮不可提交', async () => {

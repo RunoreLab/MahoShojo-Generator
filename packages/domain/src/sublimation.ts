@@ -1,8 +1,16 @@
+import { stripDerivedCharacterAuthority as stripSublimationAuthority } from './character-authority';
 import {
   GENERAL_CHARACTER_TEMPLATE_ID,
   GENERAL_SCENARIO_TEMPLATE_ID,
   inferCharacterKind,
+  inferDataCardTemplate,
+  type DataCardTemplate,
+  type InferableDataCardTemplate,
 } from './data-cards';
+import {
+  readScenarioBattleStoryConfig,
+  toScenarioBattleStoryExtension,
+} from './scenario-battle-story';
 
 export type SublimationCharacterTemplate = 'magical-girl' | 'canshou' | 'general';
 export type SublimationSourceTemplate =
@@ -362,11 +370,342 @@ export const convertSublimationCharacterCard = (
   sourceTemplate: SublimationSourceTemplate = inferSublimationSourceTemplate(value),
 ): SublimationCharacterConversionResult => {
   if (!isObject(value)) throw new Error('无法转换：数据格式无效。');
-  const sanitized = sanitizeForConversion(value);
+  assertSublimationExtensionCompatibility(value, target, sourceTemplate);
+  const sanitized = stripSublimationAuthority(value);
+  delete sanitized.templateId;
+  const converted = target === 'general'
+    ? convertToGeneral(sanitized)
+    : target === 'magical-girl'
+      ? convertToMagicalGirl(sanitized, sourceTemplate)
+      : convertToCanshou(sanitized, sourceTemplate);
+  return {
+    ...converted,
+    data: preserveSublimationCardExtensions(value, converted.data, target, sourceTemplate),
+  };
+};
+
+// ============================================================================
+// 五模板「内容模板」转换（原 Web `lib/data-card-converter`）。
+//
+// 角色三个目标复用上面的升华转换实现；情景两个目标是结构化映射，逻辑自 Web 端
+// 逐行迁移。产出与 Web 的 zod `Schema.parse` 输入完全相同——schemas 均为
+// `.catchall` passthrough，parse 只做校验不做裁剪，因此本实现不需要 schema。
+// ============================================================================
+
+const SCENARIO_META: Record<string, FieldMeta> = {
+  title: { type: 'string' },
+  scenario_type: { type: 'string' },
+  description: { type: 'string' },
+  adjudicationEvents: { type: 'array' },
+  elements: {
+    type: 'object',
+    children: {
+      scene: {
+        type: 'object',
+        children: {
+          time: { type: 'string' },
+          place: { type: 'string' },
+          features: { type: 'string' },
+        },
+      },
+      roles: { type: 'array' },
+      events: { type: 'string' },
+      atmosphere: { type: 'string' },
+      development: { type: 'array' },
+    },
+  },
+  metadata: {
+    type: 'object',
+    children: {
+      created_at: { type: 'string' },
+      signature: { type: 'string' },
+    },
+  },
+  _battle_story: { type: 'unknown' },
+};
+
+const DEFAULT_SCENARIO: Record<string, unknown> = {
+  title: '未命名情景',
+  description: '',
+  elements: {
+    scene: {
+      time: '',
+      place: '',
+      features: '',
+    },
+    roles: [],
+    events: '',
+    atmosphere: '',
+    development: [],
+  },
+  metadata: {},
+  adjudicationEvents: [],
+};
+
+const DEFAULT_GENERAL_SCENARIO: Record<string, unknown> = {
+  templateId: GENERAL_SCENARIO_TEMPLATE_ID,
+  title: '未命名情景',
+  content: '请在此处补充情景设定，建议使用 Markdown 书写。',
+};
+
+const toMarkdownContent = (rest: Record<string, unknown>): string => {
+  const markdown = valueToMarkdown(rest);
+  return markdown.trim() || '暂无附加设定。';
+};
+
+/**
+ * 五模板空白数据卡。与 Web `createBlankDataCard` 语义一致：角色三个模板出自
+ * `createBlankSublimationCharacterCard`，两个情景模板出自各自的默认结构。
+ */
+export const createBlankDataCard = (template: DataCardTemplate): Record<string, unknown> => {
+  switch (template) {
+    case 'magical-girl':
+      return createBlankSublimationCharacterCard('magical-girl');
+    case 'canshou':
+      return createBlankSublimationCharacterCard('canshou');
+    case 'general':
+      return createBlankSublimationCharacterCard('general');
+    case 'scenario':
+      return cloneJson(DEFAULT_SCENARIO);
+    case 'general-scenario':
+      return cloneJson(DEFAULT_GENERAL_SCENARIO);
+  }
+};
+
+const convertToGeneralScenario = (
+  data: Record<string, unknown>,
+  sourceTemplate: InferableDataCardTemplate,
+): SublimationCharacterConversionResult => {
+  const title = data.title || data.name || data.codename || '未命名情景';
+  const rest = { ...data };
+  const battleStoryExtension = toScenarioBattleStoryExtension(readScenarioBattleStoryConfig(data));
+  for (const key of [
+    'codename', 'name', 'title', 'content', 'templateId', 'signature', 'metadata',
+    'creationInputs', 'buildState', 'arena_history', 'current_state',
+    'adjudicationEvents', '_battle_story',
+  ]) {
+    delete rest[key];
+  }
+
+  const markdownBase =
+    (sourceTemplate === 'general' || sourceTemplate === 'general-scenario') && typeof data.content === 'string'
+      ? data.content
+      : '';
+
+  const appendix = toMarkdownContent(rest);
+  const content = markdownBase
+    ? (appendix && appendix !== '暂无附加设定。' ? `${markdownBase.trim()}\n\n---\n\n${appendix}` : markdownBase.trim())
+    : appendix;
+
+  const result: Record<string, unknown> = {
+    templateId: GENERAL_SCENARIO_TEMPLATE_ID,
+    title,
+    content,
+    ...(battleStoryExtension ? { _battle_story: battleStoryExtension } : {}),
+  };
+
+  if (data.adjudicationEvents) {
+    result.adjudicationEvents = cloneJson(data.adjudicationEvents);
+  }
+  copyKnownMetadata(data, result);
+
+  return { data: result, warnings: [] };
+};
+
+const convertToScenario = (
+  data: Record<string, unknown>,
+  sourceTemplate: InferableDataCardTemplate,
+): SublimationCharacterConversionResult => {
+  const base = cloneJson(DEFAULT_SCENARIO);
+  base.title = data.title || data.codename || data.name || base.title;
+  const battleStoryExtension = toScenarioBattleStoryExtension(readScenarioBattleStoryConfig(data));
+
+  const source = { ...data };
+  for (const key of [
+    'codename', 'name', 'title', 'signature', 'templateId', 'creationInputs',
+    'buildState', 'arena_history', 'current_state', '_battle_story',
+  ]) {
+    delete source[key];
+  }
+  if (sourceTemplate === 'general-scenario') {
+    delete source.content;
+  }
+
+  const unmatched = assignWithMeta(source, base, SCENARIO_META);
+
+  if (sourceTemplate === 'general-scenario') {
+    const markdown = typeof data.content === 'string'
+      ? data.content
+      : toMarkdownContent({ ...data, templateId: undefined, name: undefined, codename: undefined, title: undefined });
+    base.description = `${String(base.description ?? '').trim() || ''}\n${markdown}`.trim();
+  } else if (sourceTemplate === 'magical-girl' || sourceTemplate === 'canshou' || sourceTemplate === 'general') {
+    const roleName = data.codename || data.name || base.title;
+    let description = '';
+    if (sourceTemplate === 'general') {
+      description = typeof data.content === 'string'
+        ? data.content
+        : toMarkdownContent({ ...data, templateId: undefined, name: undefined, codename: undefined, title: undefined });
+    } else {
+      const rest = { ...data };
+      delete rest.codename;
+      delete rest.name;
+      delete rest.templateId;
+      description = toMarkdownContent(rest);
+    }
+    const elements = isObject(base.elements) ? base.elements : {};
+    const roles = Array.isArray(elements.roles) ? elements.roles : [];
+    roles.push({
+      name: roleName,
+      description,
+    });
+    elements.roles = roles;
+    base.elements = elements;
+  }
+
+  const appendix = formatUnmatchedFields(unmatched);
+  if (appendix) {
+    base.description = `${String(base.description ?? '').trim() || ''}\n${appendix}`.trim();
+  }
+
+  if (data.adjudicationEvents) {
+    base.adjudicationEvents = cloneJson(data.adjudicationEvents);
+  }
+  if (battleStoryExtension) {
+    base._battle_story = battleStoryExtension;
+  }
+  copyKnownMetadata(data, base);
+
+  return { data: base, warnings: unmatched.length ? ['部分字段已合并至情景描述。'] : [] };
+};
+
+/**
+ * 五模板数据卡转换。与 Web `convertDataCard` 语义一致：先剥签名/模板标记，
+ * 再按目标模板分发；`warnings` 记录被合并/丢弃的字段提示。
+ *
+ * 注意本实现不做 zod 校验——Web 调用方如需保持 schema 门禁，应在结果上
+ * 再跑各自的 `Schema.parse`（两端 schema 均为 catchall passthrough）。
+ */
+export const convertDataCard = (
+  data: unknown,
+  target: DataCardTemplate,
+  sourceTemplate: InferableDataCardTemplate = inferDataCardTemplate(data),
+): SublimationCharacterConversionResult => {
+  if (!isObject(data)) {
+    throw new Error('无法转换：数据格式无效。');
+  }
+
+  const sanitized = sanitizeForConversion(data);
   if (!isObject(sanitized)) throw new Error('无法转换：数据格式无效。');
-  if (target === 'general') return convertToGeneral(sanitized);
-  if (target === 'magical-girl') return convertToMagicalGirl(sanitized, sourceTemplate);
-  return convertToCanshou(sanitized, sourceTemplate);
+
+  switch (target) {
+    case 'general':
+      return convertToGeneral(sanitized);
+    case 'general-scenario':
+      return convertToGeneralScenario(sanitized, sourceTemplate);
+    case 'magical-girl':
+      return convertToMagicalGirl(sanitized, sourceTemplate);
+    case 'canshou':
+      return convertToCanshou(sanitized, sourceTemplate);
+    case 'scenario':
+      return convertToScenario(sanitized, sourceTemplate);
+  }
+};
+
+const GENERAL_CHARACTER_META: Record<string, FieldMeta> = {
+  name: { type: 'string' },
+  content: { type: 'string' },
+};
+
+const getSublimationFieldMeta = (template: SublimationSourceTemplate): Record<string, FieldMeta> => {
+  if (template === 'magical-girl') return MAGICAL_GIRL_META;
+  if (template === 'canshou') return CANSHOU_META;
+  if (template === 'scenario') return SCENARIO_META;
+  if (template === 'general' || template === 'general-scenario') return GENERAL_CHARACTER_META;
+  return { ...SCENARIO_META, ...CANSHOU_META, ...MAGICAL_GIRL_META, ...GENERAL_CHARACTER_META };
+};
+
+// These are managed independently of generated body fields. History and state
+// obey their explicit write switches below; creator metadata and adjudications
+// already have lossless copy semantics in the existing domain converters.
+const SUBLIMATION_MANAGED_FIELDS = new Set([
+  'templateId', 'name', 'codename', 'title', 'content', '_battle_story',
+  'arena_history', 'current_state', 'creationInputs', 'buildState', 'adjudicationEvents',
+]);
+
+const getUserExtensions = (
+  source: Record<string, unknown>,
+  meta: Record<string, FieldMeta>,
+  topLevel = true,
+): Record<string, unknown> => Object.fromEntries(Object.entries(source).flatMap(([key, value]) => {
+  if (value === undefined || (topLevel && SUBLIMATION_MANAGED_FIELDS.has(key))) return [];
+  const definition = Object.prototype.hasOwnProperty.call(meta, key) ? meta[key] : undefined;
+  if (!definition || (topLevel && key === 'metadata')) return [[key, cloneJson(value)]];
+  if (definition.type !== 'object' || !isObject(value)) return [];
+  const nested = getUserExtensions(value, definition.children ?? {}, false);
+  return Object.keys(nested).length ? [[key, nested]] : [];
+}));
+
+export class SublimationExtensionConflictError extends Error {
+  readonly path: string;
+
+  constructor(path: string) {
+    super(`无法无损保留扩展字段「${path}」：其原路径与目标模板字段冲突，请选择通用角色模板或先调整该扩展。`);
+    this.name = 'SublimationExtensionConflictError';
+    this.path = path;
+  }
+}
+
+const mergeUserExtensions = (
+  target: Record<string, unknown>,
+  extensions: Record<string, unknown>,
+  targetMeta: Record<string, FieldMeta>,
+  prefix = '',
+): void => {
+  for (const [key, value] of Object.entries(extensions)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    const definition = Object.prototype.hasOwnProperty.call(targetMeta, key) ? targetMeta[key] : undefined;
+    if (definition && (definition.type !== 'object' || !isObject(value))) {
+      throw new SublimationExtensionConflictError(path);
+    }
+    let next = value;
+    if (definition && isObject(value)) {
+      next = isObject(target[key]) ? cloneJson(target[key]) : {};
+      mergeUserExtensions(next as Record<string, unknown>, value, definition.children ?? {}, path);
+    }
+    Object.defineProperty(target, key, { value: next, enumerable: true, writable: true, configurable: true });
+  }
+};
+
+/** Preflight before either hosted or direct generation spends a request. */
+export const assertSublimationExtensionCompatibility = (
+  source: Record<string, unknown>,
+  target: SublimationCharacterTemplate,
+  sourceTemplate: SublimationSourceTemplate = inferSublimationSourceTemplate(source),
+): void => {
+  const extensions = getUserExtensions(stripSublimationAuthority(source), getSublimationFieldMeta(sourceTemplate));
+  mergeUserExtensions({}, extensions, getSublimationFieldMeta(target));
+};
+
+/**
+ * Retain user JSON at its original paths without restoring rewritten body fields.
+ * The source owns opaque extensions; generated text cannot overwrite them. This
+ * returns an unsigned payload; hosted signing must happen only after finalization.
+ */
+export const preserveSublimationCardExtensions = (
+  source: Record<string, unknown>,
+  output: Record<string, unknown>,
+  target: SublimationCharacterTemplate,
+  sourceTemplate: SublimationSourceTemplate = inferSublimationSourceTemplate(source),
+): Record<string, unknown> => {
+  const sanitizedSource = stripSublimationAuthority(source);
+  const result = stripSublimationAuthority(output);
+  const extensions = getUserExtensions(sanitizedSource, getSublimationFieldMeta(sourceTemplate));
+  mergeUserExtensions(result, extensions, getSublimationFieldMeta(target));
+  copyKnownMetadata(sanitizedSource, result);
+  if (sanitizedSource.adjudicationEvents !== undefined) {
+    result.adjudicationEvents = cloneJson(sanitizedSource.adjudicationEvents);
+  }
+  return result;
 };
 
 export type ArenaHistoryRetentionStrategy = 'keep-all' | 'keep-sublimation-only' | 'reset-all';
@@ -438,6 +777,16 @@ const canonicalizeEntryIds = (
   return { entries: canonical, maxId: currentMax };
 };
 
+export const assertSublimationHistoryRetentionSupported = (sourceArenaHistory: unknown, strategy: unknown): void => {
+  const history = isObject(sourceArenaHistory) ? sourceArenaHistory : {};
+  if (normalizeArenaHistoryRetentionStrategy(strategy) !== 'reset-all' && (
+    (sourceArenaHistory != null && !isObject(sourceArenaHistory))
+    || (history.attributes !== undefined && !isObject(history.attributes))
+    || (history.entries !== undefined && !Array.isArray(history.entries))
+    || (Array.isArray(history.entries) && history.entries.some((entry) => !isObject(entry)))
+  )) throw new Error('历战记录包含暂不支持的旧格式，请保留原卡并先检查历史，或明确选择重置历战记录。');
+};
+
 export const applySublimationArenaHistoryStrategy = (input: {
   sourceArenaHistory: unknown;
   strategy: unknown;
@@ -451,6 +800,7 @@ export const applySublimationArenaHistoryStrategy = (input: {
     ? history.entries.filter(isObject)
     : [];
   const strategy = normalizeArenaHistoryRetentionStrategy(input.strategy);
+  assertSublimationHistoryRetentionSupported(input.sourceArenaHistory, strategy);
   const retained = strategy === 'keep-all'
     ? cloneJson(sourceEntries)
     : strategy === 'keep-sublimation-only'
@@ -469,6 +819,7 @@ export const applySublimationArenaHistoryStrategy = (input: {
       last_sublimation_at: input.nowISO,
     }
     : {
+      ...cloneJson(attributes),
       world_line_id: typeof attributes.world_line_id === 'string' && attributes.world_line_id
         ? attributes.world_line_id
         : createWorldLineId(),
@@ -482,9 +833,18 @@ export const applySublimationArenaHistoryStrategy = (input: {
       last_sublimation_at: input.nowISO,
     };
   return {
+    ...(strategy === 'reset-all' ? {} : cloneJson(history)),
     attributes: nextAttributes,
     entries: [...canonical.entries, { ...newEntry, id: canonical.maxId + 1 }],
   };
+};
+
+/** Opaque legacy state must remain untouched unless its writable shape is understood. */
+export const assertSublimationCurrentStateWriteSupported = (value: unknown): void => {
+  if (value == null) return;
+  if (!isObject(value) || (value.fields !== undefined && !Array.isArray(value.fields))) {
+    throw new Error('当前状态包含暂不支持的旧格式，请关闭当前状态写入以完整保留原数据，或先检查该字段。');
+  }
 };
 
 export type BuildFinalSublimationDataInput = {
@@ -492,6 +852,7 @@ export type BuildFinalSublimationDataInput = {
   baseOutputData: Record<string, unknown>;
   updatedDataFromAI: Record<string, unknown> | null | undefined;
   targetTemplate: SublimationCharacterTemplate;
+  sourceTemplate?: SublimationSourceTemplate;
   allowReshapeNames: boolean;
   writeArenaHistory: boolean;
   writeCurrentState: boolean;
@@ -523,8 +884,16 @@ const safeDeepMerge = (
 export const buildFinalSublimationData = (
   input: BuildFinalSublimationDataInput,
 ): Record<string, unknown> => {
+  if (input.writeCurrentState) {
+    assertSublimationCurrentStateWriteSupported(input.originalCharacterData.current_state);
+  }
   const nowISO = input.nowISO ?? new Date().toISOString();
-  const result = safeDeepMerge(cloneJson(input.baseOutputData ?? {}), input.updatedDataFromAI ?? {});
+  const result = preserveSublimationCardExtensions(
+    input.originalCharacterData,
+    safeDeepMerge(cloneJson(input.baseOutputData ?? {}), input.updatedDataFromAI ?? {}),
+    input.targetTemplate,
+    input.sourceTemplate,
+  );
   result.templateId = input.targetTemplate === 'magical-girl'
     ? MAGICAL_GIRL_TEMPLATE_ID
     : input.targetTemplate === 'canshou'
@@ -567,10 +936,19 @@ export const buildFinalSublimationData = (
 
   if (input.writeCurrentState) {
     if (result.current_state) {
-      const state = isObject(result.current_state) ? result.current_state : {};
+      const state = stripSublimationAuthority(isObject(result.current_state) ? result.current_state : {});
       const originalState = isObject(input.originalCharacterData.current_state)
         ? input.originalCharacterData.current_state
         : {};
+      const stateMeta: Record<string, FieldMeta> = {
+        summary: { type: 'string' }, fields: { type: 'array' }, updated_at: { type: 'string' },
+      };
+      mergeUserExtensions(
+        state,
+        getUserExtensions(stripSublimationAuthority(originalState), stateMeta, false),
+        stateMeta,
+        'current_state',
+      );
       state.fields = Array.isArray(originalState.fields)
         ? cloneJson(originalState.fields)
         : Array.isArray(state.fields)

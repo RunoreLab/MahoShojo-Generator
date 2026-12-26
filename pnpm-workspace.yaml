@@ -1,24 +1,41 @@
 packages:
   - apps/*
   - packages/*
+# Keep string .max() in UTF-16 units across JS and Rust, including compiled schemas.
+# Do not relax minimum lengths (e.g. authentication). Recheck when upgrading Zod.
+patchedDependencies:
+  zod@4.6.7: patches/zod@4.6.7.patch
+  # Rebase Windows pnpm junctions to the patched Worker output until upstream handles them.
+  '@opennextjs/aws@4.3.1': patches/opennextjs-aws@4.3.1.patch
 overrides:
-  # GHSA-3jxr-9vmj-r5cp: stay inside parent semver ranges.
-  brace-expansion@1: 1.1.18
-  # GHSA-rgw5-rvv9-x895: follow-up fix for the 2.x line.
-  brace-expansion@2: 2.1.4
-  # GHSA-rgw5-rvv9-x895: follow-up fix for the 5.x line.
-  brace-expansion@5: 5.0.9
-  # GHSA-m7jm-9gc2-mpf2: keep transitive AWS clients on the patched 4.x line.
-  fast-xml-parser@4: 4.5.5
-  # Patch-level transitive fixes within the parents' supported major lines.
+  # Align Next's lint preset with the workspace parser (minimatch 11 security fixes).
+  'eslint-config-next@16>typescript-eslint': 8.77.0
+  # GHSA-w3gc-668g-rf8f and GHSA-37g9-w4hg-h9qr (Windows tooling and WebSockets).
+  cross-spawn@7: 7.1.2
+  ws@8: 8.23.4
+  # Keep the Markdown renderer and shared KaTeX stylesheet on the same patched version.
+  'rehype-katex@7>katex': 0.19.2
+  'micromark-extension-math@3>katex': 0.19.2
+  js-yaml@4: 4.3.3
+  # GHSA-973r-whhp-p5hg and GHSA-vm57-h55q-qjh2 in the TanStack router serialization chain.
+  seroval@1: 1.9.9
+  qs@6: 6.17.2
+  terser@5: 5.51.4
+  fast-xml-parser@5: 5.12.2
+  # GHSA-q2hr-2g5m-vwhr: stay inside parent major versions.
+  brace-expansion@1: 1.1.22
+  # GHSA-q2hr-2g5m-vwhr: keep 5.x consumers on the patched line.
+  brace-expansion@5: 5.1.6
+  # Keep transitive fixes within the parents' supported major lines.
   # GHSA-4x5r-pxfx-6jf8: remain on Babel 7 while taking the arbitrary file read fix.
-  '@babel/core@7': 7.29.7
-  # GHSA-f88m-g3jw-g9cj: Next 15.5.24 explicitly supports the patched sharp 0.35 line.
-  'next@15.5.24>sharp': 0.35.4
-  body-parser@2: 2.3.0
-  path-to-regexp@8: 8.4.0
-  postcss@8: 8.5.23
-  vite@8: 8.0.16
+  '@babel/core@7': 7.29.21
+  # Keep Express tooling on same-major patches for GHSA-27r3-jxmh-p828 and GHSA-jqcg-44mw-7w3h.
+  body-parser@2: 2.4.0
+  proxy-addr@2: 2.0.8
+  path-to-regexp@8: 8.4.2
+  # GHSA-68fv-2mgg-jv7q: Next and CSS tooling already allow 1.x.
+  source-map-js@1: 1.3.0
+  vite@8: 8.4.6
 allowBuilds:
   better-sqlite3: true
   esbuild: true
@@ -26,6 +43,21 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
   workerd: true
-peerDependencyRules:
-  allowedVersions:
-    next: 15.5.24
+# Link only the reviewed skills from these exact releases. Reassess them on upgrade.
+permissions:
+  '@tanstack/react-router@1.172.1':
+    skills: [react-router]
+  '@zumer/snapdom@3.11.1':
+    skills: [snapdom]
+  ai@7.1.20:
+    skills: [ai-sdk]
+  dotenv@17.4.2:
+    skills: false
+skills:
+  dirs:
+    - .agents/skills
+minimumReleaseAgeExclude:
+  - katex@0.19.2
+  - seroval@1.9.9
+  - '@tanstack/query-core@5.108.10'
+  - '@tanstack/react-query@5.108.10'

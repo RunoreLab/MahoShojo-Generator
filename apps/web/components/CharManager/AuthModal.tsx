@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { KeyRound } from 'lucide-react';
+import { loginWithPasskeyAndSyncAuthState } from '@/lib/auth-client-store';
+import { supportsPasskeys, usePasskeysEnabled } from '@/lib/auth/passkey-client';
 import { quickCheck } from '@/lib/sensitive-word-filter';
 import {
   PASSWORD_MIN_LENGTH,
@@ -21,6 +24,12 @@ interface AuthModalProps {
   ) => Promise<{ requiresTurnstile?: boolean } | void>;
   onRegister: (username: string, email: string, turnstileToken: string, password: string) => Promise<void>;
   authMessage: { type: 'error' | 'success'; text: string } | null;
+  onPasskeySuccess?: () => void;
+  /**
+   * 隐藏「旧密钥登录」选项，用于必须建立 Better Auth 会话的入口。
+   * 密码和通行密钥都可以建立正式会话。
+   */
+  passwordLoginOnly?: boolean;
 }
 
 type LoginMethod = 'password' | 'legacy';
@@ -53,9 +62,12 @@ export default function AuthModal({
   onLogin,
   onRegister,
   authMessage,
+  onPasskeySuccess,
+  passwordLoginOnly = false,
 }: AuthModalProps) {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [loginMethod, setLoginMethod] = useState<LoginMethod>('password');
+  const effectiveLoginMethod: LoginMethod = passwordLoginOnly ? 'password' : loginMethod;
   const [authForm, setAuthForm] = useState<AuthFormState>(EMPTY_FORM);
   const [turnstileToken, setTurnstileToken] = useState<string>('');
   const [loginRequiresTurnstile, setLoginRequiresTurnstile] = useState(false);
@@ -63,6 +75,10 @@ export default function AuthModal({
   const [identifierError, setIdentifierError] = useState<string>('');
   const [passwordError, setPasswordError] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [passkeyPending, setPasskeyPending] = useState(false);
+  const [passkeyError, setPasskeyError] = useState('');
+  const passkeyAttempt = useRef<AbortController | null>(null);
+  const passkeysEnabled = usePasskeysEnabled(isOpen && authMode === 'login' && supportsPasskeys());
   const turnstileRef = useRef<TurnstileRef>(null);
 
   const passwordStrength = evaluatePasswordStrength(authForm.password);
@@ -84,7 +100,10 @@ export default function AuthModal({
       setIdentifierError('');
       setPasswordError('');
       setIsSubmitting(false);
+      setPasskeyPending(false);
+      setPasskeyError('');
     }
+    return () => passkeyAttempt.current?.abort();
   }, [isOpen]);
 
   const validateEmail = (email: string) => {
@@ -174,6 +193,8 @@ export default function AuthModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (passkeyAttempt.current) return;
+    setPasskeyError('');
     const requiresTurnstile = authMode === 'register' || loginRequiresTurnstile;
     if (requiresTurnstile && !turnstileToken) return;
 
@@ -201,7 +222,7 @@ export default function AuthModal({
         return;
       }
 
-      if (loginMethod === 'password') {
+      if (effectiveLoginMethod === 'password') {
         const result = await onLogin(authForm.identifier.trim(), authForm.password, turnstileToken, 'password');
         if (result?.requiresTurnstile) setLoginRequiresTurnstile(true);
         return;
@@ -222,6 +243,7 @@ export default function AuthModal({
     setUsernameError('');
     setIdentifierError('');
     setPasswordError('');
+    setPasskeyError('');
     resetCaptcha();
   };
 
@@ -230,15 +252,42 @@ export default function AuthModal({
     setLoginRequiresTurnstile(false);
     setIdentifierError('');
     setPasswordError('');
+    setPasskeyError('');
     resetCaptcha();
+  };
+
+  const handlePasskey = async () => {
+    if (passkeyAttempt.current || isSubmitting) return;
+    const attempt = new AbortController();
+    passkeyAttempt.current = attempt;
+    setPasskeyPending(true);
+    setPasskeyError('');
+    try {
+      const result = await loginWithPasskeyAndSyncAuthState(attempt.signal);
+      if (result.success) {
+        onClose();
+        onPasskeySuccess?.();
+      } else if (!attempt.signal.aborted) {
+        setPasskeyError(result.error || '通行密钥登录失败。');
+      }
+    } catch (error) {
+      if (!attempt.signal.aborted) {
+        setPasskeyError(error instanceof Error ? error.message : '通行密钥登录失败。');
+      }
+    } finally {
+      if (passkeyAttempt.current === attempt) {
+        passkeyAttempt.current = null;
+        setPasskeyPending(false);
+      }
+    }
   };
 
   const shouldShowTurnstile = authMode === 'register' || loginRequiresTurnstile;
   const canSubmit =
     (!shouldShowTurnstile || Boolean(turnstileToken)) &&
-    !isSubmitting &&
+    !isSubmitting && !passkeyPending &&
     !(authMode === 'register' && (!authForm.password || Boolean(usernameError) || Boolean(identifierError) || Boolean(passwordError))) &&
-    !(authMode === 'login' && loginMethod === 'password' && !authForm.identifier.trim());
+    !(authMode === 'login' && effectiveLoginMethod === 'password' && !authForm.identifier.trim());
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
@@ -253,10 +302,10 @@ export default function AuthModal({
         <h2 className="mb-4 pr-8 text-xl font-bold">{authMode === 'login' ? '登录' : '注册'}</h2>
 
         <div className="mb-3 rounded border border-yellow-200 bg-yellow-50 p-2 text-xs text-yellow-800">
-          <span className="font-medium">迁移提示：</span> 新注册账号已强制使用密码登录，旧版密钥登录将逐步下线。
+          <span className="font-medium">迁移提示：</span> 新账号注册时需要设置密码，旧版密钥登录将逐步下线。
         </div>
 
-        {authMessage ? (
+        {authMessage && !passkeyPending && !passkeyError ? (
           <div
             className={`mb-4 rounded-md p-3 text-sm ${
               authMessage.type === 'error' ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'
@@ -266,11 +315,27 @@ export default function AuthModal({
           </div>
         ) : null}
 
+        {passkeysEnabled ? (
+          <div className="mb-4">
+            <button
+              type="button"
+              className="flex min-h-10 w-full items-center justify-center gap-2 rounded-md border border-(--app-border-strong) bg-(--app-surface) px-3 py-2 text-sm font-medium text-(--app-text) focus-visible:outline-2 focus-visible:outline-(--app-accent-strong) disabled:opacity-50"
+              onClick={() => void handlePasskey()}
+              disabled={isSubmitting || passkeyPending}
+            >
+              <KeyRound size={16} aria-hidden="true" />
+              {passkeyPending ? '正在验证通行密钥…' : '使用通行密钥登录'}
+            </button>
+            {passkeyError ? <p role="alert" className="mt-2 text-sm text-(--app-text)">{passkeyError}</p> : null}
+          </div>
+        ) : null}
+
         <form onSubmit={handleSubmit} className="space-y-4">
-          {authMode === 'login' ? (
+          {authMode === 'login' && !passwordLoginOnly ? (
             <div className="grid grid-cols-2 gap-2 rounded-md bg-gray-100 p-1">
               <button
                 type="button"
+                disabled={passkeyPending}
                 onClick={() => switchLoginMethod('password')}
                 className={`rounded px-2 py-2 text-sm font-medium ${
                   loginMethod === 'password' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
@@ -280,6 +345,7 @@ export default function AuthModal({
               </button>
               <button
                 type="button"
+                disabled={passkeyPending}
                 onClick={() => switchLoginMethod('legacy')}
                 className={`rounded px-2 py-2 text-sm font-medium ${
                   loginMethod === 'legacy' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
@@ -290,7 +356,7 @@ export default function AuthModal({
             </div>
           ) : null}
 
-          {authMode === 'register' || loginMethod === 'legacy' ? (
+          {authMode === 'register' || effectiveLoginMethod === 'legacy' ? (
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">用户名</label>
               <input
@@ -307,13 +373,13 @@ export default function AuthModal({
                 }}
                 className={`input-field ${usernameError ? 'border-red-300 focus:border-red-500' : ''}`}
                 placeholder="请输入用户名"
-                required={authMode === 'register' || loginMethod === 'legacy'}
+                required={authMode === 'register' || effectiveLoginMethod === 'legacy'}
               />
               {usernameError ? <p className="mt-1 text-sm text-red-600">{usernameError}</p> : null}
             </div>
           ) : null}
 
-          {authMode === 'register' || loginMethod === 'password' ? (
+          {authMode === 'register' || effectiveLoginMethod === 'password' ? (
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">
                 {authMode === 'register' ? '邮箱地址' : '登录标识（邮箱 / 用户名 / ID）'}
@@ -338,7 +404,7 @@ export default function AuthModal({
             </div>
           ) : null}
 
-          {authMode === 'register' || loginMethod === 'password' ? (
+          {authMode === 'register' || effectiveLoginMethod === 'password' ? (
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">密码</label>
               <input
@@ -399,7 +465,7 @@ export default function AuthModal({
             </div>
           ) : null}
 
-          {authMode === 'login' && loginMethod === 'legacy' ? (
+          {authMode === 'login' && effectiveLoginMethod === 'legacy' ? (
             <div>
               <label className="mb-1 block text-sm font-medium text-gray-700">登录密钥</label>
               <input
@@ -431,13 +497,13 @@ export default function AuthModal({
 
         <div className="mt-2 text-center text-sm text-gray-600">
           {authMode === 'login' ? '还没有账号？' : '已有账号？'}
-          <button onClick={switchMode} className="ml-1 font-medium text-purple-600 hover:text-purple-700">
+          <button onClick={switchMode} disabled={passkeyPending} className="ml-1 font-medium text-purple-600 hover:text-purple-700">
             {authMode === 'login' ? '去注册' : '去登录'}
           </button>
         </div>
         <div className="mt-2 text-center text-sm text-gray-600">
           <Link href="/password-recovery" className="font-medium text-purple-600 hover:text-purple-700">
-            找回密钥
+            通过邮箱找回账号
           </Link>
         </div>
       </div>

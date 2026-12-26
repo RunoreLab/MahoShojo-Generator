@@ -1,3 +1,8 @@
+import { resolveMagicTeaPartyBranchSummary } from '@mahoshojo/domain/magic-tea-party/branch-summary';
+export { resolveMagicTeaPartyBranchSummary } from '@mahoshojo/domain/magic-tea-party/branch-summary';
+import { compareMagicTeaPartySessions, isMagicTeaPartyPinned as isPinnedSession, getMagicTeaPartyPinnedAt as getPinnedAt, getMagicTeaPartyPinnedOrder as getPinnedOrder } from '@mahoshojo/domain/magic-tea-party/organization';
+import { resolveMagicTeaPartyPlayerIdentity } from '@mahoshojo/domain/magic-tea-party/player-identity';
+import { sameMagicTeaPartyRoleSource } from '@mahoshojo/domain/magic-tea-party/role-editor';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, Dispatch, SetStateAction } from 'react';
 
@@ -15,20 +20,25 @@ import {
   DEFAULT_MAGIC_TEA_PARTY_PREFERENCES,
   patchMagicTeaPartyPreferences,
   readMagicTeaPartyPreferences,
+  resolveMagicTeaPartyUserDisplayName,
 } from '@/lib/magic-tea-party/preferences';
-import { getMagicTeaPartyPreset, type MagicTeaPartyPresetId } from '@/lib/magic-tea-party/presets';
+import { getMagicTeaPartyPreset, projectMagicTeaPartyPreset, type MagicTeaPartyPresetId } from '@mahoshojo/ai-core/magic-tea-party';
 import {
   buildMagicTeaPartyRoleCardFromTavern,
   isTavernCardPayload,
   normalizeTavernCardPayload,
 } from '@/lib/magic-tea-party/tavern-import';
 import {
+  compareAndReplaceMagicTeaPartyRole,
   deleteMagicTeaPartySession,
   getMagicTeaPartySession,
   listMagicTeaPartyMessages,
   listMagicTeaPartySessions,
   putMagicTeaPartyMessage,
   putMagicTeaPartySession,
+  putMagicTeaPartySessionPreservingRoles,
+  type MagicTeaPartySessionWriteOptions,
+  setMagicTeaPartyAutoSummaryEnabled,
   putMagicTeaPartyTachieAsset,
   putMagicTeaPartyTachieBlob,
 } from '@/lib/magic-tea-party/storage';
@@ -74,32 +84,7 @@ const writeLocalStorageString = (key: string, value: string): void => {
   }
 };
 
-const isPinnedSession = (session: MagicTeaPartySession): boolean =>
-  typeof session.pinnedAt === 'number' && Number.isFinite(session.pinnedAt) && session.pinnedAt > 0;
-
-const getPinnedOrder = (session: MagicTeaPartySession): number =>
-  typeof session.pinnedOrder === 'number' && Number.isFinite(session.pinnedOrder) ? session.pinnedOrder : 0;
-
-const getPinnedAt = (session: MagicTeaPartySession): number =>
-  typeof session.pinnedAt === 'number' && Number.isFinite(session.pinnedAt) ? session.pinnedAt : 0;
-
-const sortSessionsByUpdatedAtDesc = (items: MagicTeaPartySession[]): MagicTeaPartySession[] => {
-  return [...items].sort((a, b) => {
-    const pinnedA = isPinnedSession(a);
-    const pinnedB = isPinnedSession(b);
-    if (pinnedA && !pinnedB) return -1;
-    if (!pinnedA && pinnedB) return 1;
-    if (pinnedA && pinnedB) {
-      const orderA = getPinnedOrder(a);
-      const orderB = getPinnedOrder(b);
-      if (orderA !== orderB) return orderB - orderA;
-      const pinAtA = getPinnedAt(a);
-      const pinAtB = getPinnedAt(b);
-      if (pinAtA !== pinAtB) return pinAtB - pinAtA;
-    }
-    return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-  });
-};
+const sortSessionsByUpdatedAtDesc = (items: MagicTeaPartySession[]): MagicTeaPartySession[] => [...items].sort(compareMagicTeaPartySessions);
 
 const stripMetaKeys = (payload: Record<string, unknown>): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
@@ -242,7 +227,8 @@ export type UseMagicTeaPartySessionsResult = {
   setMessages: Dispatch<SetStateAction<MagicTeaPartyMessage[]>>;
   preferences: MagicTeaPartyPreferences;
   applyPreferencePatch: (patch: Partial<MagicTeaPartyPreferences>) => void;
-  persistSession: (session: MagicTeaPartySession) => Promise<void>;
+  persistSession: (session: MagicTeaPartySession, options?: MagicTeaPartySessionWriteOptions) => Promise<void>;
+  acceptCommittedSummary: (session: MagicTeaPartySession) => void;
   createSession: (presetId?: MagicTeaPartyPresetId | null) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
   bulkDeleteSessions: (sessionIds: string[]) => Promise<void>;
@@ -251,6 +237,7 @@ export type UseMagicTeaPartySessionsResult = {
   handleSessionImported: (sessionId: string) => Promise<void>;
   applyPreset: (presetId: MagicTeaPartyPresetId) => void;
   updateActiveSessionSettings: (patch: Partial<MagicTeaPartySession['settings']>) => Promise<void>;
+  saveActiveSessionRole: (source: MagicTeaPartyRole, next: MagicTeaPartyRole) => Promise<boolean>;
   updateActiveSessionRoles: (roles: MagicTeaPartyRole[]) => Promise<void>;
   updateActiveSessionScenarios: (scenario: MagicTeaPartyScenario | undefined, aux: MagicTeaPartyScenario[]) => Promise<void>;
   onToggleRoleCard: (payload: any, nextSelected: boolean) => Promise<void>;
@@ -282,6 +269,8 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
   const [preferences, setPreferences] = useState(() => DEFAULT_MAGIC_TEA_PARTY_PREFERENCES);
   const activeSessionLoadRevisionRef = useRef(0);
   const activeSessionIdRef = useRef(activeSessionId);
+  const roleSaveAlive = useRef(false);
+  useEffect(() => { roleSaveAlive.current = true; return () => { roleSaveAlive.current = false; }; }, []);
   activeSessionIdRef.current = activeSessionId;
 
   useEffect(() => {
@@ -299,6 +288,51 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
       return next;
     });
   }, [username]);
+
+  const sessionWrites = useRef(new Map<string, Promise<void>>());
+  // Serialize transaction receipts and their UI adoption, not input editing. A delayed old
+  // receipt must be adopted before a later role write can commit in this page owner.
+  const enqueueSessionWrite = useCallback(<T,>(session: MagicTeaPartySession, work: () => Promise<T>): Promise<T> => {
+    const key = JSON.stringify([session.id, session.createdAt]);
+    const result = (sessionWrites.current.get(key) ?? Promise.resolve()).then(work);
+    const tail = result.then(() => undefined, () => undefined);
+    sessionWrites.current.set(key, tail);
+    void tail.then(() => { if (sessionWrites.current.get(key) === tail) sessionWrites.current.delete(key); });
+    return result;
+  }, []);
+
+  const persistSession = useCallback(async (next: MagicTeaPartySession, options?: MagicTeaPartySessionWriteOptions) => {
+    const loadRevision = activeSessionLoadRevisionRef.current;
+    const isCurrent = () => roleSaveAlive.current && loadRevision === activeSessionLoadRevisionRef.current
+      && isMagicTeaPartySessionCurrent(activeSessionIdRef.current, next.id);
+    const withPlayerSelection = (target: MagicTeaPartySession, source: MagicTeaPartySession) => {
+      const projected = { ...target };
+      if (Object.prototype.hasOwnProperty.call(source, 'playerRoleId')) projected.playerRoleId = source.playerRoleId;
+      else delete projected.playerRoleId;
+      return projected;
+    };
+    // Keep controlled text inputs responsive. Roles and player selection require a completed transaction.
+    if (!options?.preserveSummary) {
+      if (isCurrent()) setActiveSession(current => current?.id === next.id && current.createdAt === next.createdAt ? withPlayerSelection({ ...next, roles: current.roles }, current) : current);
+      setSessions(current => sortSessionsByUpdatedAtDesc(current.map(item => item.id === next.id && item.createdAt === next.createdAt
+        ? withPlayerSelection({ ...next, roles: item.roles }, item) : item)));
+    }
+    return enqueueSessionWrite(next, async () => {
+      const committed = await putMagicTeaPartySessionPreservingRoles(next, options);
+      const merge = (current: MagicTeaPartySession) => {
+        if (current.id !== committed.id || current.createdAt !== committed.createdAt) return current;
+        // IndexedDB clones records. Reuse unchanged roles so unrelated input saves do not
+        // reset host-only editors that are observing a selected role.
+        const stableRoles = committed.roles.map(role => current.roles.find(item => sameMagicTeaPartyRoleSource(item, role)) ?? role);
+        const roles = stableRoles.length === current.roles.length && stableRoles.every((role, index) => role === current.roles[index])
+          ? current.roles : stableRoles;
+        return options?.preserveSummary ? { ...committed, roles }
+          : withPlayerSelection({ ...current, roles, updatedAt: Math.max(current.updatedAt, committed.updatedAt) }, committed);
+      };
+      if (isCurrent()) setActiveSession(current => current ? merge(current) : current);
+      setSessions(current => sortSessionsByUpdatedAtDesc(current.map(merge)));
+    });
+  }, [enqueueSessionWrite]);
 
   const refreshSessions = useCallback(async (): Promise<MagicTeaPartySession[]> => {
     const limit = Math.max(50, preferences.maxSessions);
@@ -423,17 +457,13 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
             },
             updatedAt: Date.now(),
           };
-          await putMagicTeaPartySession(updatedSession);
-          if (
-            loadRevision !== activeSessionLoadRevisionRef.current
-            || !isMagicTeaPartySessionCurrent(activeSessionIdRef.current, sessionId)
-          ) return;
-          setActiveSession(updatedSession);
-          setSessions((prev) => sortSessionsByUpdatedAtDesc([updatedSession, ...prev.filter((item) => item.id !== updatedSession.id)]));
+          if (loadRevision !== activeSessionLoadRevisionRef.current
+            || !isMagicTeaPartySessionCurrent(activeSessionIdRef.current, sessionId)) return;
+          await persistSession(updatedSession);
         }
       }
     }
-  }, []);
+  }, [persistSession]);
 
   useEffect(() => {
     let canceled = false;
@@ -473,20 +503,21 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
     });
   }, [activeSessionId, onGlobalError, refreshActiveSession]);
 
-  const persistSession = useCallback(async (next: MagicTeaPartySession) => {
-    // 先同步更新 React 状态，避免受控输入在异步落盘后重放 value 导致光标跳到末尾。
-    if (isMagicTeaPartySessionCurrent(activeSessionIdRef.current, next.id)) {
-      setActiveSession(next);
+  const acceptCommittedSummary = useCallback((committed: MagicTeaPartySession) => {
+    const merge = (current: MagicTeaPartySession): MagicTeaPartySession => ({ ...current,
+      summary: committed.summary, summarySections: committed.summarySections, summaryMeta: committed.summaryMeta,
+      autoSummaryState: committed.autoSummaryState, updatedAt: Math.max(current.updatedAt, committed.updatedAt) });
+    if (isMagicTeaPartySessionCurrent(activeSessionIdRef.current, committed.id)) {
+      setActiveSession(current => current?.id === committed.id ? merge(current) : current);
     }
-    setSessions((prev) => sortSessionsByUpdatedAtDesc([next, ...prev.filter((item) => item.id !== next.id)]));
-    await putMagicTeaPartySession(next);
+    setSessions(current => sortSessionsByUpdatedAtDesc(current.map(item => item.id === committed.id ? merge(item) : item)));
   }, []);
 
   const createSession = useCallback(
     async (presetId?: MagicTeaPartyPresetId | null) => {
       const now = Date.now();
       const id = randomUUID();
-      const preset = getMagicTeaPartyPreset(presetId ?? preferences.lastPresetId);
+      const preset = getMagicTeaPartyPreset(presetId === undefined ? preferences.lastPresetId : presetId);
 
       const baseSettings = {
         providerId: userProviderConfig?.providerId || 'unknown',
@@ -500,6 +531,7 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
         choiceCount: preferences.choiceCount,
         userDisplayName: preferences.userDisplayName,
         enableSummary: preferences.enableSummary,
+        autoSummaryEnabled: false,
         readArenaHistory: preferences.readArenaHistory,
         readArenaHistoryLimit: preferences.readArenaHistoryLimit,
         isArenaHistoryUnlimited: preferences.isArenaHistoryUnlimited,
@@ -508,40 +540,18 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
         writeCurrentState: preferences.writeCurrentState,
       } satisfies MagicTeaPartySession['settings'];
 
-      const session: MagicTeaPartySession = {
+      const base: MagicTeaPartySession = {
         id,
         title: '新会话',
         createdAt: now,
         updatedAt: now,
         roles: [],
-        scenario: preset
-          ? {
-              id: 'preset-scenario',
-              title: preset.defaultScenario.title,
-              presetId: preset.id,
-              source: 'preset',
-              card: {
-                title: preset.defaultScenario.title,
-                content: preset.defaultScenario.content,
-                templateId: '通用情景卡（Markdown）',
-              },
-            }
-          : undefined,
         auxScenarios: [],
         playerRoleId: null,
-        settings: {
-          ...baseSettings,
-          ...(preset
-            ? {
-                presetId: preset.id,
-                worldbookPresetId: preset.worldbookPresetId,
-                outputFormat: preset.defaultSettings.outputFormat,
-                enableChoices: preset.defaultSettings.enableChoices,
-                choiceCount: preset.defaultSettings.choiceCount,
-              }
-            : {}),
-        },
+        settings: baseSettings,
       };
+      const projection = preset ? projectMagicTeaPartyPreset(base, preset.id) : null;
+      const session: MagicTeaPartySession = projection ? { ...base, ...projection.patch } : base;
 
       await putMagicTeaPartySession(session);
       setSessions((prev) => sortSessionsByUpdatedAtDesc([session, ...prev]));
@@ -614,18 +624,9 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
         });
       }
       if (nextUpdates.length === 0) return;
-      await Promise.all(nextUpdates.map((session) => putMagicTeaPartySession(session)));
-      setSessions((prev) => {
-        const nextMap = new Map(nextUpdates.map((session) => [session.id, session]));
-        const merged = prev.map((session) => nextMap.get(session.id) ?? session);
-        return sortSessionsByUpdatedAtDesc(merged);
-      });
-      if (activeSession && nextUpdates.some((session) => session.id === activeSession.id)) {
-        const updated = nextUpdates.find((session) => session.id === activeSession.id) ?? activeSession;
-        setActiveSession(updated);
-      }
+      await Promise.all(nextUpdates.map(session => persistSession(session)));
     },
-    [activeSession, sessions]
+    [activeSession, sessions, persistSession]
   );
 
   const reorderPinnedSessions = useCallback(
@@ -649,23 +650,24 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
         });
       });
       if (updates.length === 0) return;
-      await Promise.all(updates.map((session) => putMagicTeaPartySession(session)));
-      setSessions((prev) => {
-        const updateMap = new Map(updates.map((session) => [session.id, session]));
-        const merged = prev.map((session) => updateMap.get(session.id) ?? session);
-        return sortSessionsByUpdatedAtDesc(merged);
-      });
-      if (activeSession && updates.some((session) => session.id === activeSession.id)) {
-        const updated = updates.find((session) => session.id === activeSession.id) ?? activeSession;
-        setActiveSession(updated);
-      }
+      await Promise.all(updates.map(session => persistSession(session)));
     },
-    [activeSession, sessions]
+    [sessions, persistSession]
   );
 
   const updateActiveSessionSettings = useCallback(
     async (patch: Partial<MagicTeaPartySession['settings']>) => {
       if (!activeSession) return;
+      if (Object.keys(patch).length === 1 && typeof patch.autoSummaryEnabled === 'boolean') {
+        const committed = await setMagicTeaPartyAutoSummaryEnabled(activeSession.id, patch.autoSummaryEnabled);
+        if (!committed) return;
+        acceptCommittedSummary(committed);
+        const merge = (session: MagicTeaPartySession): MagicTeaPartySession => ({ ...session,
+          settings: { ...session.settings, autoSummaryEnabled: committed.settings.autoSummaryEnabled } });
+        setActiveSession(current => current?.id === committed.id ? merge(current) : current);
+        setSessions(current => current.map(session => session.id === committed.id ? merge(session) : session));
+        return;
+      }
       const next: MagicTeaPartySession = {
         ...activeSession,
         updatedAt: Date.now(),
@@ -673,14 +675,35 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
       };
       await persistSession(next);
     },
-    [activeSession, persistSession]
+    [activeSession, acceptCommittedSummary, persistSession]
   );
+
+  const roleSaveRevision = activeSessionLoadRevisionRef.current;
+  const saveActiveSessionRole = useCallback(async (source: MagicTeaPartyRole, next: MagicTeaPartyRole): Promise<boolean> => {
+    const session = activeSession;
+    const isCurrent = () => Boolean(roleSaveAlive.current && session && activeSessionIdRef.current === session.id
+      && activeSessionLoadRevisionRef.current === roleSaveRevision);
+    if (!session || !isCurrent()) return false;
+    return enqueueSessionWrite(session, async () => {
+      const committed = await compareAndReplaceMagicTeaPartyRole({ sessionId: session.id, createdAt: session.createdAt, source, next, isCurrent });
+      if (!committed || !isCurrent()) return false;
+      const merge = (current: MagicTeaPartySession): MagicTeaPartySession => {
+        if (current.id !== session.id || current.createdAt !== session.createdAt) return current;
+        const role = current.roles.find(item => item.id === source.id);
+        if (!sameMagicTeaPartyRoleSource(role, source) && !sameMagicTeaPartyRoleSource(role, next)) return current;
+        return { ...current, roles: current.roles.map(item => item.id === source.id ? next : item), updatedAt: Math.max(current.updatedAt, committed.updatedAt) };
+      };
+      setActiveSession(current => current && isCurrent() ? merge(current) : current);
+      setSessions(current => sortSessionsByUpdatedAtDesc(current.map(merge)));
+      return true;
+    });
+  }, [activeSession, roleSaveRevision, enqueueSessionWrite]);
 
   const updateActiveSessionRoles = useCallback(
     async (nextRoles: MagicTeaPartyRole[]) => {
       if (!activeSession) return;
       const next: MagicTeaPartySession = { ...activeSession, roles: nextRoles, updatedAt: Date.now() };
-      await persistSession(next);
+      await persistSession(next, { sourceRoles: activeSession.roles });
     },
     [activeSession, persistSession]
   );
@@ -708,66 +731,14 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
         return;
       }
 
-      const currentPresetId = activeSession.settings.presetId;
-      if (currentPresetId && currentPresetId === preset.id) {
-        const currentScenario = activeSession.scenario;
-        const currentAux = Array.isArray(activeSession.auxScenarios) ? activeSession.auxScenarios : [];
-        const shouldClearScenario =
-          currentScenario?.source === 'preset' ||
-          currentScenario?.presetId === preset.id ||
-          currentScenario?.id === 'preset-scenario';
-        const nextScenario = shouldClearScenario ? undefined : currentScenario;
-        const nextAux = currentAux.filter((item) => item.source !== 'preset' && item.presetId !== preset.id);
-
-        const nextSession: MagicTeaPartySession = {
-          ...activeSession,
-          updatedAt: Date.now(),
-          scenario: nextScenario,
-          auxScenarios: nextAux,
-          settings: {
-            ...activeSession.settings,
-            presetId: undefined,
-            worldbookPresetId: undefined,
-          },
-        };
-
-        void persistSession(nextSession);
-        applyPreferencePatch({ lastPresetId: undefined, lastWorldbookPresetId: undefined });
-        return;
-      }
-
-      void updateActiveSessionSettings({
-        presetId: preset.id,
-        worldbookPresetId: preset.worldbookPresetId,
-        outputFormat: preset.defaultSettings.outputFormat,
-        enableChoices: preset.defaultSettings.enableChoices,
-        choiceCount: preset.defaultSettings.choiceCount,
-      });
-
-      void updateActiveSessionScenarios(
-        {
-          id: 'preset-scenario',
-          title: preset.defaultScenario.title,
-          presetId: preset.id,
-          source: 'preset',
-          card: {
-            title: preset.defaultScenario.title,
-            content: preset.defaultScenario.content,
-            templateId: '通用情景卡（Markdown）',
-          },
-        },
-        []
-      );
-
-      applyPreferencePatch({
-        lastPresetId: preset.id,
-        lastWorldbookPresetId: preset.worldbookPresetId,
-        outputFormat: preset.defaultSettings.outputFormat,
-        enableChoices: preset.defaultSettings.enableChoices,
-        choiceCount: preset.defaultSettings.choiceCount,
-      });
+      const projection = projectMagicTeaPartyPreset(activeSession, preset.id);
+      if (!projection) return;
+      // One write keeps the selected style/worldbook and its scenarios in the same snapshot.
+      void persistSession({ ...activeSession, ...projection.patch, updatedAt: Date.now() })
+        .then(() => applyPreferencePatch(projection.preferencePatch))
+        .catch((error: unknown) => onGlobalError?.(error instanceof Error ? error.message : '应用预设失败'));
     },
-    [activeSession, applyPreferencePatch, createSession, persistSession, updateActiveSessionScenarios, updateActiveSessionSettings]
+    [activeSession, applyPreferencePatch, createSession, persistSession, onGlobalError]
   );
 
   const onToggleRoleCard = useCallback(
@@ -1108,7 +1079,7 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
   const playerOptions = useMemo(() => {
     const roles = activeSession?.roles ?? [];
     return [
-      { value: '', label: `{{user}}（${activeSession?.settings.userDisplayName || preferences.userDisplayName || '旅人'}）` },
+      { value: '', label: `{{user}}（${resolveMagicTeaPartyUserDisplayName(activeSession?.settings.userDisplayName, preferences.userDisplayName)}）` },
       ...roles.map((role) => ({ value: role.id, label: role.name })),
     ];
   }, [activeSession?.roles, activeSession?.settings.userDisplayName, preferences.userDisplayName]);
@@ -1134,9 +1105,10 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
   const updatePlayerRole = useCallback(
     (roleId: string | null) => {
       if (!activeSession) return;
-      void persistSession({ ...activeSession, playerRoleId: roleId, updatedAt: Date.now() });
+      void persistSession({ ...activeSession, playerRoleId: roleId, updatedAt: Date.now() }, { updatePlayerRole: true })
+        .catch(error => onGlobalError?.(error instanceof Error ? error.message : '保存玩家身份失败'));
     },
-    [activeSession, persistSession]
+    [activeSession, persistSession, onGlobalError]
   );
 
   const forkSessionFromMessage = useCallback(
@@ -1182,26 +1154,27 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
       const roundIndex = messages.slice(0, targetIndex + 1).filter((message) => message.role === 'user').length;
       const branchLabel = `从第 ${Math.max(1, roundIndex)} 轮分支`;
 
-      let summary = activeSession.summary;
-      let summaryMeta = activeSession.summaryMeta;
-      let summarySections = activeSession.summarySections;
-      if (summaryMeta?.toMessageId) {
-        const summaryIndex = messages.findIndex((message) => message.id === summaryMeta?.toMessageId);
-        if (summaryIndex >= 0 && targetIndex <= summaryIndex) {
-          summary = undefined;
-          summaryMeta = undefined;
-          summarySections = undefined;
-        }
-      }
+      const { summary, summaryMeta, summarySections } = resolveMagicTeaPartyBranchSummary({
+        session: activeSession, messages, replaceFromIndex: targetIndex, clonedMessageIds: idMap,
+      });
+
+      const userDisplayName = resolveMagicTeaPartyUserDisplayName(activeSession.settings.userDisplayName, preferences.userDisplayName);
+      const { playerRoleId, speakerName } = resolveMagicTeaPartyPlayerIdentity({
+        roles: activeSession.roles, playerRoleId: activeSession.playerRoleId,
+        userDisplayName,
+      });
 
       const nextSession: MagicTeaPartySession = {
         ...activeSession,
+        playerRoleId,
         id: newSessionId,
         createdAt: now,
         updatedAt: now,
         summary,
         summarySections,
         summaryMeta,
+        settings: { ...activeSession.settings, autoSummaryEnabled: false, userDisplayName },
+        autoSummaryState: undefined,
         forkedFrom: { sessionId: activeSession.id, messageId: targetMessage.id, createdAt: now },
         branchLabel,
       };
@@ -1211,12 +1184,6 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
         await Promise.all(fixedMessages.map((message) => putMagicTeaPartyMessage(message)));
       }
 
-      const playerRoleId = activeSession.playerRoleId ?? null;
-      const playerRoleName = playerRoleId
-        ? (activeSession.roles ?? []).find((role) => role.id === playerRoleId)?.name ?? ''
-        : '';
-      const speakerName =
-        playerRoleId ? playerRoleName || playerRoleId : activeSession.settings.userDisplayName || preferences.userDisplayName || '旅人';
 
       const editedMessage: MagicTeaPartyMessage = {
         id: randomUUID(),
@@ -1288,7 +1255,7 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
       }
 
       const now = Date.now();
-      const superseded = parentMessages.slice(parentForkIndex).map((message) => ({
+      const superseded = parentMessages.slice(parentForkIndex).filter((message) => message.meta?.superseded !== true).map((message) => ({
         ...message,
         meta: {
           ...(message.meta ?? {}),
@@ -1336,33 +1303,26 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
         await Promise.all(fixed.map((message) => putMagicTeaPartyMessage(message)));
       }
 
-      let summary = parentSession.summary;
-      let summaryMeta = parentSession.summaryMeta;
-      let summarySections = parentSession.summarySections;
-      if (summaryMeta?.toMessageId) {
-        const summaryIndex = parentMessages.findIndex((message) => message.id === summaryMeta?.toMessageId);
-        if (summaryIndex >= parentForkIndex) {
-          summary = undefined;
-          summaryMeta = undefined;
-          summarySections = undefined;
-        }
-      }
+      const { summary, summaryMeta, summarySections } = resolveMagicTeaPartyBranchSummary({
+        session: parentSession, messages: parentMessages, replaceFromIndex: parentForkIndex,
+      });
 
       const nextParentSession: MagicTeaPartySession = {
         ...parentSession,
         summary,
         summarySections,
         summaryMeta,
+        lastChoices: undefined,
+        autoSummaryState: undefined,
         updatedAt: now,
       };
 
-      await putMagicTeaPartySession(nextParentSession);
-      setSessions((prev) => sortSessionsByUpdatedAtDesc([nextParentSession, ...prev.filter((item) => item.id !== nextParentSession.id)]));
+      await persistSession(nextParentSession);
       setActiveSessionId(parentId);
       writeLocalStorageString(STORAGE_RECENT_SESSION, parentId);
       return parentId;
     },
-    [activeSession, onGlobalError, sessions]
+    [activeSession, onGlobalError, sessions, persistSession]
   );
 
   return {
@@ -1375,6 +1335,7 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
     preferences,
     applyPreferencePatch,
     persistSession,
+    acceptCommittedSummary,
     createSession,
     deleteSession,
     bulkDeleteSessions,
@@ -1383,6 +1344,7 @@ export function useMagicTeaPartySessions(options: UseMagicTeaPartySessionsOption
     handleSessionImported,
     applyPreset,
     updateActiveSessionSettings,
+    saveActiveSessionRole,
     updateActiveSessionRoles,
     updateActiveSessionScenarios,
     onToggleRoleCard,

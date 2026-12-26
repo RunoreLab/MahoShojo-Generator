@@ -1,7 +1,19 @@
 'use client';
 
+import { ResultJsonCopyButton } from '@mahoshojo/ui-web/details-controls';
+
+import { ImagePreviewModal } from '@mahoshojo/ui-web/modal';
+
+import { BackHomeLink } from '@mahoshojo/ui-web/shell';
+import { getQuestionnaireQuestionPresentation } from '@mahoshojo/ui-web/questionnaire';
+import { QuestionnaireResultActions } from '@mahoshojo/ui-web/details-controls';
+
+import { generationActionClassNames, generationSubmitClassName } from '@mahoshojo/ui-web/generation-actions';
+import { useUnsavedPageGuard } from '@mahoshojo/ui-web/client';
+import { assertSupportedQuestionnaireAnswerDraft, questionnaireAnswerDraftFingerprint } from '@/lib/questionnaire-draft-shape';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import MagicalGirlCard from '@/components/MagicalGirlCard';
+import { MAGICAL_GIRL_CARD_GRADIENT } from '@mahoshojo/ui-web/character-card';
 import GeneralCharacterCard from '@/components/GeneralCharacterCard';
 import { useProviderModeCooldown } from '@/lib/cooldown';
 import { quickCheck } from '@/lib/sensitive-word-filter';
@@ -10,39 +22,55 @@ import { generateRandomMagicalGirl } from '@/lib/random-character-generator';
 import SaveToCloudButton from '@/components/SaveToCloudButton';
 import Footer from '@/components/Footer';
 import QuestionNavigator from '@/components/QuestionNavigator';
+import { AnswerReviewList, BulkAnswerTools, isMobileFormFactor, QuestionnaireLanguageSection, QuestionnairePageCard, recommendedSaveModes, SaveJsonButton } from '@mahoshojo/ui-web/details-controls';
+import {
+  buildQuestionnaireAnswerExportText,
+  collectQuestionnaireAnswerExportItems,
+} from '@mahoshojo/domain/questionnaire-answer-export';
 import { useAppRouterAdapter } from '@/lib/app-router-adapter';
+import { DETAILS_PREFERENCES_STORAGE_KEY } from '@/lib/settings/page-preferences';
 import BattleDataModal from '@/components/BattleDataModal';
 import DataCardDetailsModal from '@/components/DataCardDetailsModal';
 import {
-  buildQuestionKey,
   buildQuestionnaireAnswerLookup,
   buildQuestionnaireFlow,
+  collectQuestionnaireFlowAnswerItems,
   collectStoredQuestionnaireAnswerItems,
   compactQuestionnaireAnswerItems,
   formatQuestionnaireAnswers,
+  MAX_QUESTIONNAIRE_IMPORT_BYTES,
   normalizeQuestionnaireDefinition,
-  parseQuestionnaireDataCardPayload,
   normalizeUserAnswers,
   resolveQuestionnaireAnswerTarget,
   resolveQuestionnaireReferences,
   type QuestionnaireAnswerItem,
   type QuestionnaireAnswerMatchTarget,
-  type QuestionnaireDefinition,
   type QuestionnairePresetEntry,
-  type QuestionnaireQuestion,
   type StoredQuestionnaireAnswerItem,
 } from '@/lib/questionnaires';
+import {
+  applyQuestionnaireSelection,
+  buildQuestionnaireContextItems,
+  buildQuestionnaireGenerationRequestBody,
+  buildQuestionnaireSelectionLoreText,
+  createStoredQuestionnaireSelectionNormalizer,
+  ensureQuestionnaireSelectionId,
+  isQuestionnaireGenerationNativeSignatureAllowed,
+  isQuestionnaireSelectionNativeAllowed,
+  pickDefaultQuestionnairePresetEntry,
+  reconcileQuestionnaireSelectionsForSingleMode,
+  remapAnswersToQuestionnaireChange,
+  removeQuestionnaireSelection,
+  resolveQuestionnaireSelectionNativeAllowedFallback,
+  resolveQuestionnaireCardSelection,
+  setQuestionnaireSelectionLore,
+  type QuestionnaireContextItem,
+  type QuestionnaireSelection,
+} from '@mahoshojo/domain/questionnaire-selection';
 import { persistArrestedBackup, type ArrestedBackupDraftItem, type ArrestedBackupTriggerSource } from '@/lib/arrested-backup';
 import AiProviderSelector, { type UserAIProviderConfig } from '@/components/AiProviderSelector';
 import AiReasoningPanel from '@/components/ai/AiReasoningPanel';
-import { parseBulkQuestionnaireAnswers } from '@/lib/questionnaire-bulk-parser';
-import {
-  applyQuestionnaireAnswerImportEntries,
-  extractQuestionnaireAnswersFromCharacterCard,
-  type QuestionnaireAnswerMergeMode,
-} from '@/lib/questionnaire-answer-import';
 import { ErrorMessage } from '@/components/ErrorMessage';
-import { EncyclopediaLinks } from '@/components/encyclopedia/EncyclopediaLinks';
 import { GenerationModeSwitcher, type GenerationMode } from '@/components/shared/GenerationModeSwitcher';
 import { ProviderCooldownNotice } from '@/components/ai/ProviderCooldownNotice';
 import { TokenIndicator } from '@/components/shared/TokenIndicator';
@@ -55,41 +83,30 @@ import { AI_META_REQUEST_HEADER, AI_META_REQUEST_VALUE, readJsonWithAiMeta } fro
 import { formatHttpErrorMessage } from '@/lib/client/httpError';
 import { downloadBlob } from '@/lib/client/blobUrl';
 import { getAnswerLimitInfo, isAnswerOverLimit, QUESTIONNAIRE_NATIVE_MAX_ANSWER_CHARS } from '@/lib/questionnaire-limits';
-import { authStorage } from '@/lib/auth';
+import { exceedsUtf8ByteLimit } from '@/lib/data-card-size';
 import { useGenerationApiIntentLatch } from '@/lib/use-generation-api-intent-latch';
+import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
 import { buildCustomProviderRequestPayload } from '@/lib/ai/custom-provider';
 import { mapDataCardSourceMeta } from '@/lib/data-card-read-mappers';
 import {
   DETAILS_QUESTIONNAIRE_THEME,
   QuestionnaireQuestionPanel,
 } from '@/components/questionnaire/QuestionnaireQuestionPanel';
+import { QuestionnaireSelectionPanel } from '@/components/questionnaire/QuestionnaireSelectionPanel';
 import { QuestionnaireAnswerExportPanel } from '@/components/questionnaire/QuestionnaireAnswerExportPanel';
 import { CharacterPortraitAssetPanel } from '@/components/shared/CharacterPortraitAssetPanel';
 import { CreatorEntryLink } from '@/components/shared/CreatorEntryLink';
+import { DetailsIntroSection } from '@/components/shared/DetailsIntroSection';
+import { DetailsSavePreferencesPanel } from '@/components/shared/DetailsSavePreferencesPanel';
+import { DetailsFieldGuidePanel } from '@/components/shared/DetailsFieldGuidePanel';
 import { STREAM_ABORT_REASON_USER } from '@/lib/stream/abort';
 import type { AIReasoningEnvelope } from '@/types/ai-reasoning';
 import type { CharacterCardPortraitAsset } from '@/types/visual-asset';
 
-type QuestionnaireSelectionSource = 'preset' | 'upload' | 'database';
-
-type QuestionnaireSelection = {
-  source: QuestionnaireSelectionSource;
-  questionnaire: QuestionnaireDefinition;
-  dataCardId?: string;
-  dataCardName?: string;
-  dataCardAuthor?: string;
-  selectionId?: string;
-  useLore?: boolean;
-};
-
-type QuestionnaireContextItem = {
-  key: string;
-  questionnaireId: string;
-  questionnaireScopeId: string;
-  questionnaireTitle: string;
-  indexInQuestionnaire: number;
-  question: QuestionnaireQuestion;
-};
+const normalizeStoredSelection = createStoredQuestionnaireSelectionNormalizer({
+  fallbackKind: 'magical-girl',
+  normalize: (value, fallback) => normalizeQuestionnaireDefinition(value, fallback),
+});
 
 type JsonSaveMode = 'download' | 'text';
 type ImageSaveMode = 'download' | 'modal';
@@ -140,91 +157,13 @@ interface MagicalGirlDetails {
   signature?: string;
   userAnswers?: QuestionnaireAnswerItem[] | string[] | Record<string, string>;
 }
-interface SaveJsonButtonProps {
-  data: MagicalGirlDetails;
-  mode: JsonSaveMode;
-  recommendedMode: JsonSaveMode;
-}
-
-const SaveJsonButton: React.FC<SaveJsonButtonProps> = ({ data, mode, recommendedMode }) => {
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'success' | 'error'>('idle');
-  const jsonPayload = useMemo(() => JSON.stringify(data, null, 2), [data]);
-
-  const downloadJson = () => {
-    const blob = new Blob([jsonPayload], { type: 'application/json' });
-    const sanitizedCodename = data.codename?.replace(/[^a-z0-9\u4e00-\u9fa5]/gi, '_') || 'data';
-    downloadBlob(blob, `魔法少女_${sanitizedCodename}.json`);
-    setCopyStatus('idle');
-  };
-
-  const handleCopy = async () => {
-    try {
-      if (!navigator.clipboard) {
-        throw new Error('clipboard-not-available');
-      }
-      await navigator.clipboard.writeText(jsonPayload);
-      setCopyStatus('success');
-      setTimeout(() => setCopyStatus('idle'), 2000);
-    } catch (err) {
-      console.error('复制 JSON 失败：', err);
-      setCopyStatus('error');
-      setTimeout(() => setCopyStatus('idle'), 2500);
-    }
-  };
-
-  const statusMessage = copyStatus === 'success'
-    ? '✅ JSON 已复制到剪贴板'
-    : copyStatus === 'error'
-      ? '⚠️ 复制失败，请手动长按选择'
-      : recommendedMode === 'text'
-        ? '建议复制后在本地粘贴到新文件中'
-        : '若无法下载，可改用复制模式';
-
-  if (mode === 'download') {
-    return (
-      <div className="flex-1 min-w-[260px] text-left">
-        <p className="text-xs text-gray-500 mb-2 text-center">
-          {recommendedMode === 'download'
-            ? '推荐：直接下载 JSON 文件，适合桌面端或支持下载的浏览器'
-            : '实验功能：部分移动端浏览器也支持直接下载，如失败请切换到复制模式'}
-        </p>
-        <button onClick={downloadJson} className="generate-button w-full">
-          {recommendedMode === 'download' ? '💾 下载设定文件' : '🧪 尝试直接下载 JSON'}
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex-1 min-w-[260px] text-left">
-      <div className="mb-3 rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-800">
-        <p className="font-semibold mb-1">复制模式</p>
-        <p>复制下方全部内容，并将其粘贴到文本文件中保存为 <code className="bg-yellow-100 px-1 rounded">.json</code>。</p>
-        <p className="mt-1">也可粘贴到竞技场的文本输入框继续使用。</p>
-      </div>
-      <div className="flex items-center justify-between mb-2 gap-2">
-        <span className="text-xs text-gray-500">{statusMessage}</span>
-        <button
-          onClick={handleCopy}
-          className="rounded-md border border-indigo-200 bg-white px-3 py-1 text-xs font-medium text-indigo-600 hover:border-indigo-400 hover:text-indigo-700"
-          type="button"
-        >
-          复制 JSON
-        </button>
-      </div>
-      <textarea
-        value={jsonPayload}
-        readOnly
-        className="w-full h-64 p-3 border rounded-lg text-xs font-mono bg-gray-50 text-gray-900"
-        onClick={(e) => (e.target as HTMLTextAreaElement).select()}
-      />
-      <p className="text-xs text-gray-400 mt-2 text-center">点击文本框可全选内容</p>
-    </div>
-  );
-};
+const resolveDetailsJsonFileName = (data: MagicalGirlDetails): string =>
+  `魔法少女_${data.codename?.replace(/[^a-z0-9一-龥]/gi, '_') || 'data'}.json`;
 
 const LOCAL_STORAGE_KEY = 'magicalGirlAnswersDraft'; // 定义本地存储的键
-const DETAILS_PREFERENCE_KEY = 'mahoshojo.details.preferences.v1';
+// 偏好存储键的唯一来源在 `lib/settings/page-preferences`——设置页与本页
+// 读写同一个键，两处声明同一字面量会漂移。
+const DETAILS_PREFERENCE_KEY = DETAILS_PREFERENCES_STORAGE_KEY;
 
 export const DetailsPage: React.FC = () => {
   const generationApiIntentLatch = useGenerationApiIntentLatch();
@@ -242,6 +181,11 @@ export const DetailsPage: React.FC = () => {
   const [pasteQuestionnaireError, setPasteQuestionnaireError] = useState<string | null>(null);
   const [draftRestoreReady, setDraftRestoreReady] = useState(false);
   const draftRestoredRef = useRef(false);
+  const draftStorageBlocked = useRef(false);
+  const unsavedAnswers = useRef(false);
+  const savedAnswersBaseline = useRef(questionnaireAnswerDraftFingerprint({}));
+  const unpersistedResult = useRef(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const previousQuestionTargetsRef = useRef<QuestionnaireAnswerMatchTarget[] | null>(null);
   const previousQuestionTargetSignatureRef = useRef<string | null>(null);
   const currentQuestionKeyRef = useRef<string | null>(null);
@@ -264,6 +208,12 @@ export const DetailsPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [magicalGirlDetails, setMagicalGirlDetails] = useState<MagicalGirlDetails | null>(null);
+  // 仅记录已派发请求的来源；随机结果没有问卷来源，不从下一轮草稿补写。
+  const [resultContext, setResultContext] = useState<{
+    answers: QuestionnaireAnswerItem[];
+    questionTexts: string[];
+  } | null>(null);
+  const generationAttemptRef = useRef<{ dispatched: boolean } | null>(null);
   const [showImageModal, setShowImageModal] = useState(false);
   const [savedImageUrl, setSavedImageUrl] = useState<string | null>(null);
   const [showIntroduction, setShowIntroduction] = useState(true);
@@ -279,8 +229,6 @@ export const DetailsPage: React.FC = () => {
     systemDurationMs: 60000,
     customDurationMs: 3000,
   });
-  const [bulkAnswers, setBulkAnswers] = useState(''); // 用于"一键填充"的textarea
-  const [characterImportMergeMode, setCharacterImportMergeMode] = useState<QuestionnaireAnswerMergeMode>('fill-empty');
   const [showLanguageSection, setShowLanguageSection] = useState(false); // 控制生成语言区域的折叠状态
   const [showBulkFillSection, setShowBulkFillSection] = useState(false); // 控制一键填充区域的折叠状态
   const [isGenerating, setIsGenerating] = useState(false);
@@ -296,14 +244,22 @@ export const DetailsPage: React.FC = () => {
   const [nonStreamReasoning, setNonStreamReasoning] = useState<AIReasoningEnvelope | null>(null);
   const [streamNotice, setStreamNotice] = useState<string | null>(null);
   const streamAbortControllerRef = useRef<AbortController | null>(null);
+  const resultSectionRef = useRef<HTMLDivElement | null>(null);
   const [characterPortraitAsset, setCharacterPortraitAsset] = useState<CharacterCardPortraitAsset | null>(null);
 
   // 多语言支持
   const [languages, setLanguages] = useState<{ code: string; name: string }[]>([]);
   const [selectedLanguage, setSelectedLanguage] = useState('zh-CN');
-  const recommendedImageMode: ImageSaveMode = deviceType === 'mobile' ? 'modal' : 'download';
-  const recommendedJsonMode: JsonSaveMode = deviceType === 'mobile' ? 'text' : 'download';
-  const preferenceButtonClass = (active: boolean) => `flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition ${active ? 'border-indigo-500 bg-indigo-50 text-indigo-700 shadow-sm' : 'border-slate-200 text-slate-600 hover:border-indigo-300 hover:text-indigo-600'}`;
+  const recommendedImageMode: ImageSaveMode = recommendedSaveModes(deviceType === 'mobile').imageSaveMode;
+  const recommendedJsonMode: JsonSaveMode = recommendedSaveModes(deviceType === 'mobile').jsonSaveMode;
+
+  const cancelPendingGeneration = useCallback(() => {
+    if (generationAttemptRef.current && !generationAttemptRef.current.dispatched) {
+      generationAttemptRef.current = null;
+      setSubmitting(false);
+    }
+  }, []);
+
   const clearTransitionTimers = useCallback(() => {
     if (transitionTimerRef.current) {
       clearTimeout(transitionTimerRef.current);
@@ -321,35 +277,15 @@ export const DetailsPage: React.FC = () => {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   }, []);
   const ensureSelectionId = useCallback(
-    (selection: QuestionnaireSelection, used: Set<string>) => {
-      const base = selection.questionnaire.id || 'questionnaire';
-      let nextId = typeof selection.selectionId === 'string' ? selection.selectionId.trim() : '';
-      if (!nextId) {
-        nextId = used.has(base) ? `${base}::${createSelectionSuffix()}` : base;
-      } else if (used.has(nextId)) {
-        nextId = `${base}::${createSelectionSuffix()}`;
-      }
-      used.add(nextId);
-      return { ...selection, selectionId: nextId };
-    },
+    (selection: QuestionnaireSelection, used: Set<string>) =>
+      ensureQuestionnaireSelectionId(selection, used, createSelectionSuffix),
     [createSelectionSuffix]
   );
 
-  const questionnaireItems = useMemo<QuestionnaireContextItem[]>(() => {
-    return selectedQuestionnaires.flatMap((selection) =>
-      selection.questionnaire.questions.map((question, index) => {
-        const questionnaireScopeId = selection.selectionId ?? selection.questionnaire.id;
-        return {
-          key: buildQuestionKey(questionnaireScopeId, question.id, index),
-          questionnaireId: selection.questionnaire.id,
-          questionnaireScopeId,
-          questionnaireTitle: selection.questionnaire.title,
-          indexInQuestionnaire: index,
-          question,
-        };
-      })
-    );
-  }, [selectedQuestionnaires]);
+  const questionnaireItems = useMemo<QuestionnaireContextItem[]>(
+    () => buildQuestionnaireContextItems(selectedQuestionnaires),
+    [selectedQuestionnaires]
+  );
 
   const resolvedQuestionItems = useMemo(
     () => resolveQuestionnaireReferences(questionnaireItems),
@@ -387,6 +323,19 @@ export const DetailsPage: React.FC = () => {
     flow: mergedQuestions,
     indexByKey: mergedQuestionIndexByKey,
   } = useMemo(() => getQuestionnaireFlow(answersByKey), [answersByKey, getQuestionnaireFlow]);
+
+  // 可见流序的目标集：无元数据批量条目按页面展示序号回落（与原 handleBulkFill 同口径）。
+  const mergedQuestionTargets = useMemo<QuestionnaireAnswerMatchTarget[]>(
+    () => mergedQuestions.map((item, index) => ({
+      key: item.key,
+      index,
+      question: item.question.question,
+      questionId: item.question.id,
+      questionnaireId: item.questionnaireId,
+      questionnaireTitle: item.questionnaireTitle,
+    })),
+    [mergedQuestions]
+  );
 
   const answerItems = useMemo<QuestionnaireAnswerItem[]>(() => {
     const items: QuestionnaireAnswerItem[] = [];
@@ -427,28 +376,15 @@ export const DetailsPage: React.FC = () => {
   const overLimitItems = useMemo(() => buildOverLimitItems(answersByKey), [answersByKey, buildOverLimitItems]);
   const hasOverLimitAnswer = overLimitItems.length > 0;
 
-  const isQuestionnaireNativeAllowed = useMemo(() => {
-    if (selectedQuestionnaires.length === 0) return false;
-    return selectedQuestionnaires.every((selection) => {
-      const hasQuestions = selection.questionnaire.questions.length > 0;
-      const hasLore = Boolean(selection.questionnaire.loreMarkdown?.trim());
-      const usesLore = hasLore && selection.useLore !== false;
-      if (!hasQuestions && !usesLore) return true;
-      return selection.questionnaire.nativeAllowed === true;
-    });
-  }, [selectedQuestionnaires]);
+  const isQuestionnaireNativeAllowed = useMemo(
+    () => isQuestionnaireSelectionNativeAllowed(selectedQuestionnaires),
+    [selectedQuestionnaires]
+  );
 
-  const questionnaireLoreText = useMemo(() => {
-    const blocks = selectedQuestionnaires
-      .filter((selection) => selection.useLore !== false)
-      .map((selection) => ({
-        title: selection.questionnaire.title,
-        lore: selection.questionnaire.loreMarkdown?.trim() ?? '',
-      }))
-      .filter((item) => Boolean(item.lore))
-      .map((item) => `【设定来源：${item.title}】\n${item.lore}`);
-    return blocks.length > 0 ? blocks.join('\n\n') : '';
-  }, [selectedQuestionnaires]);
+  const questionnaireLoreText = useMemo(
+    () => buildQuestionnaireSelectionLoreText(selectedQuestionnaires),
+    [selectedQuestionnaires]
+  );
 
   const tokenEstimateText = useMemo(() => {
     const answerText = formatQuestionnaireAnswers(answerItems);
@@ -458,50 +394,39 @@ export const DetailsPage: React.FC = () => {
 
   const shouldDisableRemove = selectedQuestionnaires.length <= 1;
 
-  const answerableSelections = useMemo(
-    () => selectedQuestionnaires.filter((selection) => selection.questionnaire.questions.length > 0),
-    [selectedQuestionnaires]
-  );
-
-  const loreSelections = useMemo(
-    () => selectedQuestionnaires.filter((selection) => Boolean(selection.questionnaire.loreMarkdown?.trim())),
-    [selectedQuestionnaires]
-  );
-
   const resolvedResultPayload = useMemo(() => {
     if (!magicalGirlDetails) return null;
     const serverAnswers = normalizeUserAnswers(
       magicalGirlDetails.userAnswers,
-      questionnaireItems.map((item) => item.question.question)
+      resultContext?.questionTexts ?? []
     );
     return {
       ...magicalGirlDetails,
-      userAnswers: serverAnswers.length > 0 ? serverAnswers : answerItems,
+      userAnswers: magicalGirlDetails.userAnswers != null ? serverAnswers : (resultContext?.answers ?? []),
     };
-  }, [magicalGirlDetails, answerItems, questionnaireItems]);
+  }, [magicalGirlDetails, resultContext]);
 
   const streamedGeneralCardForDisplay = useMemo(() => {
-    if (generationMode !== 'stream') return null;
-    const markdown = streamingMarkdown ?? streamedGeneralCard?.content ?? null;
+    if (streamedGeneralCard) return streamedGeneralCard;
+    const markdown = streamingMarkdown;
     if (markdown === null) return null;
 
-    const fallbackName = answerItems[0]?.answer ?? '';
+    const fallbackName = resultContext?.answers[0]?.answer ?? '';
     const { card } = buildGeneralCharacterCardFromMarkdown({
       markdown,
       fallbackName,
       defaultName: '魔法少女',
     });
     return card;
-  }, [generationMode, streamingMarkdown, streamedGeneralCard, answerItems]);
+  }, [streamingMarkdown, streamedGeneralCard, resultContext]);
 
   const streamPortraitPrompt = useMemo(() => {
-    if (generationMode !== 'stream') return '';
     const name = typeof streamedGeneralCardForDisplay?.name === 'string' ? streamedGeneralCardForDisplay.name.trim() : '';
-    const contentRaw = (streamingMarkdown ?? streamedGeneralCard?.content ?? '').trim();
+    const contentRaw = (streamedGeneralCardForDisplay?.content ?? '').trim();
     const contentHead = contentRaw.length > 800 ? contentRaw.slice(0, 800) : contentRaw;
     const prefix = [name, contentHead].filter(Boolean).join(', ');
     return `${prefix ? `${prefix}, ` : ''}Xiabanmo, 二次元, 角色立绘`;
-  }, [generationMode, streamedGeneralCardForDisplay, streamingMarkdown, streamedGeneralCard]);
+  }, [streamedGeneralCardForDisplay]);
 
   useEffect(() => {
     fetch('/languages.json')
@@ -512,12 +437,11 @@ export const DetailsPage: React.FC = () => {
 
   useEffect(() => {
     if (typeof navigator === 'undefined') return;
-    const userAgent = navigator.userAgent.toLowerCase();
-    const isMobileDevice = /mobile|android|iphone|ipad|ipod|blackberry|iemobile|opera mini/.test(userAgent);
+    const isMobileDevice = isMobileFormFactor();
     const detectedType: DeviceType = isMobileDevice ? 'mobile' : 'desktop';
     setDeviceType(detectedType);
-    const defaultImageMode: ImageSaveMode = isMobileDevice ? 'modal' : 'download';
-    const defaultJsonMode: JsonSaveMode = isMobileDevice ? 'text' : 'download';
+    const defaultImageMode: ImageSaveMode = recommendedSaveModes(isMobileDevice).imageSaveMode;
+    const defaultJsonMode: JsonSaveMode = recommendedSaveModes(isMobileDevice).jsonSaveMode;
 
     try {
       const saved = window.localStorage.getItem(DETAILS_PREFERENCE_KEY);
@@ -564,37 +488,8 @@ export const DetailsPage: React.FC = () => {
       if (Array.isArray(parsed?.questionnaireSelections)) {
         const usedSelectionIds = new Set<string>();
         const restored = (parsed.questionnaireSelections as unknown[])
-          .map((raw): QuestionnaireSelection | null => {
-            if (!raw || typeof raw !== 'object') return null;
-            const rawRecord = raw as Record<string, unknown>;
-            const source: QuestionnaireSelectionSource =
-              rawRecord.source === 'upload' || rawRecord.source === 'database' || rawRecord.source === 'preset'
-                ? rawRecord.source
-                : 'preset';
-            const rawQuestionnaire = rawRecord.questionnaire as { id?: unknown; title?: unknown; nativeAllowed?: unknown } | null;
-            const fallbackNativeAllowed = source === 'preset'
-              ? (typeof rawQuestionnaire?.nativeAllowed === 'boolean' ? rawQuestionnaire.nativeAllowed : true)
-              : source === 'upload'
-                ? false
-                : (typeof rawQuestionnaire?.nativeAllowed === 'boolean' ? rawQuestionnaire.nativeAllowed : false);
-            const normalized = normalizeQuestionnaireDefinition(rawRecord.questionnaire, {
-              fallbackKind: 'magical-girl',
-              fallbackId: typeof rawQuestionnaire?.id === 'string' ? rawQuestionnaire.id : 'magical-girl-custom',
-              fallbackTitle: typeof rawQuestionnaire?.title === 'string' ? rawQuestionnaire.title : '未命名问卷',
-              nativeAllowed: fallbackNativeAllowed,
-            });
-            if (!normalized) return null;
-            if (source === 'database' && normalized.nativeAllowed == null) normalized.nativeAllowed = false;
-            return {
-              source,
-              questionnaire: normalized,
-              dataCardId: typeof rawRecord.dataCardId === 'string' ? rawRecord.dataCardId : undefined,
-              dataCardName: typeof rawRecord.dataCardName === 'string' ? rawRecord.dataCardName : undefined,
-              dataCardAuthor: typeof rawRecord.dataCardAuthor === 'string' ? rawRecord.dataCardAuthor : undefined,
-              selectionId: typeof rawRecord.selectionId === 'string' ? rawRecord.selectionId : undefined,
-              useLore: typeof rawRecord.useLore === 'boolean' ? rawRecord.useLore : undefined,
-            } satisfies QuestionnaireSelection;
-          })
+          .map((raw): QuestionnaireSelection | null =>
+            normalizeStoredSelection(raw))
           .filter((item): item is QuestionnaireSelection => Boolean(item))
           .map((item) => ensureSelectionId(item, usedSelectionIds));
         if (restored.length > 0) {
@@ -646,30 +541,21 @@ export const DetailsPage: React.FC = () => {
   useEffect(() => {
     return () => {
       clearTransitionTimers();
+      generationAttemptRef.current = null;
     };
   }, [clearTransitionTimers]);
 
   useEffect(() => {
     clearTransitionTimers();
     setIsTransitioning(false);
-  }, [selectedQuestionnaires, clearTransitionTimers]);
+    // 切换问卷取消尚未派发的预检，不能在新问卷背后启动旧请求。
+    cancelPendingGeneration();
+  }, [selectedQuestionnaires, clearTransitionTimers, cancelPendingGeneration]);
 
   useEffect(() => {
     if (allowMultipleQuestionnaires) return;
-    if (selectedQuestionnaires.length <= 1) return;
-
-    const firstAnswerableIndex = selectedQuestionnaires.findIndex((selection) => selection.questionnaire.questions.length > 0);
-    if (firstAnswerableIndex < 0) return;
-
-    const hasExtraAnswerable = selectedQuestionnaires.some(
-      (selection, index) => index !== firstAnswerableIndex && selection.questionnaire.questions.length > 0
-    );
-    if (!hasExtraAnswerable) return;
-
-    const nextSelections = selectedQuestionnaires.filter(
-      (selection, index) => selection.questionnaire.questions.length === 0 || index === firstAnswerableIndex
-    );
-
+    const nextSelections = reconcileQuestionnaireSelectionsForSingleMode(selectedQuestionnaires);
+    if (!nextSelections) return;
     setSelectedQuestionnaires(nextSelections);
     setCurrentQuestionIndex(0);
   }, [allowMultipleQuestionnaires, selectedQuestionnaires]);
@@ -727,7 +613,7 @@ export const DetailsPage: React.FC = () => {
     if (presetEntries.length === 0) return;
     let cancelled = false;
     const loadDefaultPreset = async () => {
-      const defaultPreset = presetEntries.find((item) => item.isDefault) ?? presetEntries[0];
+      const defaultPreset = pickDefaultQuestionnairePresetEntry(presetEntries);
       if (!defaultPreset) {
         if (!cancelled) setSelectionReady(true);
         return;
@@ -736,12 +622,11 @@ export const DetailsPage: React.FC = () => {
         const response = await fetch(defaultPreset.path);
         if (!response.ok) throw new Error('加载预设问卷失败');
         const data = await response.json();
-        const nativeAllowed = typeof (data as any)?.nativeAllowed === 'boolean' ? Boolean((data as any).nativeAllowed) : true;
         const normalized = normalizeQuestionnaireDefinition(data, {
           fallbackId: defaultPreset.id,
           fallbackKind: defaultPreset.kind,
           fallbackTitle: defaultPreset.title,
-          nativeAllowed,
+          nativeAllowed: resolveQuestionnaireSelectionNativeAllowedFallback('preset', data),
         });
         if (!normalized) throw new Error('预设问卷解析失败');
         if (cancelled) return;
@@ -777,53 +662,27 @@ export const DetailsPage: React.FC = () => {
       return;
     }
 
-    setAnswersByKey((prev) => {
-      const previousEntries = collectStoredQuestionnaireAnswerItems(previousTargets, prev);
-      if (previousEntries.length === 0) return {};
-
-      const nextAnswers: Record<string, string> = {};
-      previousEntries.forEach((entry, index) => {
-        const target = resolveQuestionnaireAnswerTarget(
-          questionAnswerLookup,
-          { ...entry, index },
-          { allowIndexFallback: false }
-        );
-        if (!target) return;
-        nextAnswers[target.key] = entry.answer;
-      });
-      return nextAnswers;
-    });
+    setAnswersByKey((prev) =>
+      remapAnswersToQuestionnaireChange({
+        previousTargets,
+        answersByKey: prev,
+        lookup: questionAnswerLookup,
+      }),
+    );
   }, [allQuestionTargets, questionAnswerLookup, questionTargetSignature]);
 
+  // 生成完成（含快速随机）：仅当结果整体仍在视口下方时自动滚动定位一次；
+  // 已可见/已滚过/正边看边生成的位置不打断（语义见 useResultAutoScroll）。
+  const beginResultNavigation = useGeneratedResultAutoScroll(resultSectionRef);
+
   const applySelection = (selection: QuestionnaireSelection) => {
-    const hasQuestions = selection.questionnaire.questions.length > 0;
-    const hasLore = Boolean(selection.questionnaire.loreMarkdown?.trim());
-    const isLoreOnly = !hasQuestions && hasLore;
-
-    setSelectedQuestionnaires((prev) => {
-      const usedSelectionIds = new Set<string>();
-      prev.forEach((item) => {
-        const existingId = item.selectionId || item.questionnaire.id;
-        if (existingId) usedSelectionIds.add(existingId);
-      });
-
-      const normalizedSelection = ensureSelectionId(selection, usedSelectionIds);
-
-      if (allowMultipleQuestionnaires) {
-        return [...prev, normalizedSelection];
-      }
-
-      if (hasQuestions) {
-        const preservedLoreOnly = prev.filter((item) => item.questionnaire.questions.length === 0);
-        return [normalizedSelection, ...preservedLoreOnly];
-      }
-
-      if (isLoreOnly && prev.length > 0) {
-        return [...prev, normalizedSelection];
-      }
-
-      return [normalizedSelection];
-    });
+    cancelPendingGeneration();
+    setSelectedQuestionnaires((prev) =>
+      applyQuestionnaireSelection(prev, selection, {
+        allowMultiple: allowMultipleQuestionnaires,
+        createSuffix: createSelectionSuffix,
+      }),
+    );
     setPasteQuestionnaireError(null);
     setPasteQuestionnaireText('');
     setShowPasteImport(false);
@@ -832,17 +691,15 @@ export const DetailsPage: React.FC = () => {
   };
 
   const handleRemoveSelection = (selectionId: string) => {
+    cancelPendingGeneration();
     clearTransitionTimers();
     setIsTransitioning(false);
-    setSelectedQuestionnaires((prev) => prev.filter((item) => (item.selectionId ?? item.questionnaire.id) !== selectionId));
+    setSelectedQuestionnaires((prev) => removeQuestionnaireSelection(prev, selectionId));
   };
 
   const handleToggleSelectionLore = (selectionId: string, enabled: boolean) => {
-    setSelectedQuestionnaires((prev) => prev.map((item) => {
-      const id = item.selectionId ?? item.questionnaire.id;
-      if (id !== selectionId) return item;
-      return { ...item, useLore: enabled };
-    }));
+    cancelPendingGeneration();
+    setSelectedQuestionnaires((prev) => setQuestionnaireSelectionLore(prev, selectionId, enabled));
   };
 
   const handleOpenQuestionnaireDetails = useCallback((selection: QuestionnaireSelection) => {
@@ -869,17 +726,16 @@ export const DetailsPage: React.FC = () => {
 
   const handleSelectQuestionnaireCard = (card: any) => {
     try {
-      const rawData = parseQuestionnaireDataCardPayload(card);
+      const source = card?._storageLocation === 'local' || card?._storageLocation === 'cache' ? 'upload' : 'database';
       const cardSourceMeta = mapDataCardSourceMeta(card);
-      const normalized = normalizeQuestionnaireDefinition(rawData, {
+      const normalized = resolveQuestionnaireCardSelection(card, source, (rawData) => ({
         fallbackKind: 'magical-girl',
         fallbackId: typeof rawData?.id === 'string' ? rawData.id : `magical-girl-card-${card?.id ?? ''}`,
         fallbackTitle: typeof rawData?.title === 'string' ? rawData.title : card?.name || '未命名问卷',
-        nativeAllowed: typeof rawData?.nativeAllowed === 'boolean' ? rawData.nativeAllowed : false,
-      });
+      }));
       if (!normalized) throw new Error('问卷数据卡解析失败');
       applySelection({
-        source: 'database',
+        source,
         questionnaire: normalized,
         ...cardSourceMeta,
       });
@@ -887,11 +743,18 @@ export const DetailsPage: React.FC = () => {
       setShowQuestionnairePicker(false);
     } catch (error) {
       setQuestionnairePickerError(error instanceof Error ? error.message : '解析问卷失败');
+      return false;
     }
   };
 
   const handleUploadQuestionnaire = async (file: File | null) => {
     if (!file) return;
+    // `File.size` 不读内容即可拿到字节数：parse 前预算先行拦截超大输入（bounded-input）。
+    if (file.size > MAX_QUESTIONNAIRE_IMPORT_BYTES) {
+      setError(`问卷文件超过大小上限（${MAX_QUESTIONNAIRE_IMPORT_BYTES / 1024 / 1024} MiB）。`);
+      return;
+    }
+    cancelPendingGeneration();
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
@@ -899,9 +762,11 @@ export const DetailsPage: React.FC = () => {
         fallbackKind: 'magical-girl',
         fallbackId: typeof parsed?.id === 'string' ? parsed.id : 'magical-girl-upload',
         fallbackTitle: typeof parsed?.title === 'string' ? parsed.title : file.name.replace(/\.[^.]+$/, ''),
-        nativeAllowed: false,
+        nativeAllowed: resolveQuestionnaireSelectionNativeAllowedFallback('upload', parsed),
       });
       if (!normalized) throw new Error('问卷文件解析失败');
+      // 上传件没有服务器身份可验证，nativeAllowed 恒 false（即使文件声明 true）。
+      normalized.nativeAllowed = false;
       applySelection({
         source: 'upload',
         questionnaire: normalized,
@@ -918,15 +783,22 @@ export const DetailsPage: React.FC = () => {
       setPasteQuestionnaireError('请先粘贴问卷 JSON');
       return;
     }
+    // 粘贴路径没有 File.size 可用：逐码点计 UTF-8 字节、超限即停的同一预算。
+    if (exceedsUtf8ByteLimit(pasteQuestionnaireText, MAX_QUESTIONNAIRE_IMPORT_BYTES)) {
+      setPasteQuestionnaireError(`问卷 JSON 超过大小上限（${MAX_QUESTIONNAIRE_IMPORT_BYTES / 1024 / 1024} MiB）。`);
+      return;
+    }
     try {
       const parsed = JSON.parse(pasteQuestionnaireText);
       const normalized = normalizeQuestionnaireDefinition(parsed, {
         fallbackKind: 'magical-girl',
         fallbackId: typeof parsed?.id === 'string' ? parsed.id : 'magical-girl-paste',
         fallbackTitle: typeof parsed?.title === 'string' ? parsed.title : '未命名问卷',
-        nativeAllowed: false,
+        nativeAllowed: resolveQuestionnaireSelectionNativeAllowedFallback('upload', parsed),
       });
       if (!normalized) throw new Error('问卷 JSON 无法识别，请检查格式');
+      // 上传件没有服务器身份可验证，nativeAllowed 恒 false（即使文件声明 true）。
+      normalized.nativeAllowed = false;
       applySelection({
         source: 'upload',
         questionnaire: normalized,
@@ -941,16 +813,16 @@ export const DetailsPage: React.FC = () => {
   const handleAddPreset = async (presetId: string) => {
     const preset = presetEntries.find((item) => item.id === presetId);
     if (!preset) return;
+    cancelPendingGeneration();
     try {
       const response = await fetch(preset.path);
       if (!response.ok) throw new Error('加载预设问卷失败');
       const data = await response.json();
-      const nativeAllowed = typeof (data as any)?.nativeAllowed === 'boolean' ? Boolean((data as any).nativeAllowed) : true;
       const normalized = normalizeQuestionnaireDefinition(data, {
         fallbackId: preset.id,
         fallbackKind: preset.kind,
         fallbackTitle: preset.title,
-        nativeAllowed,
+        nativeAllowed: resolveQuestionnaireSelectionNativeAllowedFallback('preset', data),
       });
       if (!normalized) throw new Error('预设问卷解析失败');
       applySelection({ source: 'preset', questionnaire: normalized });
@@ -967,8 +839,9 @@ export const DetailsPage: React.FC = () => {
 
     try {
       const savedDraft = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (!savedDraft) return;
+      if (savedDraft === null) return;
       const parsed = JSON.parse(savedDraft);
+      assertSupportedQuestionnaireAnswerDraft(parsed, allQuestionTargets);
       const nextAnswers: Record<string, string> = {};
       const applyStoredEntry = (entry: StoredQuestionnaireAnswerItem, index: number, allowIndexFallback: boolean) => {
         const answer = typeof entry.answer === 'string' ? entry.answer : '';
@@ -1059,6 +932,7 @@ export const DetailsPage: React.FC = () => {
         }
       }
 
+      savedAnswersBaseline.current = questionnaireAnswerDraftFingerprint(nextAnswers);
       if (Object.keys(nextAnswers).length > 0) {
         setAnswersByKey((prev) => ({ ...prev, ...nextAnswers }));
         const firstKey = mergedQuestions[0]?.key;
@@ -1067,6 +941,8 @@ export const DetailsPage: React.FC = () => {
       }
     } catch (e) {
       console.error("Failed to load answers from localStorage", e);
+      draftStorageBlocked.current = true;
+      setDraftError('旧问卷存档无法读取，原数据已保留。可以继续填写和生成；本次内容暂不自动保存，请及时导出备份。');
     } finally {
       setDraftRestoreReady(true);
     }
@@ -1074,6 +950,10 @@ export const DetailsPage: React.FC = () => {
 
   useEffect(() => {
     if (!draftRestoreReady || allQuestionTargets.length === 0) return;
+    if (draftStorageBlocked.current) {
+      unsavedAnswers.current = questionnaireAnswerDraftFingerprint(answersByKey) !== savedAnswersBaseline.current;
+      return;
+    }
     try {
       const answerEntries = collectStoredQuestionnaireAnswerItems(allQuestionTargets, answersByKey);
       if (answerEntries.length > 0) {
@@ -1083,8 +963,14 @@ export const DetailsPage: React.FC = () => {
       } else {
         localStorage.removeItem(LOCAL_STORAGE_KEY);
       }
+      savedAnswersBaseline.current = questionnaireAnswerDraftFingerprint(answersByKey);
+      unsavedAnswers.current = false;
+      setDraftError(null);
     } catch (e) {
       console.error("Failed to save answers to localStorage", e);
+      unsavedAnswers.current = questionnaireAnswerDraftFingerprint(answersByKey) !== savedAnswersBaseline.current;
+      setAutoSaveTimestamp(null);
+      setDraftError('问卷存档写入失败，当前内容仅保留在本页，请及时导出备份。');
     }
   }, [allQuestionTargets, answersByKey, draftRestoreReady]);
 
@@ -1265,10 +1151,12 @@ export const DetailsPage: React.FC = () => {
     reason?: string;
     origin?: string;
     backupItems?: ArrestedBackupDraftItem[];
+    isCurrent?: () => boolean;
   };
 
   const checkSensitiveWords = async (content: string, options?: SensitiveCheckOptions) => {
     const checkResult = await quickCheck(content);
+    if (options?.isCurrent && !options.isCurrent()) return true;
     if (checkResult.hasSensitiveWords) {
       if (options?.source === 'output') {
         const backupItems = options.backupItems ?? [];
@@ -1289,166 +1177,73 @@ export const DetailsPage: React.FC = () => {
     return false;
   }
 
-  const checkSensitiveWordsForAnswers = async (items: QuestionnaireAnswerItem[]): Promise<boolean> => {
+  const checkSensitiveWordsForAnswers = async (items: QuestionnaireAnswerItem[], isCurrent: () => boolean): Promise<boolean> => {
     for (const item of items) {
       const answer = item.answer?.trim();
       if (!answer) continue;
-      if (await checkSensitiveWords(answer)) {
+      if (await checkSensitiveWords(answer, { isCurrent })) {
         return true;
       }
     }
     return false;
   };
 
+  const hasDraftResult = magicalGirlDetails !== null || streamedGeneralCard !== null || Boolean(streamingMarkdown);
+  useEffect(() => {
+    if (!hasDraftResult) unpersistedResult.current = false;
+    else if (draftStorageBlocked.current || draftError !== null) unpersistedResult.current = true;
+  }, [hasDraftResult, draftError]);
+  useUnsavedPageGuard(() => unsavedAnswers.current || unpersistedResult.current || ((draftStorageBlocked.current || draftError !== null)
+    && (hasDraftResult)));
+
   const handleClearDraft = () => {
-    if (window.confirm('确定要清空所有已保存的问卷答案吗？此操作不可撤销。')) {
-      localStorage.removeItem(LOCAL_STORAGE_KEY);
-      setAnswersByKey({});
-      setCurrentAnswer('');
-      setAutoSaveTimestamp(null);
-      alert('存档已清空！');
+    if (!window.confirm(draftStorageBlocked.current ? '确定清空本页填写的问卷答案吗？原有存档会保留，生成结果不会清除。' : '确定要清空所有已保存的问卷答案吗？此操作不可撤销。')) return;
+    if (!draftStorageBlocked.current) {
+      try { localStorage.removeItem(LOCAL_STORAGE_KEY); }
+      catch {
+        setDraftError('清空存档失败，当前答案和原存档均已保留。');
+        return;
+      }
+      savedAnswersBaseline.current = questionnaireAnswerDraftFingerprint({});
+      unsavedAnswers.current = false;
+      setDraftError(null);
     }
+    setAnswersByKey({});
+    setCurrentAnswer('');
+    setAutoSaveTimestamp(null);
+    if (!draftStorageBlocked.current) alert('存档已清空！');
   };
 
-  const handleBulkFill = () => {
-    if (allQuestionTargets.length === 0) {
-      setError('⚠️ 当前没有可填充的题目，请先选择问卷。');
-      return;
-    }
-    const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, {
-      expectedCount: allQuestionTargets.length,
-      orderedQuestionIds: allQuestionTargets.map((item) => item.questionId ?? ''),
-      orderedQuestionKeys: allQuestionTargets.map((item) => item.key),
-    });
-
-    if (parsed.entries.length === 0) {
-      setError('⚠️ 未识别到可填充的答案。支持逐行答案、Q/A 格式、编号列表，以及 JSON（数组/含 userAnswers/问卷回答）。');
-      return;
-    }
-
-    const nextAnswers = { ...answersByKey };
-    let appliedCount = 0;
-    let ignoredCount = 0;
-    parsed.entries.forEach(entry => {
-      const hasMetadata = Boolean(
-        entry.key || entry.question || entry.questionId || entry.questionnaireId || entry.questionnaireTitle
-      );
-      const target = hasMetadata
-        ? resolveQuestionnaireAnswerTarget(questionAnswerLookup, entry, { allowIndexFallback: false })
-        : mergedQuestions[entry.index] ?? null;
-      if (!target) {
-        ignoredCount += 1;
-        return;
-      }
-      const trimmed = entry.value.trim();
-      if (!trimmed) {
-        ignoredCount += 1;
-        return;
-      }
-      nextAnswers[target.key] = entry.value;
-      appliedCount += 1;
-    });
-    setAnswersByKey(nextAnswers);
+  // 批量填充/角色卡导入成功后统一写回：同步当前题输入框并清错误态。
+  const handleApplyImportedAnswers = (next: Record<string, string>) => {
+    setAnswersByKey(next);
     const currentKey = mergedQuestions[currentQuestionIndex]?.key;
-    setCurrentAnswer(currentKey ? nextAnswers[currentKey] || '' : '');
+    setCurrentAnswer(currentKey ? next[currentKey] || '' : '');
     setError(null);
-    const formatLabel = parsed.format === 'qa'
-      ? 'Q/A'
-      : parsed.format === 'json'
-        ? 'JSON'
-        : parsed.format === 'paragraphs'
-          ? '段落'
-          : '逐行';
-    alert(`成功填充了 ${appliedCount} 个答案（识别格式：${formatLabel}${ignoredCount > 0 ? `，忽略了 ${ignoredCount} 条无效或超出范围的内容` : ''}）！`);
-    setBulkAnswers('');
-  };
-
-  const handleCharacterCardAnswerImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    if (allQuestionTargets.length === 0) {
-      setError('⚠️ 当前没有可填充的题目，请先选择问卷。');
-      return;
-    }
-
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as unknown;
-      const extracted = extractQuestionnaireAnswersFromCharacterCard(parsed);
-      if (!extracted.success) {
-        setError(`⚠️ ${extracted.error}`);
-        return;
-      }
-
-      const applied = applyQuestionnaireAnswerImportEntries({
-        currentAnswersByKey: answersByKey,
-        targets: allQuestionTargets,
-        lookup: questionAnswerLookup,
-        entries: extracted.entries,
-        mergeMode: characterImportMergeMode,
-      });
-
-      setAnswersByKey(applied.answersByKey);
-      const currentKey = mergedQuestions[currentQuestionIndex]?.key;
-      setCurrentAnswer(currentKey ? applied.answersByKey[currentKey] || '' : '');
-      setError(null);
-
-      const skippedExisting = extracted.entries.length - applied.appliedCount - applied.ignoredCount;
-      const modeLabel = characterImportMergeMode === 'overwrite' ? '覆盖匹配题' : '只填空题';
-      alert(
-        `已从${extracted.sourceLabel}导入问卷答案（${modeLabel}）：成功填充 ${applied.appliedCount} 条` +
-        `${applied.overwrittenCount > 0 ? `，覆盖 ${applied.overwrittenCount} 条` : ''}` +
-        `${skippedExisting > 0 ? `，保留已有 ${skippedExisting} 条` : ''}` +
-        `${applied.ignoredCount > 0 ? `，忽略 ${applied.ignoredCount} 条未匹配内容` : ''}。`
-      );
-    } catch (error) {
-      const message = error instanceof SyntaxError
-        ? '角色卡 JSON 无法解析：请检查文件内容是否为有效 JSON。'
-        : error instanceof Error
-          ? error.message
-          : '导入角色卡答案失败。';
-      setError(`⚠️ ${message}`);
-    }
   };
 
   const buildAnswerExportText = useCallback(() => {
-    const now = new Date();
-    const answered = mergedQuestions.flatMap((item, index) => {
-      const raw = answersByKey[item.key];
-      const trimmed = typeof raw === 'string' ? raw.trim() : '';
-      if (!trimmed) return [];
-      return [{
-        index,
-        questionnaireTitle: item.questionnaireTitle,
-        question: item.question.question,
-        answer: raw,
-      }];
-    });
-
     const selectedTitles = selectedQuestionnaires
       .map((selection) => selection.questionnaire.title?.trim())
       .filter((title): title is string => Boolean(title));
     const questionnaireLabel = selectedTitles.length > 0 ? selectedTitles.join(' + ') : '';
-
-    const lines: string[] = [];
-    lines.push('【魔法少女问卷答案备份】');
-    lines.push(`导出时间：${now.toLocaleString()}`);
-    lines.push(`已填写：${answered.length} / ${mergedQuestions.length}`);
-    if (questionnaireLabel) lines.push(`问卷：${questionnaireLabel}`);
-    lines.push('');
-
-    answered.forEach((item) => {
-      const title = item.questionnaireTitle ? `（${item.questionnaireTitle}）` : '';
-      lines.push(`Q${item.index + 1}${title}: ${item.question}`);
-      lines.push(`A: ${item.answer}`);
-      lines.push('');
+    return buildQuestionnaireAnswerExportText({
+      title: '魔法少女问卷答案备份',
+      items: collectQuestionnaireAnswerExportItems(
+        mergedQuestions.map((item) => ({
+          key: item.key,
+          question: item.question.question,
+          questionnaireTitle: item.questionnaireTitle,
+        })),
+        answersByKey,
+      ),
+      total: mergedQuestions.length,
+      questionnaireLabel,
     });
-
-    return lines.join('\n').trimEnd();
   }, [answersByKey, mergedQuestions, selectedQuestionnaires]);
 
   const handleSubmit = async (answersSnapshot?: Record<string, string>) => {
+    if (generationAttemptRef.current) return;
     if (isCooldown) {
       setError(`请等待 ${remainingTime} 秒后再生成`);
       return;
@@ -1459,19 +1254,15 @@ export const DetailsPage: React.FC = () => {
     }
 
     const snapshot = answersSnapshot ?? answersByKey;
-    const finalAnswerItems: QuestionnaireAnswerItem[] = [];
-    mergedQuestions.forEach((item) => {
-      const raw = snapshot[item.key];
-      const answer = typeof raw === 'string' ? raw.trim() : '';
-      if (!answer) return;
-      finalAnswerItems.push({
-        question: item.question.question,
-        answer,
-        questionId: item.question.id,
-        questionnaireId: item.questionnaireId,
-        questionnaireTitle: item.questionnaireTitle,
-      });
-    });
+    // 与 Desktop `buildDetailsAnswers` 共用同一投影（D5.1a-r1 对拍口径）；
+    // 封闭题选项外取值（批量导入等旁路可写入）由共源投影拒绝，两宿主同样拦在生成前。
+    let finalAnswerItems: QuestionnaireAnswerItem[];
+    try {
+      finalAnswerItems = collectQuestionnaireFlowAnswerItems(mergedQuestions, snapshot);
+    } catch (cause) {
+      setError(`⚠️ ${cause instanceof Error ? cause.message : '问卷回答无效，请检查后重试'}`);
+      return;
+    }
 
     if (finalAnswerItems.length === 0) {
       setError('⚠️ 请至少填写一题后再生成');
@@ -1479,22 +1270,21 @@ export const DetailsPage: React.FC = () => {
     }
 
     const overLimitForSubmit = buildOverLimitItems(snapshot);
-    const allowNativeSignatureForSubmit = isQuestionnaireNativeAllowed && overLimitForSubmit.length === 0;
+    const allowNativeSignatureForSubmit = isQuestionnaireGenerationNativeSignatureAllowed(
+      selectedQuestionnaires,
+      overLimitForSubmit.length > 0,
+    );
 
+    const attempt = { dispatched: false };
+    generationAttemptRef.current = attempt;
+    const isCurrentAttempt = () => generationAttemptRef.current === attempt;
     setSubmitting(true);
     setError(null);
-    setMagicalGirlDetails(null);
-    setStreamingMarkdown(null);
-    setStreamedGeneralCard(null);
-    setStreamingReasoning(null);
-    setNonStreamReasoning(null);
-    setStreamNotice(null);
-    setCharacterPortraitAsset(null);
     let nextCooldownMs = generatorCooldownMs;
 
-    if (await checkSensitiveWordsForAnswers(finalAnswerItems)) return;
-
     try {
+      if (await checkSensitiveWordsForAnswers(finalAnswerItems, isCurrentAttempt)) return;
+      if (!isCurrentAttempt()) return;
       console.log('提交答案:', finalAnswerItems);
       const customProviderPayload = buildCustomProviderRequestPayload(userProviderConfig);
 
@@ -1502,10 +1292,8 @@ export const DetailsPage: React.FC = () => {
         ? '/api/generate-magical-girl-details-stream?format=sse'
         : '/api/generate-magical-girl-details';
 
-      const activityHeaders = await authStorage.getActivityHeaders();
       const requestHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
-        ...activityHeaders,
       };
       if (generationMode === 'stream') {
         requestHeaders.Accept = 'text/event-stream';
@@ -1519,33 +1307,31 @@ export const DetailsPage: React.FC = () => {
       }
       const generationIntent = generationApiIntentLatch.tryAcquire();
       if (!generationIntent) return;
+      setResultContext({
+        answers: finalAnswerItems,
+        questionTexts: questionnaireItems.map((item) => item.question.question),
+      });
+      setMagicalGirlDetails(null);
+      setStreamingMarkdown(null);
+      setStreamedGeneralCard(null);
+      setStreamingReasoning(null);
+      setNonStreamReasoning(null);
+      setStreamNotice(null);
+      setCharacterPortraitAsset(null);
+      attempt.dispatched = true;
+      const revealGeneratedResult = beginResultNavigation(generationIntent, streamController?.signal);
       const response = await generationIntent.dispatch(endpoint, {
         method: 'POST',
         headers: requestHeaders,
         body: JSON.stringify({
-          answers: finalAnswerItems,
-          questionnaireSelections: selectedQuestionnaires.map((selection) => ({
-            source: selection.source,
-            kind: selection.questionnaire.kind,
-            presetId: selection.source === 'preset' ? selection.questionnaire.id : undefined,
-            dataCardId: selection.source === 'database' ? selection.dataCardId : undefined,
-            useLore: selection.useLore === false ? false : undefined,
-          })),
-          questionnaires: selectedQuestionnaires.map((selection) => ({
-            id: selection.questionnaire.id,
-            title: selection.questionnaire.title,
-            kind: selection.questionnaire.kind,
-            useLore: selection.useLore === false ? false : undefined,
-            loreMarkdown: selection.questionnaire.loreMarkdown ?? undefined,
-            questions: selection.questionnaire.questions.map((question) => ({
-              id: question.id,
-              question: question.question,
-              required: question.required === true,
-              maxLength: question.maxLength ?? null,
-          })),
-        })),
-          allowNativeSignature: allowNativeSignatureForSubmit,
-          language: selectedLanguage,
+          // 业务请求体与 Desktop hosted 通路共用同一组装器（D5.1a-r1 对拍基准）；
+          // `customProvider` 是 Web 宿主特有字段，无自定义供应商时为 undefined 被序列化省略。
+          ...buildQuestionnaireGenerationRequestBody({
+            answers: finalAnswerItems,
+            selections: selectedQuestionnaires,
+            allowNativeSignature: allowNativeSignatureForSubmit,
+            language: selectedLanguage,
+          }),
           customProvider: customProviderPayload,
         }),
         ...(streamController ? { signal: streamController.signal } : {}),
@@ -1591,9 +1377,13 @@ export const DetailsPage: React.FC = () => {
           throw new Error('流式控制器初始化失败');
         }
         const { text: markdown, outputSafetyStatus, wasAborted, abortReason } = await readSafeTextAndReasoningStreamFromResponse(response, {
+          onTimeoutNotice: setStreamNotice,
           abortController: controller,
           label: '魔法少女角色卡（流式）',
-          onText: (text) => setStreamingMarkdown(text),
+          onText: (text) => {
+            setStreamingMarkdown(text);
+            if (text.trim()) revealGeneratedResult();
+          },
           onReasoning: (reasoning) => setStreamingReasoning(reasoning),
           safetyReason: '使用危险符文',
         });
@@ -1654,9 +1444,11 @@ export const DetailsPage: React.FC = () => {
       })) return;
 
       setMagicalGirlDetails(result);
+      revealGeneratedResult();
       setNonStreamReasoning(aiMeta?.aiReasoning ?? null);
       setError(null); // 成功时清除错误
     } catch (error) {
+      if (!isCurrentAttempt()) return;
       console.error('提交失败:', error);
 
       // 处理不同类型的错误
@@ -1684,10 +1476,13 @@ export const DetailsPage: React.FC = () => {
         setError('✨ 魔法失效了！生成详情时发生未知错误，请重试');
       }
     } finally {
-      streamAbortControllerRef.current = null;
-      setSubmitting(false);
-      // 依据当前通道实时覆盖冷却时间，确保自定义 AI 时降为 3 秒
-      startCooldown(nextCooldownMs);
+      if (isCurrentAttempt()) {
+        generationAttemptRef.current = null;
+        streamAbortControllerRef.current = null;
+        setSubmitting(false);
+      }
+      // 未派发的拒绝/取消不启动生成冷却；已派发请求保留既有冷却语义。
+      if (attempt.dispatched) startCooldown(nextCooldownMs);
     }
   };
 
@@ -1707,18 +1502,6 @@ export const DetailsPage: React.FC = () => {
     const rawName = (data?.codename || data?.name || '未命名角色').toString();
     const sanitizedName = rawName.replace(/[^a-z0-9\u4e00-\u9fa5]/gi, '_').slice(0, 80) || 'data';
     downloadBlob(blob, `通用魔法少女角色_${sanitizedName}.json`);
-  };
-
-  const copyStreamedGeneralCard = async (data: any) => {
-    if (!data) return;
-    try {
-      if (!navigator.clipboard) throw new Error('clipboard-not-available');
-      await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
-      alert('✅ 通用角色卡 JSON 已复制到剪贴板');
-    } catch (err) {
-      console.error('复制 JSON 失败：', err);
-      alert('⚠️ 复制失败，请手动长按选择 JSON 内容后复制。');
-    }
   };
 
   const handleStartQuestionnaire = () => {
@@ -1756,8 +1539,9 @@ export const DetailsPage: React.FC = () => {
               <div className="mt-4 flex flex-col items-center justify-center gap-2">
                 <button
                   type="button"
-                  className="generate-button"
+                  className={generationSubmitClassName}
                   onClick={() => {
+                    cancelPendingGeneration();
                     setSelectedQuestionnaires([]);
                     setSelectionReady(false);
                     setLoading(true);
@@ -1787,7 +1571,6 @@ export const DetailsPage: React.FC = () => {
     );
   }
 
-  const isLastQuestion = currentQuestionIndex === mergedQuestions.length - 1;
   const currentQuestionItem = mergedQuestions[currentQuestionIndex];
   const currentQuestion = currentQuestionItem?.question;
   const currentQuestionnaireTitle = currentQuestionItem?.questionnaireTitle ?? '';
@@ -1795,12 +1578,7 @@ export const DetailsPage: React.FC = () => {
   const currentMaxLength = currentLimitInfo.limit;
   const currentAnswerLength = currentAnswer.trim().length;
   const isCurrentOverLimit = Boolean(currentMaxLength && currentAnswerLength > currentMaxLength);
-  const currentLimitLabel = currentLimitInfo.source === 'question'
-    ? `题目上限 ${currentMaxLength} 字`
-    : currentLimitInfo.source === 'global'
-      ? `原生统一上限 ${currentMaxLength} 字`
-      : '不限';
-  const quickSuggestions = currentQuestion?.suggestions ?? [];
+
   const hasOptions = (currentQuestion?.options?.length ?? 0) > 0;
   const allowCustomInput = currentQuestion?.allowCustom !== false;
   const isCurrentRequired = currentQuestion?.required === true;
@@ -1810,19 +1588,12 @@ export const DetailsPage: React.FC = () => {
     label: item.questionnaireTitle ? `${item.question.question} · ${item.questionnaireTitle}` : item.question.question
   }));
   const progressPercent = Math.round(((currentQuestionIndex + 1) / mergedQuestions.length) * 100);
-  const fallbackQuickOptions = allowCustomInput ? ['还没想好', '不想回答'] : [];
-  const suggestionPool = showTextInput ? quickSuggestions.filter(Boolean) : [];
-  const nextButtonLabel = isCooldown
-    ? `请等待 ${remainingTime} 秒`
-    : submitting
-      ? '提交中...'
-      : isLastQuestion
-        ? (isCurrentRequired || currentAnswer.trim() ? '提交' : '跳过并提交')
-        : (!isCurrentRequired && !currentAnswer.trim() ? '跳过并继续' : '下一题');
-  const optionsHintText = allowCustomInput
-    ? '推荐选项（点击后自动跳转下一题，也可继续补充文本）'
-    : '推荐选项（点击后自动跳转下一题，本题仅可从选项中选择）';
-  const overLimitText = `⚠️ 已超过${currentLimitLabel}，继续提交将导致生成内容丧失原生性。`;
+  const questionPresentation = getQuestionnaireQuestionPresentation({
+    variant: 'details', question: currentQuestion, answer: currentAnswer,
+    index: currentQuestionIndex, total: mergedQuestions.length,
+    busy: submitting, cooldownSeconds: isCooldown ? remainingTime : 0,
+  });
+  const { quickOptions: fallbackQuickOptions, nextButtonLabel, optionsHintText, overLimitText, limitLabel: currentLimitLabel, suggestions: suggestionPool } = questionPresentation;
   const nextButtonContent = submitting ? (
     <span className="flex items-center justify-center">
       <svg className="animate-spin h-4 w-4 text-white" style={{ marginLeft: '-0.25rem', marginRight: '0.5rem' }} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -1837,77 +1608,37 @@ export const DetailsPage: React.FC = () => {
     <>
       <div className="magic-background">
         <div className="container">
-          <div className="card">
-            {/* Logo */}
-            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '1rem' }}>
-              <img src="/questionnaire-logo.svg" width={250} height={160} alt="Questionnaire Logo" />
-            </div>
-
+          <QuestionnairePageCard variant="details">
+            {draftError && <p role="alert" className="my-3 text-sm text-amber-700">{draftError}</p>}
             {showIntroduction ? (
               // 介绍部分
-              <div className="text-center">
-                <div className="mb-6 leading-relaxed text-gray-800"
-                  style={{ lineHeight: '1.5', marginTop: '3rem', marginBottom: '4rem' }}
-                >
-                  你在魔法少女道路上的潜力和表现将会如何？<br />
-                  <p className="mt-4 text-sm text-gray-500 italic">本测试设定来源于小说《下班，然后变成魔法少女》</p>
-                </div>
-                {/* 注意事项 */}
-                <div className="mb-6 p-3 bg-yellow-100 border-l-4 border-yellow-500 text-yellow-800 text-sm text-left rounded-r-lg">
-                  <p className="font-bold">⚠️ 注意事项</p>
-                  <p className="mt-1">请勿在问卷中输入任何真实的隐私信息，或任何不适宜、攻击性、不符合公序良俗的内容。所有回答将被用于生成虚拟角色，并且将会被储存在角色信息中。</p>
-                </div>
-                <EncyclopediaLinks
-                  items={[
-                    { slug: 'character-generator', text: '百科：角色生成入口说明' },
-                    { slug: 'archive', text: '百科：档案馆（角色管理）' },
-                  ]}
-                />
-                <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                  <button
-                    onClick={handleStartQuestionnaire}
-                    className="generate-button text-lg flex-1"
-                  >
-                    开始回答问卷
-                  </button>
-                  <button
-                    onClick={() => {
-                      setIsGenerating(true);
-                      setError(null);
-                      try {
-                        // 直接同步调用，移除 await
-                        const data = generateRandomMagicalGirl();
-                        setMagicalGirlDetails(data);
-                        setCharacterPortraitAsset(null);
-                        setShowIntroduction(false);
-                      } catch (err) {
-                        console.error('随机生成失败: ', err);
-                        setError('随机生成失败，请稍后再试。');
-                      } finally {
-                        setIsGenerating(false);
-                      }
-                    }}
-                    disabled={isGenerating}
-                    className="generate-button text-lg flex-1"
-                    style={{ background: 'linear-gradient(to right, #22c55e, #16a34a)' }}
-                  >
-                    {isGenerating ? '生成中...' : '快速随机生成'}
-                  </button>
-                </div>
-                <div className="mt-4 text-center">
-                  <CreatorEntryLink />
-                </div>
-
-                {/* 返回首页链接 */}
-                <div className="text-center" style={{ marginTop: '2rem' }}>
-                  <button
-                    onClick={() => router.push('/')}
-                    className="footer-link"
-                  >
-                    返回首页
-                  </button>
-                </div>
-              </div>
+              <DetailsIntroSection
+                onStart={handleStartQuestionnaire}
+                onQuickRandom={() => {
+                  setIsGenerating(true);
+                  setError(null);
+                  try {
+                    // 直接同步调用，移除 await
+                    const data = generateRandomMagicalGirl();
+                    setResultContext(null);
+                    setMagicalGirlDetails(data);
+                    beginResultNavigation(data)();
+                    setCharacterPortraitAsset(null);
+                    setShowIntroduction(false);
+                  } catch (err) {
+                    console.error('随机生成失败: ', err);
+                    setError('随机生成失败，请稍后再试。');
+                  } finally {
+                    setIsGenerating(false);
+                  }
+                }}
+                quickRandomBusy={isGenerating}
+                onNavigateEntry={(href) => router.push(href)}
+                extraLink={<CreatorEntryLink />}
+                backHome={(
+                  <BackHomeLink renderLink={(props) => <Link {...props} />} />
+                )}
+              />
             ) : (
               // 问卷部分
               <>
@@ -1922,227 +1653,53 @@ export const DetailsPage: React.FC = () => {
                   theme="pink"
                 />
 
-                <div className="details-questionnaire-settings-panel my-4 rounded-xl border border-indigo-100 bg-indigo-50/70 p-4 text-sm">
-                  <button
-                    type="button"
-                    onClick={() => setShowQuestionnaireSettings(!showQuestionnaireSettings)}
-                    className="details-questionnaire-settings-toggle flex w-full items-center justify-between font-semibold text-indigo-700"
-                  >
-                    <span>问卷设置</span>
-                    <span>{showQuestionnaireSettings ? '▲' : '▼'}</span>
-                  </button>
-	                  {showQuestionnaireSettings && (
-	                    <div className="mt-3 space-y-3 text-xs text-slate-600">
-	                      <p>你可以选择预设、上传或从云端问卷库挑选。多问卷只影响题目顺序；设定（Lore）可单独启用/禁用。</p>
-	                      <div className="flex flex-wrap items-center gap-3">
-	                        <label className="flex items-center gap-2">
-	                          <input
-	                            type="checkbox"
-	                            checked={allowMultipleQuestionnaires}
-	                            onChange={(e) => setAllowMultipleQuestionnaires(e.target.checked)}
-	                          />
-	                          允许同时回答多份问卷
-	                        </label>
-	                        {!allowMultipleQuestionnaires && (
-	                          <span className="text-[11px] text-slate-500">关闭时：仅允许 1 份可作答问卷，但仍可叠加纯设定卡。</span>
-	                        )}
-	                        {!isQuestionnaireNativeAllowed && (
-	                          <span className="text-rose-500">提示：当前问卷未获得原生许可，生成结果将不具备原生性。</span>
-	                        )}
-	                        {isQuestionnaireNativeAllowed && hasOverLimitAnswer && (
-	                          <span className="text-amber-600">提示：已有答案超过字数上限（原生统一上限 {QUESTIONNAIRE_NATIVE_MAX_ANSWER_CHARS} 字），生成结果将不具备原生性。</span>
-	                        )}
-	                      </div>
-	                      <div className="space-y-2">
-	                        <div className="text-[11px] font-semibold text-slate-500">可作答问卷（题目）</div>
-	                        {answerableSelections.length === 0 ? (
-	                          <div className="details-questionnaire-subcard rounded-lg border border-indigo-100 bg-white px-3 py-2 text-[11px] text-slate-500">
-	                            暂无可作答问卷
-	                          </div>
-	                        ) : (
-	                          answerableSelections.map((selection) => {
-	                            const selectionId = selection.selectionId ?? selection.questionnaire.id;
-	                            const hasLore = Boolean(selection.questionnaire.loreMarkdown?.trim());
-	                            const loreStatus = hasLore ? (selection.useLore !== false ? ' · 设定：启用' : ' · 设定：关闭') : '';
-	                            return (
-	                              <div key={selectionId} className="details-questionnaire-subcard flex items-center justify-between rounded-lg border border-indigo-100 bg-white px-3 py-2">
-	                                <div>
-	                                  <div className="font-semibold text-indigo-700">{selection.questionnaire.title}</div>
-	                                  <div className="text-[11px] text-gray-500">
-	                                    来源：{selection.source === 'preset' ? '预设' : selection.source === 'upload' ? '本地上传' : '云端问卷'}
-	                                    {selection.dataCardAuthor ? ` · 作者：${selection.dataCardAuthor}` : ''}
-	                                    {selection.questionnaire.nativeAllowed ? ' · 原生许可' : ' · 非原生'}
-	                                    {loreStatus}
-	                                  </div>
-	                                </div>
-	                                <div className="flex items-center gap-3">
-	                                  <button
-	                                    type="button"
-	                                    onClick={() => handleOpenQuestionnaireDetails(selection)}
-	                                    className="text-xs text-indigo-600 hover:underline"
-	                                  >
-	                                    详情
-	                                  </button>
-	                                  <button
-	                                    type="button"
-	                                    disabled={shouldDisableRemove}
-	                                    onClick={() => handleRemoveSelection(selectionId)}
-	                                    className={`text-xs ${shouldDisableRemove ? 'text-gray-300' : 'text-rose-500 hover:underline'}`}
-	                                  >
-	                                    移除
-	                                  </button>
-	                                </div>
-	                              </div>
-	                            );
-	                          })
-	                        )}
-	                      </div>
-	                      <div className="space-y-2">
-	                        <div className="text-[11px] font-semibold text-slate-500">设定（Lore）注入</div>
-	                        {loreSelections.length === 0 ? (
-	                          <div className="details-questionnaire-subcard rounded-lg border border-indigo-100 bg-white px-3 py-2 text-[11px] text-slate-500">
-	                            暂无设定来源
-	                          </div>
-	                        ) : (
-	                          loreSelections.map((selection) => {
-	                            const selectionId = selection.selectionId ?? selection.questionnaire.id;
-	                            const isLoreOnly = selection.questionnaire.questions.length === 0;
-	                            return (
-	                              <div key={selectionId} className="details-questionnaire-subcard flex items-center justify-between rounded-lg border border-indigo-100 bg-white px-3 py-2">
-	                                <div>
-	                                  <div className="font-semibold text-indigo-700">{selection.questionnaire.title}</div>
-	                                  <div className="text-[11px] text-gray-500">
-	                                    来源：{selection.source === 'preset' ? '预设' : selection.source === 'upload' ? '本地上传' : '云端问卷'}
-	                                    {selection.dataCardAuthor ? ` · 作者：${selection.dataCardAuthor}` : ''}
-	                                    {selection.questionnaire.nativeAllowed ? ' · 原生许可' : ' · 非原生'}
-	                                    {isLoreOnly ? ' · 仅设定' : ' · 来自问卷'}
-	                                  </div>
-	                                </div>
-	                                <div className="flex items-center gap-3">
-	                                  <label className="flex items-center gap-2 text-[11px] text-indigo-700">
-	                                    <input
-	                                      type="checkbox"
-	                                      checked={selection.useLore !== false}
-	                                      onChange={(e) => handleToggleSelectionLore(selectionId, e.target.checked)}
-	                                    />
-	                                    使用设定
-	                                  </label>
-	                                  <button
-	                                    type="button"
-	                                    onClick={() => handleOpenQuestionnaireDetails(selection)}
-	                                    className="text-xs text-indigo-600 hover:underline"
-	                                  >
-	                                    详情
-	                                  </button>
-	                                  {isLoreOnly && (
-	                                    <button
-	                                      type="button"
-	                                      disabled={shouldDisableRemove}
-	                                      onClick={() => handleRemoveSelection(selectionId)}
-	                                      className={`text-xs ${shouldDisableRemove ? 'text-gray-300' : 'text-rose-500 hover:underline'}`}
-	                                    >
-	                                      移除
-	                                    </button>
-	                                  )}
-	                                </div>
-	                              </div>
-	                            );
-	                          })
-	                        )}
-	                      </div>
-	                      <div className="flex flex-wrap items-center gap-2">
-	                        <select
-	                          className="input-field text-xs"
-	                          onChange={(e) => {
-                            if (e.target.value) {
-                              void handleAddPreset(e.target.value);
-                              e.currentTarget.value = '';
-                            }
-                          }}
-                          defaultValue=""
-                        >
-                          <option value="" disabled>选择预设问卷</option>
-                          {presetEntries.map((preset) => (
-                            <option key={preset.id} value={preset.id}>{preset.title}</option>
-                          ))}
-                        </select>
-                        <label className="details-questionnaire-action inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 hover:border-indigo-300 hover:bg-indigo-100 cursor-pointer">
-                          上传问卷 JSON
-                          <input
-                            type="file"
-                            accept="application/json"
-                            onChange={(e) => void handleUploadQuestionnaire(e.target.files?.[0] ?? null)}
-                            className="hidden"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setQuestionnairePickerError(null);
-                            setShowQuestionnairePicker(true);
-                          }}
-                          className="details-questionnaire-action rounded-lg border border-indigo-200 bg-white px-3 py-1 text-xs text-indigo-600 hover:border-indigo-400"
-                        >
-                          从云端问卷库选择
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPasteQuestionnaireError(null);
-                            setShowPasteImport((prev) => !prev);
-                          }}
-                          className="details-questionnaire-action rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs text-indigo-700 hover:border-indigo-300 hover:bg-indigo-100"
-                        >
-                          {showPasteImport ? '收起粘贴导入' : '粘贴导入 JSON'}
-                        </button>
-                        <Link href="/questionnaire-editor" className="text-xs text-indigo-600 hover:underline">
-                          打开问卷编辑器
-                        </Link>
-                      </div>
-                      {showPasteImport && (
-                        <div className="details-questionnaire-subcard rounded-lg border border-indigo-100 bg-white p-3 text-xs text-slate-600">
-                          <label className="text-xs text-slate-500">粘贴问卷 JSON</label>
-                          <textarea
-                            value={pasteQuestionnaireText}
-                            onChange={(e) => setPasteQuestionnaireText(e.target.value)}
-                            placeholder="在此粘贴问卷 JSON"
-                            className="input-field mt-2 h-28"
-                            rows={6}
-                          />
-                          <div className="mt-2 flex items-center justify-between">
-                            <button
-                              type="button"
-                              onClick={handlePasteQuestionnaireImport}
-                              className="details-questionnaire-action rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs text-indigo-700 hover:border-indigo-300 hover:bg-indigo-100"
-                            >
-                              解析并载入
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPasteQuestionnaireText('');
-                                setPasteQuestionnaireError(null);
-                              }}
-                              className="text-xs text-slate-500 hover:text-slate-700"
-                            >
-                              清空
-                            </button>
-                          </div>
-                          {pasteQuestionnaireError && (
-                            <p className="mt-2 text-rose-500">{pasteQuestionnaireError}</p>
-                          )}
-                        </div>
-                      )}
-                      {questionnaireLoadError && (
-                        <p className="text-rose-500">{questionnaireLoadError}</p>
-                      )}
-                    </div>
+                <QuestionnaireSelectionPanel
+                  expanded={showQuestionnaireSettings}
+                  onToggleExpanded={() => setShowQuestionnaireSettings(!showQuestionnaireSettings)}
+                  allowMultiple={allowMultipleQuestionnaires}
+                  onAllowMultipleChange={(value) => {
+                    cancelPendingGeneration();
+                    setAllowMultipleQuestionnaires(value);
+                  }}
+                  selections={selectedQuestionnaires}
+                  shouldDisableRemove={shouldDisableRemove}
+                  onRemoveSelection={handleRemoveSelection}
+                  onToggleLore={handleToggleSelectionLore}
+                  onShowDetails={handleOpenQuestionnaireDetails}
+                  nativeAllowed={isQuestionnaireNativeAllowed}
+                  hasOverLimitAnswer={hasOverLimitAnswer}
+                  nativeMaxAnswerChars={QUESTIONNAIRE_NATIVE_MAX_ANSWER_CHARS}
+                  presets={presetEntries}
+                  onSelectPreset={(presetId) => void handleAddPreset(presetId)}
+                  onUploadFile={(file) => void handleUploadQuestionnaire(file)}
+                  onOpenPicker={() => {
+                    setQuestionnairePickerError(null);
+                    setShowQuestionnairePicker(true);
+                  }}
+                  editorLink={(
+                    <Link href="/questionnaire-editor" className="text-xs text-indigo-600 hover:underline">
+                      打开问卷编辑器
+                    </Link>
                   )}
-                </div>
+                  pasteExpanded={showPasteImport}
+                  onTogglePasteExpanded={() => {
+                    setPasteQuestionnaireError(null);
+                    setShowPasteImport((prev) => !prev);
+                  }}
+                  pasteText={pasteQuestionnaireText}
+                  onPasteTextChange={setPasteQuestionnaireText}
+                  onApplyPaste={handlePasteQuestionnaireImport}
+                  onClearPaste={() => {
+                    setPasteQuestionnaireText('');
+                    setPasteQuestionnaireError(null);
+                  }}
+                  pasteError={pasteQuestionnaireError}
+                  error={questionnaireLoadError}
+                />
 
                 <QuestionnaireQuestionPanel
                   theme={DETAILS_QUESTIONNAIRE_THEME}
-                  progressLabel={`问题 ${currentQuestionIndex + 1} / ${mergedQuestions.length}`}
+                  progressLabel={questionPresentation.progressLabel}
                   progressPercent={progressPercent}
                   progressExtra={autoSaveTimestamp ? (
                     <span className="text-xs text-gray-400">已自动保存于 {new Date(autoSaveTimestamp).toLocaleTimeString()}</span>
@@ -2164,7 +1721,7 @@ export const DetailsPage: React.FC = () => {
                   showTextInput={showTextInput}
                   answer={currentAnswer}
                   onAnswerChange={handleCurrentAnswerChange}
-                  placeholder={currentQuestion?.placeholder ?? '请输入您的答案（建议控制在适中长度）'}
+                  placeholder={questionPresentation.placeholder}
                   answerLength={currentAnswerLength}
                   maxLength={currentMaxLength}
                   limitLabel={currentLimitLabel}
@@ -2177,14 +1734,12 @@ export const DetailsPage: React.FC = () => {
                     opacity: isTransitioning ? 0 : 1,
                     transform: isTransitioning ? 'translateX(-16px)' : 'translateX(0)',
                   }}
-                  prevLabel="返回上题"
+                  prevLabel={questionPresentation.prevLabel}
                   nextButtonContent={nextButtonContent}
                   onPrev={handlePreviousQuestion}
                   onNext={handleNext}
                   disablePrev={currentQuestionIndex === 0 || submitting || isTransitioning || isCooldown}
                   disableNext={submitting || isTransitioning || isCooldown || (isCurrentRequired && currentAnswer.trim().length === 0)}
-                  prevButtonClass="generate-button w-1/4"
-                  nextButtonClass="generate-button"
                 />
 
                 <TokenIndicator
@@ -2192,31 +1747,15 @@ export const DetailsPage: React.FC = () => {
                   warningText="⚠️ 预计问卷回答较长，可能更易超时/失败。可尝试精简答案或减少问卷数量。"
                 />
 
-                {/* 多语言支持 */}
-                <div className="my-4 bg-gray-100 rounded-lg p-3">
-                  <button
-                    onClick={() => setShowLanguageSection(!showLanguageSection)}
-                    className="flex items-center justify-between w-full text-left font-medium text-gray-700 hover:text-blue-600"
-                  >
-                    <span>生成语言</span>
-                    <span className="ml-2">{showLanguageSection ? '▼' : '▶'}</span>
-                  </button>
-                  {showLanguageSection && (
-                    <div className="mt-3">
-                      <select
-                        id="language-select"
-                        value={selectedLanguage}
-                        onChange={(e) => setSelectedLanguage(e.target.value)}
-                        className="input-field"
-                        disabled={submitting}
-                      >
-                        {languages.map(lang => (
-                          <option key={lang.code} value={lang.code}>{lang.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
+                <QuestionnaireLanguageSection
+                  variant="details"
+                  expanded={showLanguageSection}
+                  onToggle={() => setShowLanguageSection(!showLanguageSection)}
+                  languages={languages}
+                  value={selectedLanguage}
+                  onChange={setSelectedLanguage}
+                  disabled={submitting}
+                />
 
                 {/* 生成方式：非流式 / 流式 */}
                 <div className="my-4 bg-gray-100 rounded-lg p-3">
@@ -2245,93 +1784,33 @@ export const DetailsPage: React.FC = () => {
                   />
                 </div>
 
-                {/* 批量回答问卷 */}
-                <div className="my-4 bg-gray-100 rounded-lg p-3">
-                  <button
-                    onClick={() => setShowBulkFillSection(!showBulkFillSection)}
-                    className="flex items-center justify-between w-full text-left font-medium text-gray-700 hover:text-blue-600"
-                  >
-                    <span>一键填充答案</span>
-                    <span className="ml-2">{showBulkFillSection ? '▼' : '▶'}</span>
-                  </button>
-                  {showBulkFillSection && (
-                    <div className="mt-3">
-                      <textarea
-                        id="bulk-answers"
-                        value={bulkAnswers}
-                        onChange={(e) => setBulkAnswers(e.target.value)}
-                        placeholder="在此处粘贴所有答案：支持每行一个、Q/A 复制内容、编号列表、JSON。"
-                        className="input-field h-20"
-                        rows={4}
-                      />
-                      <div className="flex justify-between items-center mt-2">
-                        <button onClick={handleBulkFill} className="text-sm text-blue-600 hover:underline">填充</button>
-                        <button onClick={handleClearDraft} className="text-sm text-red-600 hover:underline">清空存档</button>
-                      </div>
-                      <div className="mt-4 rounded-lg border border-blue-100 bg-white p-3">
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                          <div>
-                            <p className="text-sm font-medium text-gray-700">从角色卡 JSON 导入答案</p>
-                            <p className="mt-1 text-xs text-gray-500">支持本仓库角色 JSON、万途互通 JSON 与万途往返 JSON。</p>
-                          </div>
-                          <select
-                            value={characterImportMergeMode}
-                            onChange={(event) => setCharacterImportMergeMode(event.target.value as QuestionnaireAnswerMergeMode)}
-                            className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700"
-                          >
-                            <option value="fill-empty">只填空题</option>
-                            <option value="overwrite">覆盖匹配题</option>
-                          </select>
-                        </div>
-                        <label className="mt-3 inline-flex cursor-pointer items-center rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:border-blue-300 hover:bg-blue-100">
-                          选择角色卡 JSON
-                          <input
-                            type="file"
-                            accept="application/json,.json"
-                            className="sr-only"
-                            onChange={handleCharacterCardAnswerImport}
-                          />
-                        </label>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                {/* 批量回答问卷 + 角色卡导入（与 Desktop 同一共享区段） */}
+                <BulkAnswerTools
+                  variant="light"
+                  targets={allQuestionTargets}
+                  indexFallbackTargets={mergedQuestionTargets}
+                  answersByKey={answersByKey}
+                  onApplyAnswers={handleApplyImportedAnswers}
+                  onInfo={(message) => alert(message)}
+                  onError={(message) => setError(`⚠️ ${message}`)}
+                  onClearDraft={handleClearDraft}
+                  open={showBulkFillSection}
+                  onOpenChange={setShowBulkFillSection}
+                />
 
-                <div className="my-4 bg-blue-50 border border-blue-200 rounded-lg p-3">
-                  <button
-                    onClick={() => setShowAnswerReview(!showAnswerReview)}
-                    className="flex w-full items-center justify-between text-left text-sm font-semibold text-blue-700"
-                  >
-                    <span>答案概览</span>
-                    <span>{showAnswerReview ? '▲' : '▼'}</span>
-                  </button>
-                  {showAnswerReview && (
-                    <div className="mt-3 max-h-56 space-y-2 overflow-y-auto pr-1 text-sm">
-                      {mergedQuestions.map((item, index) => (
-                        <div key={`answer-review-${item.key}`} className="rounded-lg bg-white/90 p-3 shadow-sm">
-                          <div className="text-xs font-semibold text-pink-600">Q{index + 1}</div>
-                          <div className="mt-1 text-xs text-gray-500">
-                            {item.questionnaireTitle ? `(${item.questionnaireTitle}) ` : ''}{item.question.question}
-                          </div>
-                          <div className="mt-2 text-gray-800 whitespace-pre-wrap">
-                            {answersByKey[item.key] && answersByKey[item.key].trim().length > 0
-                              ? answersByKey[item.key]
-                              : <span className="text-gray-400">尚未填写</span>}
-                          </div>
-                          <div className="mt-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleNavigateToQuestion(index)}
-                              className="text-xs text-pink-500 hover:underline"
-                            >
-                              编辑此题
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <AnswerReviewList
+                  variant="light"
+                  items={mergedQuestionTargets.map((item) => ({
+                    key: item.key,
+                    index: item.index,
+                    question: item.question,
+                    questionnaireTitle: item.questionnaireTitle,
+                    answer: answersByKey[item.key] ?? '',
+                  }))}
+                  onEdit={handleNavigateToQuestion}
+                  open={showAnswerReview}
+                  onOpenChange={setShowAnswerReview}
+                />
 
                 {/* 错误信息显示 */}
                 {error && (
@@ -2343,7 +1822,7 @@ export const DetailsPage: React.FC = () => {
                     ⚠️ 已有 {overLimitItems.length} 条答案超过字数上限，继续提交将导致生成内容丧失原生性。
                   </div>
                 )}
-                {submitting && generationMode === 'stream' ? (
+                {submitting && generationAttemptRef.current?.dispatched && generationMode === 'stream' ? (
                   <div className="mt-4 flex justify-center">
                     <StreamStopButton
                       onClick={() => streamAbortControllerRef.current?.abort(STREAM_ABORT_REASON_USER)}
@@ -2358,30 +1837,29 @@ export const DetailsPage: React.FC = () => {
                   filenameBase="魔法少女问卷_答案备份"
                   hasContent={answerItems.length > 0}
                   buildContent={buildAnswerExportText}
+                  backupTargets={allQuestionTargets}
+                  answersByKey={answersByKey}
                   disabled={submitting || isTransitioning || isCooldown}
                 />
 
                 {/* 返回首页链接 */}
                 <div className="text-center" style={{ marginTop: '1rem' }}>
-                  <button
-                    onClick={() => router.push('/')}
-                    className="footer-link"
-                  >
-                    返回首页
-                  </button>
+                  <BackHomeLink renderLink={(props) => <Link {...props} />} />
                 </div>
               </>
             )}
-          </div>
+          </QuestionnairePageCard>
 
-          {/* 流式：通用角色卡（Markdown） */}
-          {generationMode === 'stream' && (streamingMarkdown !== null || streamedGeneralCard) && (
+          <div ref={resultSectionRef}>
+
+          {/* 结果由实际输出决定；模式控件只配置下一次请求。 */}
+          {(streamingMarkdown !== null || streamedGeneralCard) && (
             <>
               {streamedGeneralCardForDisplay && (
                 <>
                   <GeneralCharacterCard
                     general={streamedGeneralCardForDisplay}
-                    isStreaming={submitting}
+                    isStreaming={submitting && generationAttemptRef.current?.dispatched === true}
                     onStopGeneration={() => streamAbortControllerRef.current?.abort(STREAM_ABORT_REASON_USER)}
                     onSaveImage={handleSaveImage}
                     imageSaveMode={imageSaveMode}
@@ -2391,8 +1869,9 @@ export const DetailsPage: React.FC = () => {
                   <AiReasoningPanel reasoning={streamingReasoning} status={streamingReasoning?.status ?? 'idle'} compact />
                   <div className="card" style={{ marginTop: '1rem' }}>
                     <div className="text-center">
-                      <h3 className="text-lg font-medium text-blue-900" style={{ marginBottom: '1rem' }}>生成立绘</h3>
+                      <h3 className="text-lg font-medium text-gray-800" style={{ marginBottom: '1rem' }}>生成立绘</h3>
                       <CharacterPortraitAssetPanel
+                        ownerKey={resultContext ?? streamedGeneralCard}
                         prompt={streamPortraitPrompt}
                         onPortraitAssetChange={setCharacterPortraitAsset}
                       />
@@ -2406,24 +1885,25 @@ export const DetailsPage: React.FC = () => {
                   <div className="card" style={{ marginTop: '1rem' }}>
                     <div className="text-center">
                       <h3 className="text-lg font-medium text-gray-800" style={{ marginBottom: '1rem' }}>后续操作</h3>
-                      <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                        <button onClick={() => downloadStreamedGeneralCard(streamedGeneralCard)} className="generate-button flex-1">
+                      <div className="flex flex-col gap-3">
+                        <button onClick={() => downloadStreamedGeneralCard(streamedGeneralCard)} className={generationActionClassNames.secondary}>
                           下载通用角色卡
                         </button>
-                        <SaveToCloudButton
+                        {/* SaveToCloudButton 内部为「保存 + 替换」双按钮，独占一列避免与相邻按钮挤压 */}
+                        <div className="flex flex-col gap-3">
+                          <SaveToCloudButton
+                            data={streamedGeneralCard}
+                            cardType="character"
+                            buttonText="保存到云端"
+                            className={`${generationActionClassNames.primary} w-full`}
+                            style={{ marginLeft: 0 }}
+                          />
+                        </div>
+                        <ResultJsonCopyButton
                           data={streamedGeneralCard}
-                          cardType="character"
-                          buttonText="保存到云端"
-                          className="generate-button flex-1"
-                          style={{ backgroundColor: '#22c55e', backgroundImage: 'linear-gradient(to right, #22c55e, #16a34a)' }}
+                          className={generationActionClassNames.secondary}
+                          onResult={(copied) => alert(copied ? '✅ 通用角色卡 JSON 已复制到剪贴板' : '⚠️ 复制失败，请手动长按选择 JSON 内容后复制。')}
                         />
-                        <button
-                          onClick={() => void copyStreamedGeneralCard(streamedGeneralCard)}
-                          className="generate-button flex-1"
-                          style={{ backgroundColor: '#3b82f6', backgroundImage: 'linear-gradient(to right, #3b82f6, #2563eb)' }}
-                        >
-                          复制到剪贴板
-                        </button>
                       </div>
                       <JsonSizeIndicator
                         data={streamedGeneralCard}
@@ -2442,12 +1922,12 @@ export const DetailsPage: React.FC = () => {
             </>
           )}
 
-          {/* 非流式：魔法少女详细信息结果 */}
-          {generationMode === 'non-stream' && magicalGirlDetails && (
+          {/* 非流式/快速随机：魔法少女详细信息结果（不设模式门禁，快速随机在任何模式下都渲染） */}
+          {magicalGirlDetails && (
             <>
               <MagicalGirlCard
                 magicalGirl={magicalGirlDetails}
-                gradientStyle="linear-gradient(135deg, #9775fa 0%, #b197fc 100%)"
+                gradientStyle={MAGICAL_GIRL_CARD_GRADIENT}
                 onSaveImage={handleSaveImage}
                 imageSaveMode={imageSaveMode}
                 saveButtonLabel={imageSaveButtonLabel}
@@ -2461,149 +1941,52 @@ export const DetailsPage: React.FC = () => {
                   compact
                 />
               )}
-              <div className="card" style={{ marginTop: '1rem' }}>
-                <div className="space-y-5 text-left">
-                  <div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-medium text-blue-900">设定长图保存方式</span>
-                      <span className="text-xs text-gray-500">推荐：{recommendedImageMode === 'download' ? '一键下载' : '长按保存弹窗'}</span>
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2 mt-2">
-                      <button
-                        type="button"
-                        className={preferenceButtonClass(imageSaveMode === 'download')}
-                        onClick={() => setImageSaveMode('download')}
-                      >
-                        一键下载长图
-                        {recommendedImageMode === 'download' && (
-                          <span className="ml-2 inline-flex items-center rounded-full bg-indigo-100 px-2 text-[10px] font-semibold text-indigo-600">推荐</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className={preferenceButtonClass(imageSaveMode === 'modal')}
-                        onClick={() => setImageSaveMode('modal')}
-                      >
-                        长按保存弹窗
-                        {recommendedImageMode === 'modal' && (
-                          <span className="ml-2 inline-flex items-center rounded-full bg-indigo-100 px-2 text-[10px] font-semibold text-indigo-600">推荐</span>
-                        )}
-                      </button>
-                    </div>
-                    <p className="mt-2 text-xs text-gray-500">若当前浏览器不支持下载，可切换为长按模式，系统会弹出预览供保存。</p>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-medium text-blue-900">设定文件保存方式</span>
-                      <span className="text-xs text-gray-500">推荐：{recommendedJsonMode === 'download' ? '直接下载 JSON' : '复制原始数据'}</span>
-                    </div>
-                    <div className="flex flex-col sm:flex-row gap-2 mt-2">
-                      <button
-                        type="button"
-                        className={preferenceButtonClass(jsonSaveMode === 'download')}
-                        onClick={() => setJsonSaveMode('download')}
-                      >
-                        直接下载 JSON
-                        {recommendedJsonMode === 'download' && (
-                          <span className="ml-2 inline-flex items-center rounded-full bg-indigo-100 px-2 text-[10px] font-semibold text-indigo-600">推荐</span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        className={preferenceButtonClass(jsonSaveMode === 'text')}
-                        onClick={() => setJsonSaveMode('text')}
-                      >
-                        复制原始数据
-                        {recommendedJsonMode === 'text' && (
-                          <span className="ml-2 inline-flex items-center rounded-full bg-indigo-100 px-2 text-[10px] font-semibold text-indigo-600">推荐</span>
-                        )}
-                      </button>
-                    </div>
-                    <p className="mt-2 text-xs text-gray-500">两种方式可随时切换，移动端也可尝试直接下载，桌面端亦能复制备用。</p>
-                  </div>
-
-                  <p className="text-xs text-gray-400 text-center">提示：偏好设置已保存到浏览器，刷新后仍会保留；切换不会丢失生成结果。</p>
-                </div>
-              </div>
+              <DetailsSavePreferencesPanel
+                imageSaveMode={imageSaveMode}
+                onImageSaveModeChange={setImageSaveMode}
+                recommendedImageMode={recommendedImageMode}
+                jsonSaveMode={jsonSaveMode}
+                onJsonSaveModeChange={setJsonSaveMode}
+                recommendedJsonMode={recommendedJsonMode}
+              />
               {/* 关键解释抽屉 点击展开 点击关闭 */}
-              <div className="card" style={{ marginTop: '1rem' }}>
-                <div className="text-center">
-                  <button
-                    onClick={() => setShowDetails(!showDetails)}
-                    className="text-lg font-medium text-blue-900 hover:text-blue-700 transition-colors duration-200"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer' }}
-                  >
-                    {showDetails ? '点击收起设定说明' : '点击展开设定说明'} {showDetails ? '▼' : '▶'}
-                  </button>
-                  {showDetails && (
-                    <div className="text-left" style={{ marginTop: '1rem' }}>
-                      <div className="mb-4">
-                        <h4 className="font-medium text-blue-800 mb-2">1. 魔力构装（简称魔装）</h4>
-                        <p className="text-sm text-gray-700 leading-relaxed">
-                          魔法少女的本相魔力所孕育的能力具现，是魔法少女能力体系的基础。一般呈现为魔法少女在现实生活中接触过，在冥冥之中与其命运关联或映射的物体，并且与魔法少女特色能力相关。例如，泡泡机形态的魔装可以使魔法少女制造魔法泡泡，而这些泡泡可以拥有产生幻象、缓冲防护、束缚困敌等能力。这部分的内容需包含魔装的名字（通常为2字词），魔装的形态，魔装的基本能力。
-                        </p>
-                      </div>
-                      <div className="mb-4">
-                        <h4 className="font-medium text-blue-800 mb-2">2. 奇境规则</h4>
-                        <p className="text-sm text-gray-700 leading-relaxed">
-                          魔法少女的本相灵魂所孕育的能力，是魔装能力的一体两面。奇境是魔装能力在规则层面上的升华，体现为与魔装相关的规则领域，而规则的倾向则会根据魔法少女的倾向而有不同的发展。例如，泡泡机形态的魔装升华而来的奇境规则可以是倾向于守护的&ldquo;戳破泡泡的东西将会立即无效化&rdquo;，也可以是倾向于进攻的&ldquo;沾到身上的泡泡被戳破会立即遭受伤害&rdquo;。
-                        </p>
-                      </div>
-                      <div className="mb-4">
-                        <h4 className="font-medium text-blue-800 mb-2">3. 繁开</h4>
-                        <p className="text-sm text-gray-700 leading-relaxed">
-                          是魔法少女魔装能力的二段进化与解放，无论是作为魔法少女的魔力衣装还是魔装的武器外形都会发生改变。需包含繁开状态魔装名（需要包含原魔装名的每个字），繁开后的进化能力，繁开后的魔装形态，繁开后的魔法少女衣装样式（在通常变身外观上的升级与改变）。
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
+              <DetailsFieldGuidePanel
+                expanded={showDetails}
+                onToggle={() => setShowDetails(!showDetails)}
+              />
 
-              {/* 保存原始数据按钮 */}
-              <div className="card" style={{ marginTop: '1rem' }}>
-                <div className="text-center">
-                  <h3 className="text-lg font-medium text-blue-900" style={{ marginBottom: '1rem' }}>保存人物设定</h3>
-                  <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                    {resolvedResultPayload && (
-                      <>
-                        <SaveJsonButton
-                          data={resolvedResultPayload}
-                          mode={jsonSaveMode}
-                          recommendedMode={recommendedJsonMode}
-                        />
-                        <SaveToCloudButton
-                          data={resolvedResultPayload}
-                          buttonText="保存到云端"
-                          style={{ backgroundColor: '#22c55e', backgroundImage: 'linear-gradient(to right, #22c55e, #16a34a)' }}
-                        />
-                      </>
-                    )}
-                  </div>
-                  {resolvedResultPayload && (
-                    <JsonSizeIndicator
+              <QuestionnaireResultActions
+                variant="details"
+                renderLink={(props) => <Link {...props} />}
+                sizeIndicator={resolvedResultPayload && <JsonSizeIndicator
+                  data={resolvedResultPayload}
+                  warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
+                />}
+              >
+                {resolvedResultPayload && <>
+                  <SaveJsonButton
+                    data={resolvedResultPayload}
+                    mode={jsonSaveMode}
+                    recommendedMode={recommendedJsonMode}
+                    resolveFileName={resolveDetailsJsonFileName}
+                  />
+                  <div className="flex flex-col gap-3">
+                    <SaveToCloudButton
                       data={resolvedResultPayload}
-                      warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
+                      buttonText="保存到云端"
+                      className={`${generationActionClassNames.primary} w-full`}
+                      style={{ marginLeft: 0 }}
                     />
-                  )}
-                  {/* 新增：前往竞技场的入口 */}
-                  <div className="mt-2 pt-6 border-t border-gray-200">
-                    <p className="text-sm text-gray-600 mb-2">
-                      保存好你的设定文件了吗？
-                    </p>
-                    <Link href="/battle" className="footer-link text-lg text-blue-600">
-                      前往竞技场，开始战斗！→
-                    </Link>
                   </div>
-                </div>
-              </div>
+                </>}
+              </QuestionnaireResultActions>
 
               {/* 立绘生成器 */}
               <div className="card" style={{ marginTop: '1rem' }}>
                 <div className="text-center">
-                  <h3 className="text-lg font-medium text-blue-900" style={{ marginBottom: '1rem' }}>生成立绘</h3>
+                  <h3 className="text-lg font-medium text-gray-800" style={{ marginBottom: '1rem' }}>生成立绘</h3>
                   <CharacterPortraitAssetPanel
+                    ownerKey={magicalGirlDetails}
                     prompt={`${JSON.stringify(magicalGirlDetails.appearance)} , Xiabanmo, 二次元, 魔法少女`}
                     onPortraitAssetChange={setCharacterPortraitAsset}
                   />
@@ -2611,6 +1994,7 @@ export const DetailsPage: React.FC = () => {
               </div>
             </>
           )}
+          </div>
 
           <Footer textWhite={true} />
         </div>
@@ -2630,6 +2014,7 @@ export const DetailsPage: React.FC = () => {
 
         {questionnaireDetailsCard && (
           <DataCardDetailsModal
+          source={{ kind: 'local', label: '当前问卷副本' }}
             isOpen={showQuestionnaireDetailsModal}
             onClose={() => {
               setShowQuestionnaireDetailsModal(false);
@@ -2648,35 +2033,17 @@ export const DetailsPage: React.FC = () => {
         )}
 
         {/* Image Modal */}
-        {showImageModal && savedImageUrl && (
-          <div className="fixed inset-0 bg-black flex items-center justify-center"
-            style={{ backgroundColor: 'rgba(0, 0, 0, 0.7)', paddingLeft: '2rem', paddingRight: '2rem', zIndex: 1000 }}
-          >
-            <div className="bg-white rounded-lg max-w-lg w-full max-h-[80vh] overflow-auto relative">
-              <div className="sticky top-0 z-10 bg-white/95 backdrop-blur flex justify-end p-2">
-                <button
-                  onClick={() => setShowImageModal(false)}
-                  aria-label="关闭"
-                  className="text-gray-500 hover:text-gray-700 text-3xl leading-none"
-                >
-                  ×
-                </button>
-              </div>
-              <div className="px-4 pb-4">
-                <p className="text-center text-sm text-gray-600" style={{ marginTop: '0.5rem' }}>
-                  💫 长按图片保存到相册
-                </p>
-                <div className="items-center flex flex-col" style={{ padding: '0.5rem' }}>
-                  <img
-                    src={savedImageUrl}
-                    alt="魔法少女详细档案"
-                    className="w-1/2 h-auto rounded-lg mx-auto"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        <ImagePreviewModal
+          isOpen={showImageModal}
+          imageUrl={savedImageUrl}
+          imageAlt="魔法少女详细档案"
+          hint="💫 长按图片保存到相册"
+          imageWidth="half"
+          closeOnBackdrop={false}
+          closeButtonAriaLabel="关闭"
+          zIndexClassName="z-[1000]"
+          onClose={() => setShowImageModal(false)}
+        />
 
       </div>
     </>

@@ -1,3 +1,5 @@
+import { config } from '@/lib/config';
+import type { RestoreDataCardResult, SoftDeleteDataCardResult } from '@/lib/db/repositories/data-cards-core';
 import { generateUUID } from './core';
 import type { DataCardListPage } from '@/lib/data-card-list-page';
 import type {
@@ -64,11 +66,11 @@ type DataCardsRepoBundle = {
   countUserUsedDataCardSlots: (db: unknown, userId: number, excludeCardId?: string) => Promise<number>;
   getDataCardUpdateByDataCardId: (db: unknown, dataCardId: string) => Promise<any | null>;
   deleteDataCardUpdateByDataCardId: (db: unknown, dataCardId: string) => Promise<void>;
-  softDeleteDataCardByIdAndUser: (db: unknown, cardId: string, userId: number) => Promise<number>;
+  softDeleteDataCardByIdAndUser: (db: unknown, cardId: string, userId: number, limit: number) => Promise<SoftDeleteDataCardResult>;
   permanentlyDeleteDataCardsByUserAndIds: (db: unknown, userId: number, ids: string[]) => Promise<number>;
   listUserRecycleBinDataCards: (db: unknown, userId: number) => Promise<any[]>;
-  listUserRecycleBinDataCardIds: (db: unknown, userId: number) => Promise<string[]>;
-  restoreDataCardByIdAndUser: (db: unknown, cardId: string, userId: number) => Promise<number>;
+  pruneUserRecycleBinDataCards: (db: unknown, userId: number, keep: number) => Promise<string[]>;
+  restoreDataCardByIdAndUser: (db: unknown, cardId: string, userId: number, defaultCapacity: number) => Promise<RestoreDataCardResult>;
   hasDataCardOwnership: (db: unknown, cardId: string, userId: number) => Promise<boolean>;
   getDataCardByIdWithAuthorAndTags: (
     db: unknown,
@@ -148,7 +150,7 @@ const readDataCardsRepoBundle = async (): Promise<DataCardsRepoBundle | null> =>
       softDeleteDataCardByIdAndUser: repo.softDeleteDataCardByIdAndUser as DataCardsRepoBundle['softDeleteDataCardByIdAndUser'],
       permanentlyDeleteDataCardsByUserAndIds: repo.permanentlyDeleteDataCardsByUserAndIds as DataCardsRepoBundle['permanentlyDeleteDataCardsByUserAndIds'],
       listUserRecycleBinDataCards: repo.listUserRecycleBinDataCards as DataCardsRepoBundle['listUserRecycleBinDataCards'],
-      listUserRecycleBinDataCardIds: repo.listUserRecycleBinDataCardIds as DataCardsRepoBundle['listUserRecycleBinDataCardIds'],
+      pruneUserRecycleBinDataCards: repo.pruneUserRecycleBinDataCards as DataCardsRepoBundle['pruneUserRecycleBinDataCards'],
       restoreDataCardByIdAndUser: repo.restoreDataCardByIdAndUser as DataCardsRepoBundle['restoreDataCardByIdAndUser'],
       hasDataCardOwnership: repo.hasDataCardOwnership as DataCardsRepoBundle['hasDataCardOwnership'],
       getDataCardByIdWithAuthorAndTags: repo.getDataCardByIdWithAuthorAndTags as DataCardsRepoBundle['getDataCardByIdWithAuthorAndTags'],
@@ -452,20 +454,13 @@ export async function deleteDataCardUpdate(dataCardId: string): Promise<boolean>
   }
 }
 
-// 删除数据卡
-export async function deleteDataCard(id: string, userId: number): Promise<boolean> {
-  try {
-    const bundle = await readDataCardsRepoBundle();
-    if (!bundle) return false;
-    const changes = await bundle.softDeleteDataCardByIdAndUser(bundle.db, id, userId);
-    return changes > 0;
-  } catch (error) {
-    console.error('删除数据卡失败:', error);
-    return false;
-  }
+// 普通删除只移入回收站；容量不足和存储故障不能伪装成删除成功或不存在。
+export async function deleteDataCard(id: string, userId: number): Promise<SoftDeleteDataCardResult> {
+  const bundle = await readDataCardsRepoBundleStrict();
+  return bundle.softDeleteDataCardByIdAndUser(bundle.db, id, userId, config.RECYCLE_BIN_LIMIT);
 }
 
-// 永久删除（物理删除）指定的数据卡
+// 永久删除（物理删除）回收站中指定的数据卡
 export async function permanentlyDeleteDataCards(ids: string[], userId: number): Promise<number> {
   if (!ids.length) {
     return 0;
@@ -494,33 +489,19 @@ export async function getUserRecycleBinCards(userId: number): Promise<any[]> {
 }
 
 // 从回收站恢复数据卡
-export async function restoreDataCard(cardId: string, userId: number): Promise<boolean> {
-  try {
-    const bundle = await readDataCardsRepoBundle();
-    if (!bundle) return false;
-    const changes = await bundle.restoreDataCardByIdAndUser(bundle.db, cardId, userId);
-    return changes > 0;
-  } catch (error) {
-    console.error('恢复数据卡失败:', error);
-    return false;
-  }
+export async function restoreDataCard(cardId: string, userId: number): Promise<RestoreDataCardResult> {
+  const bundle = await readDataCardsRepoBundle();
+  if (!bundle) throw new Error('未检测到可用的 D1 连接，无法恢复数据卡');
+  return bundle.restoreDataCardByIdAndUser(bundle.db, cardId, userId, config.DEFAULT_DATA_CARD_CAPACITY);
 }
 
-// 裁剪回收站，只保留最新的 keep 条目
+// 显式裁剪辅助能力，只保留最新的 keep 条目；普通删除不得调用。
 export async function pruneUserRecycleBin(userId: number, keep: number): Promise<string[]> {
   try {
     const bundle = await readDataCardsRepoBundle();
     if (!bundle) return [];
 
-    const ids = await bundle.listUserRecycleBinDataCardIds(bundle.db, userId);
-    const safeKeep = Math.max(0, Math.floor(keep));
-    if (ids.length <= safeKeep) {
-      return [];
-    }
-
-    const idsToDelete = ids.slice(safeKeep);
-    await bundle.permanentlyDeleteDataCardsByUserAndIds(bundle.db, userId, idsToDelete);
-    return idsToDelete;
+    return await bundle.pruneUserRecycleBinDataCards(bundle.db, userId, keep);
   } catch (error) {
     console.error('裁剪回收站失败:', error);
     return [];

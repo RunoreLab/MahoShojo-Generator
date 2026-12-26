@@ -3,7 +3,8 @@
 import { useMemo, useState } from 'react';
 
 import type { Preset } from '@/lib/presets';
-import { PresetGridPicker } from '@/components/PresetGridPicker';
+import { handleCharacterPresetDownloadClick } from '@/lib/client/character-preset-download';
+import { CharacterPresetPicker } from '@mahoshojo/ui-web/arena';
 
 import { useBattleStore } from '../stores/useBattleStore';
 import { BattleStoreState, Combatant, hasCombatantLimit, MAX_COMBATANTS } from '../types';
@@ -27,7 +28,8 @@ export function PresetSelector() {
   const combatantFilenames = useMemo(
     () =>
       combatants
-        .filter((item): item is Combatant & { filename: string } => 'filename' in item)
+        .filter((item): item is Combatant & { filename: string } => 'filename' in item
+          && !('cardLibrarySelectionId' in item && item.cardLibrarySelectionId))
         .map((item) => item.filename),
     [combatants]
   );
@@ -86,29 +88,19 @@ export function PresetSelector() {
   }
 
   return (
-    <>
-      <PresetGridPicker
-        title="选择预设魔法少女"
-        presets={grouped.magicalGirl}
-        currentPage={mgPage}
-        onPageChange={setMgPage}
-        disabled={isGenerating}
-        maxSelected={maxSelected}
-        selectedFilenames={combatantFilenames}
-        loadingFilename={loadingPreset}
-        onToggle={handleSelect}
-      />
-      <PresetGridPicker
-        title="选择预设残兽"
-        presets={grouped.canshou}
-        currentPage={canshouPage}
-        onPageChange={setCanshouPage}
-        disabled={isGenerating}
-        maxSelected={maxSelected}
-        selectedFilenames={combatantFilenames}
-        loadingFilename={loadingPreset}
-        onToggle={handleSelect}
-      />
-    </>
+    <CharacterPresetPicker
+      grouped={grouped}
+      magicalGirlPage={mgPage}
+      onMagicalGirlPageChange={setMgPage}
+      canshouPage={canshouPage}
+      onCanshouPageChange={setCanshouPage}
+      disabled={isGenerating}
+      maxSelected={maxSelected}
+      selectedFilenames={combatantFilenames}
+      loadingFilename={loadingPreset}
+      onToggle={handleSelect}
+      getDownloadHref={(filename) => `/presets/${encodeURIComponent(filename)}`}
+      onDownloadLinkClick={handleCharacterPresetDownloadClick}
+    />
   );
 }

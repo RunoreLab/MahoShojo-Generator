@@ -1,7 +1,11 @@
 'use client';
 
+import { generationActionClassNames, generationSubmitClassName } from '@mahoshojo/ui-web/generation-actions';
+import { ResultJsonCopyButton, useGeneratedResultAutoScroll, TokenIndicator } from '@mahoshojo/ui-web/details-controls';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
+import { BackHomeLink } from '@mahoshojo/ui-web/shell';
+import { useUnsavedPageGuard } from '@mahoshojo/ui-web/client';
 import { useAppRouterAdapter } from '@/lib/app-router-adapter';
 import { getSensitiveWordRedirectTarget } from '@/lib/content-safety/client';
 import { useProviderModeCooldown } from '@/lib/cooldown';
@@ -12,7 +16,6 @@ import AiReasoningPanel from '@/components/ai/AiReasoningPanel';
 import { ProviderCooldownNotice } from '@/components/ai/ProviderCooldownNotice';
 import { JsonSizeIndicator } from '@/components/shared/JsonSizeIndicator';
 import { ErrorMessage } from '@/components/ErrorMessage';
-import { EncyclopediaLinks } from '@/components/encyclopedia/EncyclopediaLinks';
 import { convertDataCard, createBlankDataCard } from '@/lib/data-card-converter';
 import { GenerationModeSwitcher, type GenerationMode } from '@/components/shared/GenerationModeSwitcher';
 import { StreamStopButton } from '@/components/shared/StreamStopButton';
@@ -22,41 +25,37 @@ import { readJsonOrTextFromResponse, resolveApiErrorMessage } from '@/lib/client
 import { AI_META_REQUEST_HEADER, AI_META_REQUEST_VALUE, readJsonWithAiMeta } from '@/lib/client/read-json-with-ai-meta';
 import { formatHttpErrorMessage } from '@/lib/client/httpError';
 import { downloadBlob } from '@/lib/client/blobUrl';
-import { authStorage } from '@/lib/auth';
 import { useGenerationApiIntentLatch } from '@/lib/use-generation-api-intent-latch';
 import { STREAM_ABORT_REASON_USER } from '@/lib/stream/abort';
 import { buildCustomProviderRequestPayload } from '@/lib/ai/custom-provider';
 import {
+  SCENARIO_PREFERENCE_KEY,
+  migrateScenarioAdvancedPreference,
   clearScenarioPageDraft,
-  readScenarioPageDraft,
+  readScenarioPageDraftState,
+  buildScenarioPageDraftPayload,
   writeScenarioPageDraft,
 } from '@/lib/scenario-page-draft';
 import type { AIReasoningEnvelope } from '@/types/ai-reasoning';
+// 引导性问题 / 留空字段 / 初始回答与 Desktop 共源（ui-web/scenario）：
+// answers 以 label 为键直接进 prompt，双端口径必须一致。
+import {
+  ScenarioPageLayout,
+  ScenarioFormSections,
+  ScenarioDraftNotice,
+  SCENARIO_CLEAR_DRAFT_CONFIRM,
+  GeneralScenarioEditor,
+  ScenarioResultSurface,
+  ScenarioResultContent,
+  ScenarioResultActions,
+  ScenarioTitleField,
+  ScenarioQuestionFields,
+  ScenarioBlankFields,
+  ScenarioLanguageField,
+  SCENARIO_OPTIONAL_FIELDS as optionalFields,
+  createInitialScenarioAnswers,
+} from '@mahoshojo/ui-web/scenario';
 
-// 定义引导性问题
-const scenarioQuestions = [
-  { id: 'scene', label: '故事发生的场景是怎样的？', placeholder: '例如：黄昏时分的废弃钟楼顶端，晚风吹拂，可以俯瞰整座城市...' },
-  { id: 'roles', label: '场景中有需要出现的角色（NPC）吗？', placeholder: '【强烈建议】此项填写“未指定”，让AI不生成此项内容。如果需要添加场景固定角色，则在此处填写。' },
-  { id: 'events', label: '角色们在这里需要做什么核心事件？', placeholder: '例如：进行一场一对一的决斗；合作解开一个古老的谜题；接受一次特别的采访...' },
-  { id: 'atmosphere', label: '希望故事的整体氛围是怎样的？', placeholder: '例如：轻松愉快、紧张悬疑、悲伤感人、热血沸腾...' },
-  { id: 'development', label: '故事可能会有哪些有趣的发展方向？', placeholder: '例如：决斗中途有第三方介入；谜题的答案指向一个惊人的秘密；采访者突然问了一个尖锐的问题...' },
-];
-
-const createInitialScenarioAnswers = (): Record<string, string> =>
-  scenarioQuestions.reduce((acc, q) => ({ ...acc, [q.label]: '' }), {});
-
-// 定义可供用户选择留空的字段列表
-// 这里的 'value' 必须精确对应 Zod Schema 中的路径
-const optionalFields = [
-  { label: '场景时间', value: 'elements.scene.time' },
-  { label: '场景地点', value: 'elements.scene.place' },
-  { label: '场景特征', value: 'elements.scene.features' },
-  { label: '预设NPC', value: 'elements.roles' },
-  { label: '故事氛围', value: 'elements.atmosphere' },
-  { label: '发展方向', value: 'elements.development' },
-];
-
-const SCENARIO_PREFERENCE_KEY = 'mahoshojo.scenario.preferences.v1';
 
 type RateLimitError = Error & {
   retryAfterSeconds?: number;
@@ -64,6 +63,8 @@ type RateLimitError = Error & {
 
 export const ScenarioPage: React.FC = () => {
   const generationApiIntentLatch = useGenerationApiIntentLatch();
+  const resultSectionRef = useRef<HTMLDivElement | null>(null);
+  const beginResultNavigation = useGeneratedResultAutoScroll(resultSectionRef);
   const router = useAppRouterAdapter();
   const [answers, setAnswers] = useState<Record<string, string>>(createInitialScenarioAnswers);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -80,6 +81,10 @@ export const ScenarioPage: React.FC = () => {
   const [userProviderConfig, setUserProviderConfig] = useState<UserAIProviderConfig | null>(null);
   const [autoSaveTimestamp, setAutoSaveTimestamp] = useState<number | null>(null);
   const [draftRestoreReady, setDraftRestoreReady] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const draftStorageBlocked = useRef(false);
+  const unsavedDraft = useRef(false);
+  const blockedDraftBaseline = useRef<string | null>(null);
 
   // 根据是否使用自定义 Key 动态调整冷却时间：官方 60s，自定义 3s
   const isUserCustomKey = userProviderConfig?.providerId !== 'system' && !!userProviderConfig?.apiKey?.trim();
@@ -122,9 +127,6 @@ export const ScenarioPage: React.FC = () => {
       if (typeof parsed?.selectedLanguage === 'string') {
         setSelectedLanguage(parsed.selectedLanguage);
       }
-      if (typeof parsed?.isAdvancedVisible === 'boolean') {
-        setIsAdvancedVisible(parsed.isAdvancedVisible);
-      }
       if (Array.isArray(parsed?.fieldsToKeepEmpty)) {
         const allowed = new Set(optionalFields.map(field => field.value));
         const filtered = parsed.fieldsToKeepEmpty.filter((value: unknown) => typeof value === 'string' && allowed.has(value));
@@ -136,7 +138,14 @@ export const ScenarioPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const restored = readScenarioPageDraft();
+    const advanced = migrateScenarioAdvancedPreference();
+    if (advanced.value !== undefined) setIsAdvancedVisible(advanced.value);
+    const result = readScenarioPageDraftState();
+    if (result.status === 'unreadable' || advanced.failed) {
+      draftStorageBlocked.current = true;
+      setDraftError('旧草稿无法读取，已保留原数据；可以继续填写和生成，当前新内容请先保存或复制。');
+    }
+    const restored = result.stored;
     if (!restored) {
       setDraftRestoreReady(true);
       return;
@@ -145,7 +154,7 @@ export const ScenarioPage: React.FC = () => {
     setAnswers({ ...createInitialScenarioAnswers(), ...restored.payload.answers });
     setScenarioTitleHint(restored.payload.scenarioTitleHint);
     setFieldsToKeepEmpty(restored.payload.fieldsToKeepEmpty);
-    setIsAdvancedVisible(restored.payload.isAdvancedVisible);
+    setIsAdvancedVisible(advanced.value ?? restored.payload.isAdvancedVisible);
     setSelectedLanguage(restored.payload.selectedLanguage);
     setGenerationMode(restored.payload.generationMode);
     setGeneralScenarioDraft(restored.payload.generalScenarioDraft);
@@ -155,25 +164,27 @@ export const ScenarioPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || !draftRestoreReady || draftStorageBlocked.current) return;
     try {
       const payload = {
         generationMode,
         scenarioTitleHint,
         selectedLanguage,
-        isAdvancedVisible,
         fieldsToKeepEmpty,
       };
-      window.localStorage.setItem(SCENARIO_PREFERENCE_KEY, JSON.stringify(payload));
+      const raw = window.localStorage.getItem(SCENARIO_PREFERENCE_KEY);
+      const previous = raw === null ? {} : JSON.parse(raw);
+      if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return;
+      window.localStorage.setItem(SCENARIO_PREFERENCE_KEY, JSON.stringify({ ...previous, ...payload }));
     } catch {
       // localStorage 可能不可用，忽略
     }
-  }, [generationMode, scenarioTitleHint, selectedLanguage, isAdvancedVisible, fieldsToKeepEmpty]);
+  }, [draftRestoreReady, generationMode, scenarioTitleHint, selectedLanguage, fieldsToKeepEmpty]);
 
   useEffect(() => {
     if (!draftRestoreReady) return;
 
-    const stored = writeScenarioPageDraft({
+    const input = {
       answers,
       scenarioTitleHint,
       fieldsToKeepEmpty,
@@ -182,8 +193,13 @@ export const ScenarioPage: React.FC = () => {
       generationMode,
       generalScenarioDraft,
       generalScenarioDraftEdited,
-    });
-
+    };
+    const snapshot = JSON.stringify(buildScenarioPageDraftPayload(input));
+    if (draftStorageBlocked.current) { blockedDraftBaseline.current ??= snapshot; unsavedDraft.current = snapshot !== blockedDraftBaseline.current; return; }
+    const stored = writeScenarioPageDraft(input);
+    unsavedDraft.current = stored === null;
+    if (!unsavedDraft.current) { setDraftError(null); }
+    else setDraftError('草稿写入失败，当前内容仅保留在此页面。请先保存或复制内容。');
     setAutoSaveTimestamp(stored?.updatedAt ?? null);
   }, [
     answers,
@@ -197,17 +213,24 @@ export const ScenarioPage: React.FC = () => {
     selectedLanguage,
   ]);
 
+  useUnsavedPageGuard(() => unsavedDraft.current || ((draftStorageBlocked.current || draftError !== null) && (resultData !== null || generalScenarioDraft !== null)));
+
+
   const handleAnswerChange = (id: string, value: string) => {
     setAnswers(prev => ({ ...prev, [id]: value }));
   };
 
   const handleClearScenarioDraft = useCallback(() => {
-    if (typeof window !== 'undefined' && !window.confirm('确定要清空当前页面的本地草稿吗？')) {
+    if (typeof window !== 'undefined' && !window.confirm(SCENARIO_CLEAR_DRAFT_CONFIRM)) {
       return;
     }
 
-    clearScenarioPageDraft();
-    if (typeof window !== 'undefined') {
+    if (!draftStorageBlocked.current) {
+      if (!clearScenarioPageDraft()) { setDraftError('清空草稿失败，当前内容仍保留。'); return; }
+      unsavedDraft.current = false;
+      setDraftError(null);
+    }
+    if (typeof window !== 'undefined' && !draftStorageBlocked.current) {
       try {
         window.localStorage.removeItem(SCENARIO_PREFERENCE_KEY);
       } catch {
@@ -222,6 +245,7 @@ export const ScenarioPage: React.FC = () => {
     setSelectedLanguage('zh-CN');
     setGenerationMode('non-stream');
     setGeneralScenarioDraft(null);
+    setStreamingReasoning(null);
     setGeneralScenarioDraftEdited(false);
     setAutoSaveTimestamp(null);
     setError(null);
@@ -323,10 +347,8 @@ export const ScenarioPage: React.FC = () => {
       }
 
       const endpoint = generationMode === 'stream' ? '/api/generate-scenario-stream?format=sse' : '/api/generate-scenario';
-      const activityHeaders = await authStorage.getActivityHeaders();
       const requestHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
-        ...activityHeaders,
       };
       if (generationMode === 'stream') {
         requestHeaders.Accept = 'text/event-stream';
@@ -340,6 +362,7 @@ export const ScenarioPage: React.FC = () => {
       }
       const generationIntent = generationApiIntentLatch.tryAcquire();
       if (!generationIntent) return;
+      const revealGeneratedResult = beginResultNavigation(generationIntent, streamController?.signal);
       const response = await generationIntent.dispatch(endpoint, {
         method: 'POST',
         headers: requestHeaders,
@@ -384,10 +407,12 @@ export const ScenarioPage: React.FC = () => {
           throw new Error('流式控制器初始化失败');
         }
         const { text: markdown, outputSafetyStatus, wasAborted, abortReason } = await readSafeTextAndReasoningStreamFromResponse(response, {
+          onTimeoutNotice: setStreamNotice,
           abortController: controller,
           label: '情景卡（流式）',
           onText: (text) => {
             setGeneralScenarioDraft((prev: any) => (prev ? { ...prev, content: text } : prev));
+            if (text.trim()) revealGeneratedResult();
           },
           onReasoning: (reasoning) => setStreamingReasoning(reasoning),
           safetyReason: '使用危险符文',
@@ -427,6 +452,7 @@ export const ScenarioPage: React.FC = () => {
 
       const { data: result, aiMeta } = await readJsonWithAiMeta<any>(response);
       setResultData(result);
+      revealGeneratedResult();
       setNonStreamReasoning(aiMeta?.aiReasoning ?? null);
       shouldStartCooldown = true;
 
@@ -460,16 +486,10 @@ export const ScenarioPage: React.FC = () => {
     downloadBlob(blob, `${data?.templateId === '通用情景' ? '通用情景' : '情景'}_${title}.json`);
   };
 
-  const copyToClipboard = (data: any) => {
-    const jsonData = JSON.stringify(data, null, 2);
-    navigator.clipboard.writeText(jsonData)
-      .then(() => alert('已复制到剪贴板！'))
-      .catch(() => alert('复制失败'));
-  };
-
   const handleCreateBlankGeneralScenario = () => {
     const blank = createBlankDataCard('general-scenario');
     setGeneralScenarioDraft(blank);
+    setStreamingReasoning(null);
     setGeneralScenarioDraftEdited(true);
   };
 
@@ -499,97 +519,18 @@ export const ScenarioPage: React.FC = () => {
   }, [resultData, resignDataCard, verifyOrigin]);
 
   return (
-    <>
-      <div className="magic-background-white">
-        <div className="container">
-            <div className="card">
-              <div className="text-center mb-4">
-                <div className="flex justify-center items-center" style={{ marginBottom: '1rem' }}>
-                  <img src="/scenario-shadow.webp" width={360} height={40} alt="箱庭物语" />
-                </div>
-                <p className="subtitle mt-2">情景生成器，创建独一无二的舞台，上演属于你的故事</p>
-                <EncyclopediaLinks
-                  items={[
-                    { slug: 'scenario-generator', text: '百科：箱庭物语（情景生成器）' },
-                    { slug: 'scenario-advanced', text: '百科：情景卡进阶（继承与长线）' },
-                  ]}
-                />
-              </div>
-
-              <div className="space-y-6">
-                <div className="flex flex-col gap-2 rounded-lg border border-amber-100 bg-amber-50 px-3 py-2 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between">
-                  <span>
-                    {autoSaveTimestamp
-                      ? `已自动保存于 ${new Date(autoSaveTimestamp).toLocaleTimeString()}`
-                      : '当前输入会自动保存到浏览器，本页刷新后可恢复。'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleClearScenarioDraft}
-                    className="text-left font-semibold text-amber-800 hover:text-amber-950 sm:text-right"
-                  >
-                    清空本地草稿
-                  </button>
-                </div>
-
-                <div className="input-group">
-                  <label htmlFor="scenario-title-hint" className="input-label">情景标题（可选）</label>
-                  <input
-                    id="scenario-title-hint"
-                    value={scenarioTitleHint}
-                    onChange={(e) => setScenarioTitleHint(e.target.value)}
-                    placeholder="例如：深夜车站、雨夜访谈、黄昏钟楼"
-                    className="input-field"
-                    disabled={isGenerating}
-                  />
-                  <p className="text-xs text-gray-500 mt-1">用于流式生成时的标题回退；非流式会由 AI 自动命名。</p>
-                </div>
-
-                {scenarioQuestions.map(q => (
-                  <div key={q.id} className="input-group">
-                  <label htmlFor={q.id} className="input-label">{q.label}</label>
-                  <textarea
-                    id={q.id}
-                    value={answers[q.label]}
-                    onChange={(e) => handleAnswerChange(q.label, e.target.value)}
-                    placeholder={q.placeholder}
-                    className="input-field resize-y h-24"
-                    rows={3}
-                  />
-                </div>
-                ))}
-            </div>
-
-            {/* 高级选项UI */}
-            <div className="input-group mt-6">
-              <button
-                onClick={() => setIsAdvancedVisible(!isAdvancedVisible)}
-                className="text-sm font-semibold text-purple-700 hover:underline focus:outline-none"
-              >
-                {isAdvancedVisible ? '▼ ' : '▶ '}高级选项：强制留空字段
-              </button>
-              {isAdvancedVisible && (
-                <div className="mt-3 p-4 bg-purple-50 border border-purple-200 rounded-lg">
-                  <p className="text-xs text-gray-600 mb-3">勾选你希望AI在生成时强制留空的字段，以获得更灵活的情景文件。</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {optionalFields.map(field => (
-                      <label key={field.value} className="flex items-center text-sm cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={fieldsToKeepEmpty.includes(field.value)}
-                          onChange={() => handleOptionalFieldChange(field.value)}
-                          className="h-4 w-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500"
-                        />
-                        <span className="ml-2 text-gray-700">{field.label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="input-group mt-6">
-              <AiProviderSelector onConfigChange={setUserProviderConfig} />
+    <ScenarioPageLayout
+      onNavigate={(href) => router.push(href)}
+      controls={(
+        <ScenarioFormSections
+          inputs={<>
+            <ScenarioDraftNotice saveUnavailable={!!draftError} storageLabel="浏览器" updatedAt={autoSaveTimestamp} disabled={isGenerating} onClear={handleClearScenarioDraft} feedback={draftError && <p role="alert" className="mt-2 text-sm text-red-600">{draftError}</p>} />
+            <ScenarioTitleField value={scenarioTitleHint} onChange={setScenarioTitleHint} disabled={isGenerating} />
+            <ScenarioQuestionFields answers={answers} onChange={handleAnswerChange} />
+          </>}
+          advanced={<ScenarioBlankFields expanded={isAdvancedVisible} onToggle={() => setIsAdvancedVisible(!isAdvancedVisible)} fields={fieldsToKeepEmpty} onChange={handleOptionalFieldChange} />}
+          provider={<>
+            <AiProviderSelector onConfigChange={setUserProviderConfig} />
               <p className="text-xs text-gray-500 mt-1">
                 若需使用自备模型，请先选择供应商与模型并填写对应 API Key。
               </p>
@@ -597,37 +538,10 @@ export const ScenarioPage: React.FC = () => {
                 currentMode={providerCooldownMode}
                 currentIsCooldown={isCooldown}
                 otherRemainingTime={otherRemainingTime}
-              />
-            </div>
-
-            {/* 多语言支持 */}
-            <div className="input-group mt-6">
-              <label htmlFor="language-select" className="input-label">
-                <img src="/globe.svg" alt="Language" className="inline-block w-4 h-4 mr-2" />
-                生成语言
-              </label>
-              <select
-                id="language-select"
-                value={selectedLanguage}
-                onChange={(e) => setSelectedLanguage(e.target.value)}
-                className="input-field"
-                disabled={isGenerating}
-              >
-                {languages.map(lang => (
-                  <option key={lang.code} value={lang.code}>{lang.name}</option>
-                ))}
-              </select>
-            </div>
-
-            {/* 成功提示信息 */}
-            {!isGenerating && generationMode === 'non-stream' && resultData && (
-              <div className="text-center text-sm text-green-600 my-2 font-semibold">
-                🎉 情景生成成功！结果已显示在下方。
-              </div>
-            )}
-
-            <div className="input-group mt-6">
-              <GenerationModeSwitcher
+              /></>}
+          language={<ScenarioLanguageField value={selectedLanguage} languages={languages} onChange={setSelectedLanguage} disabled={isGenerating} />}
+          mode={<>
+            <GenerationModeSwitcher
                 label="生成方式"
                 value={generationMode}
                 disabled={isGenerating}
@@ -638,11 +552,9 @@ export const ScenarioPage: React.FC = () => {
                 {generationMode === 'stream'
                   ? '提示：选择流式生成后，将实时输出 Markdown，并直接生成【通用情景卡】（templateId=通用情景）。标题会尝试从输出中解析，失败则回退到你填写的标题或“情景”。'
                   : '提示：非流式生成会返回结构化情景 JSON（含 elements 等字段），更适合与竞技场/进阶玩法联动。'}
-              </p>
-            </div>
-
-            <div className="mt-4 flex flex-col gap-3">
-              <button onClick={handleGenerate} disabled={isGenerating || isCooldown} className="generate-button">
+              </p></>}
+          actions={<>
+            <button onClick={handleGenerate} disabled={isGenerating || isCooldown} className={generationSubmitClassName}>
                 {isCooldown ? `冷却中 (${remainingTime}s)` : isGenerating ? '正在构建舞台...' : '生成情景'}
               </button>
               {isGenerating && generationMode === 'stream' ? (
@@ -652,13 +564,19 @@ export const ScenarioPage: React.FC = () => {
                     label="停止生成"
                   />
                 </div>
-              ) : null}
-            </div>
+              ) : null}</>}
+          tokens={<TokenIndicator text={[...Object.values(answers), scenarioTitleHint].filter((item) => item.trim()).join('\n\n')} />}
+          feedback={<>
+            {!isGenerating && resultData && <div className="text-center text-sm text-green-600 my-2 font-semibold">🎉 情景生成成功！结果已显示在下方。</div>}
             {error && <ErrorMessage message={error} className="error-message mt-4" />}
             {streamNotice ? <div className="mt-3 text-center text-sm text-amber-700">{streamNotice}</div> : null}
-          </div>
-
-          {generationMode === 'non-stream' && resultData && (
+          </>}
+        />
+      )}
+      results={(
+        <div ref={resultSectionRef}>
+          {/* 结果由实际完成的数据决定；生成方式只编辑下一次请求。 */}
+          {resultData && (
             <>
               {nonStreamReasoning && (
                 <AiReasoningPanel
@@ -668,127 +586,46 @@ export const ScenarioPage: React.FC = () => {
                   compact
                 />
               )}
-              <div className="card mt-6">
+              <ScenarioResultSurface label="结构化情景结果">
                 <h2 className="text-2xl font-bold text-center mb-4">{resultData.title}</h2>
-                <div className="bg-gray-100 p-4 rounded-lg font-mono text-xs overflow-x-auto">
-                  <pre>{JSON.stringify(resultData, null, 2)}</pre>
-                </div>
-                <div className="flex flex-col md:flex-row justify-center mt-6">
-                  <button onClick={() => downloadJson(resultData)} className="generate-button flex-1">
-                    下载情景文件
-                  </button>
-                  <SaveToCloudButton
+                <ScenarioResultContent data={resultData} />
+                <ScenarioResultActions
+                  saveActions={<SaveToCloudButton data={resultData} buttonText="保存到云端" presentation="generation-result" />}
+                  exportActions={<>
+                    <button onClick={() => downloadJson(resultData)} className={`${generationActionClassNames.secondary} flex-1`}>
+                      下载情景文件
+                    </button>
+                    <ResultJsonCopyButton data={resultData} className={`${generationActionClassNames.secondary} flex-1`} onResult={(copied) => alert(copied ? '已复制到剪贴板！' : '复制失败')} />
+                  </>}
+                  sizeIndicator={<JsonSizeIndicator
                     data={resultData}
-                    buttonText="保存到云端"
-                    className="generate-button flex-1"
-                    style={{ backgroundColor: '#22c55e', backgroundImage: 'linear-gradient(to right, #22c55e, #16a34a)' }}
-                  />
-                  <button onClick={() => copyToClipboard(resultData)} className="generate-button flex-1" style={{ backgroundColor: '#3b82f6', backgroundImage: 'linear-gradient(to right, #3b82f6, #2563eb)' }}>
-                    复制到剪贴板
-                  </button>
-                </div>
-                <JsonSizeIndicator
-                  data={resultData}
-                  warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
+                    warningText="⚠️ 接近云端数据卡大小上限，保存/替换可能失败，请先精简数据。"
+                  />}
                 />
-              </div>
+              </ScenarioResultSurface>
             </>
           )}
 
-          <div className="card mt-6">
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-col md:flex-row justify-between gap-2">
-                <h2 className="text-xl font-bold">通用情景卡（Markdown）</h2>
-                <div className="flex gap-2">
-                  <button onClick={handleCreateBlankGeneralScenario} className="generate-button flex-1" style={{ backgroundColor: '#a855f7', backgroundImage: 'linear-gradient(to right, #a855f7, #7c3aed)' }}>
-                    创建空白通用情景卡
-                  </button>
-                  <button
-                    onClick={() => void handleConvertToGeneralScenario()}
-                    disabled={!resultData}
-                    className="generate-button flex-1"
-                    style={{ backgroundColor: '#10b981', backgroundImage: 'linear-gradient(to right, #10b981, #059669)' }}
-                  >
-                    将生成结果转为通用情景卡
-                  </button>
-                </div>
-              </div>
+          <GeneralScenarioEditor
+            draft={generalScenarioDraft}
+            onCreate={handleCreateBlankGeneralScenario}
+            onConvert={() => void handleConvertToGeneralScenario()}
+            canConvert={!!resultData}
+            disabled={isGenerating}
+            onChange={(patch) => { setGeneralScenarioDraftEdited(true); setGeneralScenarioDraft((prev: any) => ({ ...prev, ...patch })); }}
+            reasoning={<AiReasoningPanel reasoning={streamingReasoning} status={streamingReasoning?.status ?? 'idle'} compact />}
+            actions={generalScenarioDraft && <>
+              <button onClick={() => downloadJson(generalScenarioDraft)} className={`${generationActionClassNames.secondary} flex-1`}>下载通用情景卡</button>
+              <SaveToCloudButton data={generalScenarioDraft} cardType="scenario" buttonText="保存到云端" className={`${generationActionClassNames.primary} flex-1`} />
+              <ResultJsonCopyButton data={generalScenarioDraft} className={`${generationActionClassNames.secondary} flex-1`} onResult={(copied) => alert(copied ? '已复制到剪贴板！' : '复制失败')} />
+            </>}
+            sizeIndicator={generalScenarioDraft && <JsonSizeIndicator data={generalScenarioDraft} warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。" />}
+          />
 
-              {generalScenarioDraft && (
-                <>
-                  <div className="space-y-4">
-                    <div className="input-group">
-                      <label className="input-label">情景名称</label>
-                      <input
-                        type="text"
-                        value={generalScenarioDraft.title || ''}
-                        onChange={(e) => {
-                          setGeneralScenarioDraftEdited(true);
-                          setGeneralScenarioDraft((prev: any) => ({ ...prev, title: e.target.value }));
-                        }}
-                        className="input-field"
-                        placeholder="请输入通用情景名称"
-                      />
-                    </div>
-
-                    <div className="input-group">
-                      <label className="input-label">情景内容（Markdown）</label>
-                      <textarea
-                        value={generalScenarioDraft.content || ''}
-                        onChange={(e) => {
-                          setGeneralScenarioDraftEdited(true);
-                          setGeneralScenarioDraft((prev: any) => ({ ...prev, content: e.target.value }));
-                        }}
-                        className="input-field resize-y"
-                        rows={12}
-                        placeholder="请在此处编写情景设定，建议使用 Markdown 小标题/列表。"
-                      />
-                    </div>
-                    {generationMode === 'stream' && (
-                      <AiReasoningPanel reasoning={streamingReasoning} status={streamingReasoning?.status ?? 'idle'} compact />
-                    )}
-                  </div>
-
-                  <div className="bg-gray-100 p-4 rounded-lg font-mono text-xs overflow-x-auto">
-                    <pre>{JSON.stringify(generalScenarioDraft, null, 2)}</pre>
-                  </div>
-
-                  <div className="flex flex-col md:flex-row justify-center mt-2">
-                    <button onClick={() => downloadJson(generalScenarioDraft)} className="generate-button flex-1">
-                      下载通用情景卡
-                    </button>
-                    <SaveToCloudButton
-                      data={generalScenarioDraft}
-                      cardType="scenario"
-                      buttonText="保存到云端"
-                      className="generate-button flex-1"
-                      style={{ backgroundColor: '#22c55e', backgroundImage: 'linear-gradient(to right, #22c55e, #16a34a)' }}
-                    />
-                    <button onClick={() => copyToClipboard(generalScenarioDraft)} className="generate-button flex-1" style={{ backgroundColor: '#3b82f6', backgroundImage: 'linear-gradient(to right, #3b82f6, #2563eb)' }}>
-                      复制到剪贴板
-                    </button>
-                  </div>
-                  <JsonSizeIndicator
-                    data={generalScenarioDraft}
-                    warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
-                  />
-                </>
-              )}
-
-              {!generalScenarioDraft && (
-                <p className="text-xs text-gray-500">
-                  提示：通用情景卡只有 <code>title</code> 和 <code>content</code> 两个主要字段，适合用 Markdown 维护长线场景。
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="text-center" style={{ marginTop: '2rem' }}>
-            <Link href="/" className="footer-link">返回首页</Link>
-          </div>
+          <div className="mt-6 text-center"><BackHomeLink renderLink={(props) => <Link {...props} />} /></div>
         </div>
-        <Footer />
-      </div>
-    </>
+      )}
+      footer={<Footer />}
+    />
   );
 };

@@ -8,6 +8,31 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./preset-catalog": {
+      "types": "./src/preset-catalog.ts",
+      "import": "./src/preset-catalog.ts",
+      "default": "./src/preset-catalog.ts"
+    },
+    "./member-proposal": {
+      "types": "./src/member-proposal.ts",
+      "import": "./src/member-proposal.ts",
+      "default": "./src/member-proposal.ts"
+    },
+    "./room-join-code": {
+      "types": "./src/room-join-code.ts",
+      "import": "./src/room-join-code.ts",
+      "default": "./src/room-join-code.ts"
+    },
+    "./room-invite": {
+      "types": "./src/room-invite.ts",
+      "import": "./src/room-invite.ts",
+      "default": "./src/room-invite.ts"
+    },
+    "./generation-story-buffer": {
+      "types": "./src/generation-story-buffer.ts",
+      "import": "./src/generation-story-buffer.ts",
+      "default": "./src/generation-story-buffer.ts"
     }
   },
   "scripts": {
@@ -17,14 +42,14 @@
   },
   "dependencies": {
     "@mahoshojo/contracts": "workspace:*",
-    "zod": "^4.1.13"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
+    "@types/node": "^26.6.12",
+    "@typescript-eslint/parser": "^8.77.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^5.1.2"
   }
 }

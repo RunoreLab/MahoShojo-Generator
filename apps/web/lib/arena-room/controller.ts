@@ -1,3 +1,13 @@
+import { isArenaRoomGenerationCancelTargetCurrent, type ArenaRoomGenerationCancelTarget } from '@mahoshojo/multiplayer-core';
+import {
+  createArenaRoomProposalReconciliationTarget,
+  observeArenaRoomProposalReconciliation,
+  type ArenaRoomProposalReconciliationTarget,
+  type ArenaRoomProposalReconciliationObservation,
+  observeArenaRoomConfigPublish,
+  type ArenaRoomConfigPublishTarget,
+  type ArenaRoomConfigPublishObservation,
+} from '@mahoshojo/multiplayer-core';
 import {
   ARENA_ROOM_PRESENCE_WEBSOCKET_PROTOCOL,
   ArenaRoomPublishConfigRequestSchema,
@@ -28,10 +38,12 @@ import {
   type ArenaRoomClient,
 } from './client';
 import { secureRandomUUID } from '@/lib/crypto';
+import { captureAuthIdentity, subscribeAuthIdentity, type AuthIdentity } from '@/lib/auth-identity';
 import {
   areArenaRoomSharedConfigsExactlyEqual,
   areArenaRoomSharedConfigsSemanticallyEqual,
 } from './shared-config-equality';
+import { GenerationStoryBuffer } from './generation-story-buffer';
 
 export type ArenaRoomControllerPhase =
   | 'closed'
@@ -46,6 +58,14 @@ export type ArenaRoomControllerPhase =
   | 'unknown'
   | 'unauthenticated';
 
+export type ArenaRoomConfigTracking = Readonly<{
+  id: string;
+  phase: 'unknown' | 'ended-needs-read';
+  target: ArenaRoomConfigPublishTarget | null;
+  observation: ArenaRoomConfigPublishObservation;
+  checking: boolean;
+}>;
+
 export type ArenaRoomControllerState = {
   readonly phase: ArenaRoomControllerPhase;
   readonly rooms: readonly RoomDirectoryEntry[];
@@ -59,8 +79,14 @@ export type ArenaRoomControllerState = {
   readonly unknownOperation: 'create' | 'join' | null;
   readonly proposalOperation: 'resolve' | 'submit' | 'withdraw' | null;
   readonly proposalResultUnknown: boolean;
+  /** Latest observed business outcome, separate from connection status; scoped to this session. */
+  readonly proposalOutcome?: string | null;
+  readonly proposalTracking?: Readonly<{ id: string; phase: 'unknown' | 'ended-needs-read' }> | null;
   readonly configPublishPending: boolean;
   readonly configPublishResultUnknown: boolean;
+  readonly configTracking?: ArenaRoomConfigTracking | null;
+  /** Retain the local draft across panel remounts after ending an uncertain publish. */
+  readonly configDraftPreserved?: boolean;
   readonly managementOperation: ArenaRoomManagementOperation;
   readonly managementResultUnknown: boolean;
   readonly generation: ArenaRoomGenerationControllerView;
@@ -111,8 +137,9 @@ export type ArenaRoomGenerationControllerView = {
 type ProposalMutationOperation = 'resolve' | 'submit' | 'withdraw';
 
 type UnknownProposalMutation = {
-  readonly operation: ProposalMutationOperation;
-  readonly proposalId: string;
+  readonly id: string;
+  readonly target: ArenaRoomProposalReconciliationTarget;
+  observation: ArenaRoomProposalReconciliationObservation;
 };
 
 type UnknownManagementMutation =
@@ -132,6 +159,7 @@ export type ArenaRoomSocket = {
 };
 
 type ArenaRoomControllerOptions = {
+  readonly identity?: AuthIdentity;
   readonly client: ArenaRoomClient;
   readonly createSocket: (url: string, protocol: string | string[]) => ArenaRoomSocket;
   readonly initialAccess?: { readonly enabled: boolean; readonly authenticated: boolean };
@@ -149,6 +177,10 @@ type ArenaRoomControllerOptions = {
 
 export type ArenaRoomCreateIntent = Omit<ArenaRoomCreateRequest, 'creationRequestId'>;
 
+export type ArenaRoomConfigPublishResult =
+  | Readonly<{ kind: 'confirmed'; session: ArenaRoomSessionResponse }>
+  | Readonly<{ kind: 'rejected' | 'unknown' | 'superseded'; error: Error }>;
+
 export type ArenaRoomController = {
   getSnapshot(): ArenaRoomControllerState;
   subscribe(listener: () => void): () => void;
@@ -161,11 +193,19 @@ export type ArenaRoomController = {
   leave(): Promise<void>;
   close(): Promise<void>;
   kickMember(targetUserId: string): Promise<void>;
-  cancelGeneration(): Promise<void>;
+  cancelGeneration(target?: ArenaRoomGenerationCancelTarget): Promise<void>;
   submitProposal(request: ArenaRoomProposalSubmitRequest): Promise<void>;
   resolveProposal(proposalId: string, request: ArenaRoomProposalResolveRequest): Promise<void>;
   withdrawProposal(proposalId: string): Promise<void>;
-  publishConfig(request: ArenaRoomPublishConfigRequest): Promise<void>;
+  /** Ends only local tracking; a fresh explicit read is required before another mutation. */
+  endProposalTracking(id: string): void;
+  publishConfig(request: ArenaRoomPublishConfigRequest): Promise<ArenaRoomConfigPublishResult>;
+  /** 只读核对服务器权威，不重放配置发布；显式同步再决定如何处理本地草稿。 */
+  refreshSession(): Promise<ArenaRoomSessionResponse>;
+  checkConfigPublish(): Promise<void>;
+  endConfigPublishTracking(id: string): void;
+  readConfigAfterEnd(id: string): Promise<void>;
+  acknowledgeConfigDraftSync(authority: ArenaRoomSessionResponse): void;
   startGeneration(request: ArenaRoomGenerationStartRequest): Promise<void>;
   retryGenerationStart(): Promise<void>;
   /** 仅重新读取当前 generation，不创建新的 generation intent。 */
@@ -204,11 +244,20 @@ const READY_STATE: ArenaRoomControllerState = Object.freeze({
   unknownOperation: null,
   proposalOperation: null,
   proposalResultUnknown: false,
+  proposalOutcome: null,
+  proposalTracking: null,
   configPublishPending: false,
   configPublishResultUnknown: false,
+  configTracking: null,
+  configDraftPreserved: false,
   managementOperation: null,
   managementResultUnknown: false,
   generation: EMPTY_GENERATION_VIEW,
+});
+
+const UNAUTHENTICATED_STATE: ArenaRoomControllerState = Object.freeze({
+  ...READY_STATE,
+  phase: 'unauthenticated',
 });
 
 const phaseForAccess = (access: { enabled: boolean; authenticated: boolean }) => (
@@ -496,9 +545,13 @@ const reduceGenerationControl = (
   };
 };
 
+// Local tracking IDs also distinguish controller instances across account remounts.
+let configTrackingScopeSequence = 0;
+
 export const createArenaRoomController = (
   options: ArenaRoomControllerOptions,
 ): ArenaRoomController => {
+  const identity = options.identity ?? options.client.identity ?? captureAuthIdentity();
   const maxReconnectAttempts = options.maxReconnectAttempts ?? 8;
   if (!Number.isSafeInteger(maxReconnectAttempts) || maxReconnectAttempts < 1) {
     throw new Error('maxReconnectAttempts 必须是正安全整数');
@@ -537,9 +590,16 @@ export const createArenaRoomController = (
   let generationStartPending = false;
   let pendingGenerationStartRequest: ArenaRoomGenerationStartRequest | null = null;
   let generationFence = 0;
+  let recoveryStories: {
+    readonly key: string;
+    readonly fence: number;
+    readonly buffer: GenerationStoryBuffer;
+  } | null = null;
   let unknownProposalMutation: UnknownProposalMutation | null = null;
+  const configTrackingScope = ++configTrackingScopeSequence;
   let configPublishOperation = 0;
   let configPublishPending = false;
+  let sessionRefreshOperation = 0;
   let configPublishIntent: Readonly<{
     roomId: string;
     selfUserId: string;
@@ -549,6 +609,8 @@ export const createArenaRoomController = (
   let managementMutationPending = false;
   let unknownManagementMutation: UnknownManagementMutation | null = null;
   let disposed = false;
+  let identityInvalidated = false;
+  let unsubscribeIdentity: (() => void) | null = null;
   let unresolvedCreateResult = false;
   let unresolvedCreateNotice: string | null = null;
   let pendingCreateRequest: ArenaRoomCreateRequest | null = null;
@@ -557,9 +619,53 @@ export const createArenaRoomController = (
   const generationRecoveries = new Map<string, GenerationRecoveryEntry>();
   const listeners = new Set<() => void>();
 
+  const isActive = (): boolean => {
+    if (disposed || identityInvalidated) return false;
+    // 只在订阅/操作边界激活监听器，getSnapshot 保持纯读取。
+    unsubscribeIdentity ??= subscribeAuthIdentity(() => {
+      if (!identity.isCurrent()) invalidateIdentity();
+    });
+    if (identity.isCurrent()) return true;
+    invalidateIdentity();
+    return false;
+  };
+
   const publish = (patch: Partial<ArenaRoomControllerState>): void => {
-    if (disposed) return;
-    const next = { ...state, ...patch };
+    if (!isActive()) return;
+    let next = { ...state, ...patch };
+    if (unknownProposalMutation) {
+      if (patch.session) observeProposalAuthority(patch.session);
+      if (unknownProposalMutation.observation.observation === 'scope-changed' && !next.proposalResultUnknown) {
+        proposalMutationGeneration += 1;
+        proposalMutationPending = false;
+        next = { ...next, proposalOperation: null, proposalResultUnknown: true };
+      }
+      if (next.proposalResultUnknown) {
+        const tracked = unknownProposalMutation;
+        if (tracked.observation.settle) {
+          next = { ...next, proposalResultUnknown: false, proposalOperation: null,
+            proposalTracking: null, notice: proposalObservationNotice(tracked.observation),
+            proposalOutcome: proposalObservationNotice(tracked.observation), error: null };
+          unknownProposalMutation = null;
+        } else {
+          next = { ...next, proposalResultUnknown: true,
+            proposalTracking: { id: tracked.id, phase: 'unknown' },
+            ...(tracked.observation.observation === 'conflict' ? { notice: '同一提案 ID 的内容与原意图不符，无法确认结果；请勿换 ID 重复提交' } : {}),
+            ...(tracked.observation.observation === 'scope-changed' ? { notice: '房间作用域已变化，旧提案结果无法核对；可结束本机跟踪' } : {}),
+          };
+        }
+      }
+    }
+    if (patch.session && (patch.session.roomId !== state.session?.roomId
+      || patch.session.roomEpoch !== state.session?.roomEpoch
+      || patch.session.self.userId !== state.session?.self.userId)) next.proposalOutcome = null;
+    // Authority is an observation, never a receipt for an earlier POST.
+    if (patch.session && next.configTracking && !('configTracking' in patch)) {
+      next.configTracking = {
+        ...next.configTracking,
+        observation: observeArenaRoomConfigPublish(next.configTracking.target, patch.session, true),
+      };
+    }
     if (next.phase !== 'connected' || !next.session
       || next.session.roomId !== state.session?.roomId
       || next.session.roomEpoch !== state.session?.roomEpoch
@@ -571,7 +677,7 @@ export const createArenaRoomController = (
   };
 
   const operationIsCurrent = (generation: number): boolean => (
-    !disposed
+    isActive()
     && generation === operationGeneration
     && access.enabled
     && access.authenticated
@@ -629,6 +735,7 @@ export const createArenaRoomController = (
 
   const advanceGenerationFence = (clearRecoveries = false): void => {
     generationFence += 1;
+    recoveryStories = null;
     cancelGenerationRecoveries(clearRecoveries);
   };
 
@@ -641,6 +748,34 @@ export const createArenaRoomController = (
     current.onclose = null;
     current.onerror = null;
     if (close) current.close(1000, 'client-disconnect');
+  };
+
+  const invalidateIdentity = (): void => {
+    if (disposed || identityInvalidated) return;
+    identityInvalidated = true;
+    unsubscribeIdentity?.();
+    unsubscribeIdentity = null;
+    operationGeneration += 1;
+    proposalMutationGeneration += 1;
+    generationStartOperation += 1;
+    sessionRefreshOperation += 1;
+    advanceGenerationFence(true);
+    invalidateConfigPublish();
+    invalidateManagementMutation();
+    proposalMutationPending = false;
+    generationStartPending = false;
+    pendingGenerationStartRequest = null;
+    pendingCreateRequest = null;
+    pendingJoinRoomId = null;
+    unknownProposalMutation = null;
+    unresolvedCreateResult = false;
+    unresolvedCreateNotice = null;
+    clearReconnectTimer();
+    detachSocket(true);
+    reconnectAttempts = 0;
+    controlCursor = undefined;
+    state = UNAUTHENTICATED_STATE;
+    for (const listener of listeners) listener();
   };
 
   const finishRoomSession = (input: {
@@ -685,7 +820,7 @@ export const createArenaRoomController = (
   };
 
   const scheduleReconnect = (degraded: boolean): void => {
-    if (disposed || !access.enabled || !access.authenticated || !state.session) return;
+    if (!isActive() || !access.enabled || !access.authenticated || !state.session) return;
     clearReconnectTimer();
     detachSocket(true);
     if (reconnectAttempts >= maxReconnectAttempts) {
@@ -701,23 +836,35 @@ export const createArenaRoomController = (
     const generation = operationGeneration;
     reconnectTimer = setTimer(() => {
       reconnectTimer = null;
-      if (disposed || generation !== operationGeneration || !state.session) return;
+      if (!isActive() || generation !== operationGeneration || !state.session) return;
       void connectSession(state.session, true, generation);
     }, reconnectDelayMs(reconnectAttempts));
   };
 
-  const proposalEventReconcilesUnknown = (
-    event: Extract<RoomEvent, {
-      type: 'proposal.resolved' | 'proposal.submitted' | 'proposal.updated';
-    }>,
-  ): boolean => {
-    const unknown = unknownProposalMutation;
-    if (unknown === null) return false;
-    if (event.type === 'proposal.resolved') {
-      return event.payload.proposalId === unknown.proposalId;
+  const proposalObservationNotice = (observation: ArenaRoomProposalReconciliationObservation): string => {
+    if (observation.observation === 'submitted') return '已确认提案进入房间';
+    if (observation.terminalStatus === 'partially_accepted') return '提案已部分接受，具体裁决范围无法核对';
+    if (observation.terminalStatus === 'accepted' && observation.outcome === 'different') {
+      return '提案已全量接受，实际裁决结果与本次操作不同';
     }
-    return unknown.operation === 'submit'
-      && event.payload.proposal.proposalId === unknown.proposalId;
+    if (observation.terminalStatus === 'accepted') return '提案已全量接受';
+    if (observation.terminalStatus === 'stale') return '提案已失效，未按本次操作完成';
+    return observation.terminalStatus ? proposalResolvedNotice(observation.terminalStatus) : '提案结果仍需核对';
+  };
+
+  const observeProposalAuthority = (
+    authority: ArenaRoomSessionResponse,
+    event?: Extract<RoomEvent, { type: 'proposal.resolved' | 'proposal.submitted' | 'proposal.updated' }>,
+  ): void => {
+    const tracked = unknownProposalMutation;
+    if (!tracked) return;
+    const observation = observeArenaRoomProposalReconciliation(tracked.target, {
+      roomId: authority.roomId, roomEpoch: authority.roomEpoch, selfUserId: authority.self.userId,
+      ...(event ? { event } : { proposals: authority.snapshot.proposals }),
+    }, tracked.observation.linked);
+    // A later absent list is not a receipt, nor does it erase an already observed outcome.
+    if (observation.observation === 'absent' && tracked.observation.settle) return;
+    tracked.observation = observation;
   };
 
   const recoveryKeyFor = (
@@ -734,7 +881,7 @@ export const createArenaRoomController = (
     readonly fence: number;
   }): boolean => {
     const active = state.session?.snapshot.activeGeneration;
-    return !disposed
+    return isActive()
       && generationFence === input.fence
       && state.session?.roomId === input.roomId
       && state.session.roomEpoch === input.roomEpoch
@@ -750,6 +897,7 @@ export const createArenaRoomController = (
       readonly generationId: string;
       readonly attempt: number;
     },
+    stories?: GenerationStoryBuffer,
   ): boolean => {
     const current = state.session;
     if (
@@ -767,13 +915,19 @@ export const createArenaRoomController = (
       || view.status === 'cancelled'
       || view.status === 'producer_lost'
     ) pendingGenerationStartRequest = null;
-    const storyCursor = view.nextChunkSeq === 0
-      ? null
-      : { generationId: view.generation.generationId, chunkSeq: view.nextChunkSeq - 1 };
     const terminal = view.status === 'completed'
       || view.status === 'failed'
       || view.status === 'cancelled'
       || view.status === 'producer_lost';
+    const buffered = !terminal ? stories?.rebase(view.nextChunkSeq) : undefined;
+    const nextChunkSeq = buffered?.nextChunkSeq ?? view.nextChunkSeq;
+    const storyCursor = nextChunkSeq === 0
+      ? null
+      : { generationId: view.generation.generationId, chunkSeq: nextChunkSeq - 1 };
+    const gap = buffered?.gap ? { generationId: view.generation.generationId, ...buffered.gap } : null;
+    // A terminal HTTP result also owns the recovery fence. An older running GET
+    // must not revive it after cancel/status/start has confirmed completion.
+    if (terminal) advanceGenerationFence(true);
     if (terminal && unknownManagementMutation?.operation === 'cancel-generation') {
       unknownManagementMutation = null;
     }
@@ -787,12 +941,12 @@ export const createArenaRoomController = (
       },
       generation: {
         mirror: view.generation,
-        phase: generationPhaseForStatus(view.status),
+        phase: gap ? 'resyncing' : generationPhaseForStatus(view.status),
         status: view.status,
         authoritativeMarkdown: view.markdown,
-        markdown: view.markdown,
+        markdown: view.markdown + (buffered?.markdown ?? ''),
         storyCursor,
-        gap: null,
+        gap,
         finalAuthoritative: view.finalAuthoritative,
         generationRecordId: view.generationRecordId ?? null,
         errorCode: view.errorCode ?? null,
@@ -817,8 +971,12 @@ export const createArenaRoomController = (
   ): Promise<void> | null => {
     const current = state.session;
     const mirror = current?.snapshot.activeGeneration;
-    if (!current || !mirror || disposed) return null;
+    if (!current || !mirror || !isActive()) return null;
     const key = recoveryKeyFor(current.roomId, current.roomEpoch, mirror);
+    if (recoveryStories?.key !== key || recoveryStories.fence !== generationFence) {
+      recoveryStories = { key, fence: generationFence, buffer: new GenerationStoryBuffer() };
+    }
+    const stories = recoveryStories;
     const existing = generationRecoveries.get(key);
     if (existing) {
       if (reason === 'baseline' || reason === 'terminal') existing.rerunAfterFlight = true;
@@ -924,11 +1082,16 @@ export const createArenaRoomController = (
           || state.generation.recoveryCode != null;
         const noticeBeforeInstall = state.notice;
         if (
-          installAuthoritativeGenerationView(view, captured)
+          installAuthoritativeGenerationView(view, captured, stories.buffer)
           && hadRecoveryNotice
           && state.notice === noticeBeforeInstall
         ) {
           publish({ notice: null });
+        }
+        if (state.generation.gap) {
+          // A baseline that predates an actual missing/overflowed frame cannot
+          // repair that gap. Share the existing bounded safe-read retry budget.
+          throw new ArenaRoomClientError('ROOM_UNAVAILABLE', null, '战报基线尚未覆盖缺失内容');
         }
         return;
       } catch (error) {
@@ -1056,7 +1219,10 @@ export const createArenaRoomController = (
       .finally(() => {
         if (generationRecoveries.get(key) !== entry) return;
         generationRecoveries.delete(key);
-        if (entry.rerunAfterFlight && !disposed) void requestGenerationRecovery('terminal');
+        // Manual retry must not forget a known gap or the frames collected while
+        // a failed GET was in flight. The same byte/frame budgets still apply.
+        if (recoveryStories === stories && state.generation.phase !== 'unavailable') recoveryStories = null;
+        if (entry.rerunAfterFlight && isActive()) void requestGenerationRecovery('terminal');
       });
     generationRecoveries.set(key, entry);
     return entry.promise;
@@ -1111,7 +1277,20 @@ export const createArenaRoomController = (
     const lastChunkSeq = cursor?.generationId === event.generationId ? cursor.chunkSeq : -1;
     if (event.chunkSeq <= lastChunkSeq) return;
     const expectedChunkSeq = lastChunkSeq + 1;
-    if (state.generation.gap || state.generation.phase === 'resyncing') return;
+    const bufferDuringRecovery = (): void => {
+      if (
+        recoveryStories?.key === recoveryKeyFor(current.roomId, current.roomEpoch, mirror)
+        && recoveryStories.fence === generationFence
+      ) recoveryStories.buffer.add(event);
+    };
+    if (
+      state.generation.gap
+      || state.generation.phase === 'resyncing'
+      || (state.generation.phase === 'unavailable' && recoveryStories !== null)
+    ) {
+      bufferDuringRecovery();
+      return;
+    }
     if (event.chunkSeq !== expectedChunkSeq) {
       publish({
         generation: {
@@ -1125,6 +1304,7 @@ export const createArenaRoomController = (
         },
       });
       void requestGenerationRecovery('gap');
+      bufferDuringRecovery();
       return;
     }
     publish({
@@ -1173,23 +1353,14 @@ export const createArenaRoomController = (
         return;
       }
       const epochChanged = current.roomEpoch !== event.roomEpoch;
-      const configReconciled = !epochChanged
-        && state.configPublishResultUnknown
-        && configPublishIntent?.roomId === event.roomId
-        && configPublishIntent.request.expectedRoomEpoch === event.roomEpoch
-        && (
-          event.payload.revision === configPublishIntent.request.expectedRevision
-          || event.payload.revision === configPublishIntent.request.expectedRevision + 1
-        )
-        && areArenaRoomSharedConfigsSemanticallyEqual(
-          event.payload.sharedConfig,
-          configPublishIntent.request.sharedConfig,
-        );
       if (epochChanged) {
-        invalidateConfigPublish();
+        // Epoch changes invalidate the old callback, but do not prove its outcome.
+        configPublishOperation += 1;
+        configPublishPending = false;
         invalidateManagementMutation();
-      } else if (configReconciled) configPublishIntent = null;
-      unknownProposalMutation = null;
+        proposalMutationGeneration += 1;
+        proposalMutationPending = false;
+      }
       advanceGenerationFence();
       publish({
         session: {
@@ -1201,16 +1372,10 @@ export const createArenaRoomController = (
         },
         generation: generationViewForSnapshot(event.payload.activeGeneration, epochChanged),
         ...(epochChanged ? { notice: '房间已由服务器恢复，需要重新同步' } : {}),
-        proposalOperation: null,
-        proposalResultUnknown: false,
-        ...(configReconciled ? {
+        ...(epochChanged ? { proposalOperation: null } : {}),
+        ...(epochChanged ? {
+          ...(state.configTracking ? { configTracking: { ...state.configTracking, checking: false, observation: 'scope-changed' as const } } : {}),
           configPublishPending: false,
-          configPublishResultUnknown: false,
-          notice: '房间配置已更新',
-          error: null,
-        } : epochChanged ? {
-          configPublishPending: false,
-          configPublishResultUnknown: false,
           managementOperation: null,
           managementResultUnknown: false,
         } : {}),
@@ -1248,15 +1413,6 @@ export const createArenaRoomController = (
     }
 
     if (event.type === 'room.config.updated') {
-      const configReconciled = state.configPublishResultUnknown
-        && configPublishIntent?.roomId === event.roomId
-        && configPublishIntent.request.expectedRoomEpoch === event.roomEpoch
-        && event.payload.revision === configPublishIntent.request.expectedRevision + 1
-        && areArenaRoomSharedConfigsSemanticallyEqual(
-          event.payload.sharedConfig,
-          configPublishIntent.request.sharedConfig,
-        );
-      if (configReconciled) configPublishIntent = null;
       publish({
         session: {
           ...current,
@@ -1267,12 +1423,6 @@ export const createArenaRoomController = (
             sharedConfig: event.payload.sharedConfig,
           },
         },
-        ...(configReconciled ? {
-          configPublishPending: false,
-          configPublishResultUnknown: false,
-          notice: '房间配置已更新',
-          error: null,
-        } : {}),
       });
       return;
     }
@@ -1283,8 +1433,7 @@ export const createArenaRoomController = (
         item.proposalId !== proposal.proposalId
       ));
       proposals.push(proposal);
-      const reconciledUnknown = proposalEventReconcilesUnknown(event);
-      if (reconciledUnknown) unknownProposalMutation = null;
+      observeProposalAuthority(current, event);
       publish({
         session: {
           ...current,
@@ -1294,7 +1443,7 @@ export const createArenaRoomController = (
             proposals,
           },
         },
-        ...(state.proposalResultUnknown && !reconciledUnknown ? {} : {
+        ...(state.proposalResultUnknown ? {} : {
           proposalOperation: null,
           proposalResultUnknown: false,
           notice: event.type === 'proposal.submitted' ? '提案已进入房间' : '提案已更新',
@@ -1305,8 +1454,7 @@ export const createArenaRoomController = (
     }
 
     if (event.type === 'proposal.resolved') {
-      const reconciledUnknown = proposalEventReconcilesUnknown(event);
-      if (reconciledUnknown) unknownProposalMutation = null;
+      observeProposalAuthority(current, event);
       publish({
         session: {
           ...current,
@@ -1318,7 +1466,7 @@ export const createArenaRoomController = (
             )),
           },
         },
-        ...(state.proposalResultUnknown && !reconciledUnknown ? {} : {
+        ...(state.proposalResultUnknown ? {} : {
           proposalOperation: null,
           proposalResultUnknown: false,
           notice: proposalResolvedNotice(event.payload.status),
@@ -1360,6 +1508,7 @@ export const createArenaRoomController = (
   };
 
   const handleMessage = (raw: unknown): void => {
+    if (!isActive()) return;
     let message: RoomServerTransportMessage;
     try {
       if (typeof raw !== 'string' && !(raw instanceof Uint8Array)) {
@@ -1401,7 +1550,7 @@ export const createArenaRoomController = (
     reconnecting: boolean,
     generation: number,
   ): Promise<void> {
-    if (disposed || generation !== operationGeneration) return;
+    if (!isActive() || generation !== operationGeneration) return;
     publish({
       session,
       phase: reconnecting ? 'reconnecting' : 'connecting',
@@ -1421,7 +1570,7 @@ export const createArenaRoomController = (
       const issued = await options.client.issueTicket(session.roomId, {
         ...(reconnect && Object.keys(reconnect).length > 0 ? { reconnect } : {}),
       });
-      if (disposed || generation !== operationGeneration) return;
+      if (!isActive() || generation !== operationGeneration) return;
       const current = options.createSocket(
         options.client.buildWebSocketUrl(issued),
         [ARENA_ROOM_PRESENCE_WEBSOCKET_PROTOCOL, issued.websocket.protocol],
@@ -1429,19 +1578,19 @@ export const createArenaRoomController = (
       detachSocket(true);
       socket = current;
       current.onopen = () => {
-        if (socket !== current || disposed) return;
+        if (socket !== current || !isActive()) return;
         publish({ phase: 'connected', notice: null, error: null });
       };
       current.onmessage = (event) => {
-        if (socket === current && !disposed) handleMessage(event.data);
+        if (socket === current && isActive()) handleMessage(event.data);
       };
       current.onerror = () => {
-        if (socket === current && !disposed) {
+        if (socket === current && isActive()) {
           publish({ presence: null, notice: '房间运行时暂不可用，正在重试' });
         }
       };
       current.onclose = (event) => {
-        if (socket !== current || disposed) return;
+        if (socket !== current || !isActive()) return;
         socket = null;
         if (event.code === 1000 && event.reason === 'room-closed') {
           finishRoomSession({
@@ -1460,7 +1609,7 @@ export const createArenaRoomController = (
         scheduleReconnect(event.code === 1008 && event.reason !== 'room-epoch-stale');
       };
     } catch {
-      if (disposed || generation !== operationGeneration) return;
+      if (!isActive() || generation !== operationGeneration) return;
       scheduleReconnect(true);
     }
   }
@@ -1481,6 +1630,8 @@ export const createArenaRoomController = (
       unknownOperation: null,
       proposalOperation: null,
       proposalResultUnknown: false,
+      proposalTracking: null,
+      proposalOutcome: null,
       managementOperation: null,
       managementResultUnknown: false,
     });
@@ -1497,6 +1648,8 @@ export const createArenaRoomController = (
     current: ArenaRoomSessionResponse,
     generation: number,
   ): Promise<void> => {
+    if (!operationIsCurrent(generation)) return;
+    const endedTrackingId = state.proposalTracking?.phase === 'ended-needs-read' ? state.proposalTracking.id : null;
     clearReconnectTimer();
     detachSocket(true);
     publish({
@@ -1505,37 +1658,37 @@ export const createArenaRoomController = (
       error: null,
     });
     try {
-      const pendingConfigIntent = configPublishIntent;
-      const hadConfigUnknown = state.configPublishResultUnknown;
       const authoritative = await options.client.getSession(current.roomId);
       if (
-        disposed
+        !isActive()
         || generation !== operationGeneration
         || authoritative.roomId !== current.roomId
         || authoritative.self.userId !== current.self.userId
       ) return;
-      const configConfirmed = hadConfigUnknown
-        && pendingConfigIntent?.roomId === authoritative.roomId
-        && pendingConfigIntent.selfUserId === authoritative.self.userId
-        && authoritative.self.role === 'host'
-        && authoritative.self.membershipState === 'active'
-        && pendingConfigIntent.request.expectedRoomEpoch === authoritative.roomEpoch
-        && (
-          authoritative.snapshot.revision === pendingConfigIntent.request.expectedRevision
-          || authoritative.snapshot.revision === pendingConfigIntent.request.expectedRevision + 1
-        )
-        && areArenaRoomSharedConfigsSemanticallyEqual(
-          authoritative.snapshot.sharedConfig,
-          pendingConfigIntent.request.sharedConfig,
-        );
+      const latest = state.session;
+      if (!latest || latest.roomId !== current.roomId || latest.self.userId !== current.self.userId) return;
+      if (latest.roomEpoch !== current.roomEpoch && authoritative.roomEpoch !== latest.roomEpoch) {
+        await connectSession(latest, true, generation);
+        return;
+      }
+      if (authoritative.roomEpoch === latest.roomEpoch && (
+        authoritative.snapshot.revision < latest.snapshot.revision
+        || authoritative.snapshot.controlSeq < latest.snapshot.controlSeq
+        || (authoritative.snapshot.revision === latest.snapshot.revision
+          && !areArenaRoomSharedConfigsExactlyEqual(authoritative.snapshot.sharedConfig, latest.snapshot.sharedConfig))
+      )) {
+        await connectSession(latest, true, generation);
+        return;
+      }
       controlCursor = {
         roomEpoch: authoritative.roomEpoch,
         controlSeq: authoritative.snapshot.controlSeq,
       };
       reconnectAttempts = 0;
-      unknownProposalMutation = null;
-      configPublishIntent = null;
-      configPublishPending = false;
+      if (authoritative.roomEpoch !== latest.roomEpoch) {
+        proposalMutationGeneration += 1;
+        proposalMutationPending = false;
+      }
       advanceGenerationFence();
       publish({
         session: authoritative,
@@ -1543,21 +1696,15 @@ export const createArenaRoomController = (
           authoritative.snapshot.activeGeneration,
           authoritative.roomEpoch !== current.roomEpoch,
         ),
-        proposalOperation: null,
-        proposalResultUnknown: false,
-        configPublishPending: false,
-        configPublishResultUnknown: false,
-        notice: hadConfigUnknown
-          ? configConfirmed
-            ? '已确认配置同步完成，正在重新连接…'
-            : '已核对房间状态；先前的配置同步未生效，请重新确认'
-          : '已核对房间状态，正在重新连接…',
+        ...(endedTrackingId !== null && state.proposalTracking?.id === endedTrackingId
+          && state.proposalTracking.phase === 'ended-needs-read' ? { proposalTracking: null } : {}),
+        notice: '已核对当前房间状态，正在重新连接…',
         error: null,
       });
       if (authoritative.snapshot.activeGeneration) void requestGenerationRecovery('baseline');
       await connectSession(authoritative, true, generation);
     } catch {
-      if (disposed || generation !== operationGeneration) return;
+      if (!isActive() || generation !== operationGeneration) return;
       scheduleReconnect(true);
     }
   };
@@ -1600,26 +1747,40 @@ export const createArenaRoomController = (
 
   const runProposalMutation = async (
     operation: ProposalMutationOperation,
-    proposalId: string,
     requiredRole: 'host' | 'member',
+    captureTarget: (session: ArenaRoomSessionResponse) => ArenaRoomProposalReconciliationTarget,
     execute: (session: ArenaRoomSessionResponse) => Promise<ArenaRoomProposalMutationResponse>,
   ): Promise<void> => {
     const current = state.session;
     if (
-      disposed
+      !isActive()
       || !access.enabled
       || !access.authenticated
       || !current
       || current.self.role !== requiredRole
       || proposalMutationPending
       || state.proposalResultUnknown
+      || state.proposalTracking?.phase === 'ended-needs-read'
     ) return;
+    const target = captureTarget(current);
+    if (target.roomEpoch !== current.roomEpoch) {
+      publish({ error: '房间会话已变化，请先核对最新状态', notice: null });
+      return;
+    }
     proposalMutationPending = true;
     unknownProposalMutation = null;
     proposalMutationGeneration += 1;
     const generation = proposalMutationGeneration;
+    unknownProposalMutation = {
+      id: `${configTrackingScope}:proposal:${generation}`, target,
+      observation: observeArenaRoomProposalReconciliation(target, {
+        roomId: current.roomId, roomEpoch: current.roomEpoch, selfUserId: current.self.userId,
+        proposals: current.snapshot.proposals,
+      }),
+    };
     publish({
       proposalOperation: operation,
+      proposalOutcome: null,
       notice: operation === 'submit'
         ? '正在提交提案…'
         : operation === 'resolve'
@@ -1630,7 +1791,7 @@ export const createArenaRoomController = (
     try {
       const response = await execute(current);
       if (
-        disposed
+        !isActive()
         || generation !== proposalMutationGeneration
         || state.session?.roomId !== current.roomId
         || state.session.roomEpoch !== current.roomEpoch
@@ -1647,25 +1808,25 @@ export const createArenaRoomController = (
           controlSeq: installed.snapshot.controlSeq,
         };
       }
+      unknownProposalMutation = null;
       publish({
         ...(installed ? { session: installed } : {}),
         proposalOperation: null,
         proposalResultUnknown: false,
+        proposalTracking: null,
         notice: installed
           ? proposalResolvedNotice(response.status)
           : '请求已确认，等待房间状态同步',
         error: null,
       });
-      unknownProposalMutation = null;
     } catch (error) {
       if (
-        disposed
+        !isActive()
         || generation !== proposalMutationGeneration
         || state.session?.roomId !== current.roomId
         || state.session.roomEpoch !== current.roomEpoch
       ) return;
       if (error instanceof ArenaRoomClientError && error.code === 'ROOM_RESULT_UNKNOWN') {
-        unknownProposalMutation = { operation, proposalId };
         publish({
           proposalOperation: null,
           proposalResultUnknown: true,
@@ -1677,6 +1838,7 @@ export const createArenaRoomController = (
         publish({
           proposalOperation: null,
           proposalResultUnknown: false,
+          proposalTracking: null,
           notice: null,
           error: safeErrorMessage(error),
         });
@@ -1688,52 +1850,37 @@ export const createArenaRoomController = (
 
   const runConfigPublish = async (
     input: ArenaRoomPublishConfigRequest,
-  ): Promise<void> => {
-    if (disposed || !access.enabled || !access.authenticated) return;
+  ): Promise<ArenaRoomConfigPublishResult> => {
+    const superseded = (): ArenaRoomConfigPublishResult => ({
+      kind: 'superseded',
+      error: new ArenaRoomClientError('ROOM_CONFLICT', null, '房间会话已变化，请核对最新状态后重试。'),
+    });
+    const reject = (code: string, message: string): ArenaRoomConfigPublishResult => {
+      const error = new ArenaRoomClientError(code, null, message);
+      publish({ notice: null, error: message });
+      return { kind: 'rejected', error };
+    };
+    if (!isActive() || !access.enabled || !access.authenticated) return superseded();
     const parsed = ArenaRoomPublishConfigRequestSchema.safeParse(input);
-    if (!parsed.success) {
-      publish({
-        configPublishPending: false,
-        configPublishResultUnknown: false,
-        notice: null,
-        error: '房间配置请求无效',
-      });
-      return;
-    }
+    if (!parsed.success) return reject('ROOM_REQUEST_INVALID', '房间配置请求无效');
     const request = parsed.data;
     const current = state.session;
-    if (
-      disposed
-      || !access.enabled
-      || !access.authenticated
-      || !current
-      || configPublishPending
-      || state.configPublishResultUnknown
-    ) return;
-    if (
-      current.self.role !== 'host'
-      || current.self.membershipState !== 'active'
-    ) {
-      publish({
-        configPublishPending: false,
-        configPublishResultUnknown: false,
-        notice: null,
-        error: '只有当前房主可以更新房间配置',
-      });
-      return;
+    if (!current) return superseded();
+    if (configPublishPending) return reject('ROOM_CONFLICT', '房间配置正在发布，请等待本次发布完成。');
+    if (state.configPublishResultUnknown || state.configTracking) {
+      return {
+        kind: 'unknown',
+        error: new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', null, '请先明确结束旧配置跟踪，再重新读取并比较房间配置。'),
+      };
+    }
+    if (current.self.role !== 'host' || current.self.membershipState !== 'active') {
+      return reject('ROOM_FORBIDDEN', '只有当前房主可以更新房间配置');
     }
     if (
       request.expectedRoomEpoch !== current.roomEpoch
       || request.expectedRevision !== current.snapshot.revision
-    ) {
-      publish({
-        configPublishPending: false,
-        configPublishResultUnknown: false,
-        notice: null,
-        error: '房间配置已发生变化，请重新确认后再发布',
-      });
-      return;
-    }
+      || request.expectedControlSeq !== current.snapshot.controlSeq
+    ) return reject('ROOM_CONFLICT', '房间配置已发生变化，请重新确认后再发布');
 
     configPublishPending = true;
     configPublishOperation += 1;
@@ -1745,11 +1892,7 @@ export const createArenaRoomController = (
       controlSeq: current.snapshot.controlSeq,
       selfUserId: current.self.userId,
     };
-    configPublishIntent = {
-      roomId: current.roomId,
-      selfUserId: current.self.userId,
-      request,
-    };
+    configPublishIntent = { roomId: current.roomId, selfUserId: current.self.userId, request };
     publish({
       configPublishPending: true,
       configPublishResultUnknown: false,
@@ -1760,7 +1903,7 @@ export const createArenaRoomController = (
       const authoritative = await options.client.publishConfig(current.roomId, request);
       const latest = state.session;
       if (
-        disposed
+        !isActive()
         || operation !== configPublishOperation
         || !latest
         || latest.roomId !== captured.roomId
@@ -1768,11 +1911,12 @@ export const createArenaRoomController = (
         || latest.self.userId !== captured.selfUserId
         || latest.self.role !== 'host'
         || latest.self.membershipState !== 'active'
-      ) return;
+      ) return superseded();
       const responseMatchesIntent = authoritative.roomId === captured.roomId
         && authoritative.roomEpoch === captured.roomEpoch
         && authoritative.self.userId === captured.selfUserId
         && authoritative.self.role === 'host'
+        && authoritative.self.membershipState === 'active'
         && authoritative.snapshot.controlSeq >= captured.controlSeq
         && (
           authoritative.snapshot.revision === captured.revision
@@ -1780,16 +1924,24 @@ export const createArenaRoomController = (
         )
         && areArenaRoomSharedConfigsSemanticallyEqual(authoritative.snapshot.sharedConfig, request.sharedConfig);
       if (!responseMatchesIntent) {
+        const error = new ArenaRoomClientError('ROOM_RESULT_UNKNOWN', null, '配置同步结果无法确认，请先同步房间权威状态。');
         publish({
           configPublishPending: false,
           configPublishResultUnknown: true,
-          notice: '配置同步结果无法确认，请先重新连接核对房间状态',
+          configDraftPreserved: true,
+          configTracking: { id: `${configTrackingScope}:${operation}`, phase: 'unknown', target: configPublishIntent,
+            observation: 'unobserved', checking: false },
+          notice: error.message,
           error: null,
         });
-        return;
+        return { kind: 'unknown', error };
       }
+      // 完整命令响应可以收敛发布期间到达的成员/提案控制事件；只要不回退
+      // revision/controlSeq，就无需依赖另一条 WSS 配置事件才能确认成功。
       const canInstall = latest.snapshot.revision === captured.revision
-        && latest.snapshot.controlSeq === captured.controlSeq;
+        && latest.snapshot.controlSeq <= authoritative.snapshot.controlSeq
+        && (authoritative.snapshot.revision !== latest.snapshot.revision
+          || areArenaRoomSharedConfigsExactlyEqual(latest.snapshot.sharedConfig, authoritative.snapshot.sharedConfig));
       const alreadyInstalled = latest.snapshot.revision === authoritative.snapshot.revision
         && latest.snapshot.controlSeq >= authoritative.snapshot.controlSeq
         && areArenaRoomSharedConfigsExactlyEqual(latest.snapshot.sharedConfig, authoritative.snapshot.sharedConfig);
@@ -1801,40 +1953,51 @@ export const createArenaRoomController = (
           notice: '房间状态已变化，未安装过期的配置响应',
           error: null,
         });
-        return;
+        return superseded();
       }
       configPublishIntent = null;
+      const confirmed = canInstall ? authoritative : latest;
+      if (canInstall) {
+        controlCursor = { roomEpoch: confirmed.roomEpoch, controlSeq: confirmed.snapshot.controlSeq };
+      }
       publish({
-        ...(canInstall ? { session: authoritative } : {}),
+        session: confirmed,
+        configDraftPreserved: false,
         configPublishPending: false,
         configPublishResultUnknown: false,
         notice: '房间配置已更新',
         error: null,
       });
-    } catch (error) {
+      return { kind: 'confirmed', session: confirmed };
+    } catch (cause) {
       if (
-        disposed
+        !isActive()
         || operation !== configPublishOperation
         || state.session?.roomId !== captured.roomId
         || state.session.roomEpoch !== captured.roomEpoch
         || state.session.self.userId !== captured.selfUserId
-      ) return;
+      ) return superseded();
+      const error = cause instanceof Error ? cause : new Error(safeErrorMessage(cause));
       if (error instanceof ArenaRoomClientError && error.code === 'ROOM_RESULT_UNKNOWN') {
         publish({
           configPublishPending: false,
           configPublishResultUnknown: true,
+          configDraftPreserved: true,
+          configTracking: { id: `${configTrackingScope}:${operation}`, phase: 'unknown', target: configPublishIntent,
+            observation: 'unobserved', checking: false },
           notice: error.message,
           error: null,
         });
-      } else {
-        configPublishIntent = null;
-        publish({
-          configPublishPending: false,
-          configPublishResultUnknown: false,
-          notice: null,
-          error: safeErrorMessage(error),
-        });
+        return { kind: 'unknown', error };
       }
+      configPublishIntent = null;
+      publish({
+        configPublishPending: false,
+        configPublishResultUnknown: false,
+        notice: null,
+        error: error.message,
+      });
+      return { kind: 'rejected', error };
     } finally {
       if (operation === configPublishOperation) configPublishPending = false;
     }
@@ -1844,7 +2007,7 @@ export const createArenaRoomController = (
     const current = state.session;
     const target = current?.snapshot.members.find((member) => member.userId === targetUserId);
     if (
-      disposed
+      !isActive()
       || !access.enabled
       || !access.authenticated
       || !current
@@ -1880,7 +2043,7 @@ export const createArenaRoomController = (
         captured.roomEpoch,
       );
       if (
-        disposed
+        !isActive()
         || operation !== managementMutationGeneration
         || state.session?.roomId !== captured.roomId
         || state.session.roomEpoch !== captured.roomEpoch
@@ -1899,7 +2062,7 @@ export const createArenaRoomController = (
       });
     } catch (error) {
       if (
-        disposed
+        !isActive()
         || operation !== managementMutationGeneration
         || state.session?.roomId !== captured.roomId
         || state.session.roomEpoch !== captured.roomEpoch
@@ -1928,11 +2091,12 @@ export const createArenaRoomController = (
     }
   };
 
-  const runCancelGeneration = async (): Promise<void> => {
+  const runCancelGeneration = async (target?: ArenaRoomGenerationCancelTarget): Promise<void> => {
     const current = state.session;
     const active = current?.snapshot.activeGeneration;
     if (
-      disposed
+      (target !== undefined && !isArenaRoomGenerationCancelTargetCurrent(target, current))
+      || !isActive()
       || !access.enabled
       || !access.authenticated
       || !current
@@ -1967,13 +2131,21 @@ export const createArenaRoomController = (
         captured.roomEpoch,
       );
       if (
-        disposed
+        !isActive()
         || operation !== managementMutationGeneration
         || state.session?.roomId !== captured.roomId
         || state.session.roomEpoch !== captured.roomEpoch
         || state.session.self.userId !== captured.selfUserId
+        || state.session.snapshot.activeGeneration?.generationId !== captured.generationId
+        || state.session.snapshot.activeGeneration.attempt !== captured.attempt
       ) return;
-      installAuthoritativeGenerationView(authoritative, captured);
+      const observed = state.session.snapshot.activeGeneration;
+      const responseIsActive = authoritative.status === 'reserved'
+        || authoritative.status === 'running' || authoritative.status === 'finalizing';
+      if (responseIsActive && (
+        observed.state === 'completed' || observed.state === 'failed' || observed.state === 'cancelled'
+      )) return;
+      if (!installAuthoritativeGenerationView(authoritative, captured)) return;
       if (
         authoritative.status === 'reserved'
         || authoritative.status === 'running'
@@ -1988,7 +2160,7 @@ export const createArenaRoomController = (
       }
     } catch (error) {
       if (
-        disposed
+        !isActive()
         || operation !== managementMutationGeneration
         || state.session?.roomId !== captured.roomId
         || state.session.roomEpoch !== captured.roomEpoch
@@ -2048,6 +2220,121 @@ export const createArenaRoomController = (
     return true;
   };
 
+  const refreshSession = async (): Promise<ArenaRoomSessionResponse> => {
+    const captured = state.session;
+    const generation = operationGeneration;
+    const configOperation = configPublishOperation;
+    const operation = ++sessionRefreshOperation;
+    const conflict = () => new ArenaRoomClientError(
+      'ROOM_CONFLICT', null, '房间状态已变化，请重新同步房间配置。',
+    );
+    if (!operationIsCurrent(generation) || !captured) throw conflict();
+    if (captured.self.role !== 'host' || captured.self.membershipState !== 'active') {
+      throw new ArenaRoomClientError('ROOM_FORBIDDEN', null, '只有当前房主可以同步房间配置。');
+    }
+    if (configPublishPending || state.managementOperation || state.managementResultUnknown) throw conflict();
+    const authoritative = await options.client.getSession(captured.roomId);
+    const latest = state.session;
+    if (
+      !operationIsCurrent(generation)
+      || operation !== sessionRefreshOperation
+      || configOperation !== configPublishOperation
+      || state.managementOperation
+      || state.managementResultUnknown
+      || !latest
+      || latest.roomId !== captured.roomId
+      || latest.roomEpoch !== captured.roomEpoch
+      || latest.self.userId !== captured.self.userId
+      || latest.self.role !== 'host'
+      || latest.self.membershipState !== 'active'
+    ) throw conflict();
+    if (
+      authoritative.roomId !== captured.roomId
+      || authoritative.snapshot.roomId !== captured.roomId
+      || authoritative.snapshot.roomEpoch !== authoritative.roomEpoch
+      || authoritative.self.userId !== captured.self.userId
+      || authoritative.self.role !== 'host'
+      || authoritative.self.membershipState !== 'active'
+    ) {
+      throw new ArenaRoomClientError('ROOM_RESPONSE_INVALID', null, '房间权威状态身份无效，请重新连接核对。');
+    }
+    let confirmed = authoritative;
+    const epochChanged = authoritative.roomEpoch !== latest.roomEpoch;
+    if (!epochChanged) {
+      if (authoritative.snapshot.revision === latest.snapshot.revision
+        && !areArenaRoomSharedConfigsExactlyEqual(authoritative.snapshot.sharedConfig, latest.snapshot.sharedConfig)) {
+        throw new ArenaRoomClientError('ROOM_RESPONSE_INVALID', null, '同一房间版本的配置不一致，请重新连接核对。');
+      }
+      if (authoritative.snapshot.revision <= latest.snapshot.revision
+        && authoritative.snapshot.controlSeq <= latest.snapshot.controlSeq) {
+        // GET 在途时 WSS 可以先到达更完整的权威；不回退，也不丢弃新提案。
+        confirmed = latest;
+      } else if (authoritative.snapshot.revision < latest.snapshot.revision
+        || authoritative.snapshot.controlSeq < latest.snapshot.controlSeq) throw conflict();
+    }
+    const generationChanged = epochChanged
+      || JSON.stringify(confirmed.snapshot.activeGeneration) !== JSON.stringify(latest.snapshot.activeGeneration);
+    controlCursor = { roomEpoch: confirmed.roomEpoch, controlSeq: confirmed.snapshot.controlSeq };
+    if (generationChanged) advanceGenerationFence();
+    publish({
+      session: confirmed,
+      ...(generationChanged ? { generation: generationViewForSnapshot(confirmed.snapshot.activeGeneration, epochChanged) } : {}),
+      notice: '已读取最新房间配置',
+      error: null,
+    });
+    if (generationChanged && confirmed.snapshot.activeGeneration) void requestGenerationRecovery('baseline');
+    if (epochChanged) {
+      // Room recovery 的新纪元必须重建复制通道，不能继续接受旧 socket 事件。
+      detachSocket(true);
+      void connectSession(confirmed, true, generation);
+    }
+    return confirmed;
+  };
+
+  const checkConfigPublish = async (): Promise<void> => {
+    const tracking = state.configTracking;
+    if (!isActive() || !tracking || tracking.phase !== 'unknown' || tracking.checking) return;
+    const operation = configPublishOperation;
+    const isCurrentCheck = () => isActive() && operation === configPublishOperation
+      && state.configTracking?.id === tracking.id && state.configTracking.phase === 'unknown';
+    publish({ configTracking: { ...tracking, checking: true } });
+    try {
+      await refreshSession();
+    } catch (error) {
+      if (isCurrentCheck()) publish({ error: safeErrorMessage(error) });
+    } finally {
+      if (isCurrentCheck()) {
+        publish({ configTracking: { ...state.configTracking!, checking: false } });
+      }
+    }
+  };
+
+  const endConfigPublishTracking = (id: string): void => {
+    const tracking = state.configTracking;
+    if (!isActive() || !tracking || tracking.id !== id || tracking.phase !== 'unknown') return;
+    invalidateConfigPublish();
+    sessionRefreshOperation += 1;
+    publish({ configPublishPending: false, configPublishResultUnknown: false,
+      configTracking: { ...tracking, phase: 'ended-needs-read', checking: false },
+      notice: '已结束旧请求跟踪；这不会撤销服务器请求。请重新读取当前配置再比较。', error: null });
+  };
+
+  const readConfigAfterEnd = async (id: string): Promise<void> => {
+    const tracking = state.configTracking;
+    if (!isActive() || !tracking || tracking.id !== id || tracking.phase !== 'ended-needs-read' || tracking.checking) return;
+    const operation = configPublishOperation;
+    publish({ configTracking: { ...tracking, checking: true } });
+    try {
+      await refreshSession();
+      if (!isActive() || operation !== configPublishOperation || state.configTracking?.id !== id) return;
+      publish({ configTracking: null, notice: '已读取当前房间配置；本地草稿保留，请比较后再显式发布。' });
+    } catch (error) {
+      if (isActive() && operation === configPublishOperation && state.configTracking?.id === id) {
+        publish({ configTracking: { ...state.configTracking, checking: false }, error: safeErrorMessage(error) });
+      }
+    }
+  };
+
   /**
    * leave 结果未知的对账：优先幂等重放同一 leave intent，而不是先 GET session。
    * 服务端 leave 对同 epoch 的已撤销成员直接幂等返回成功，因此“已提交但成功响应
@@ -2059,7 +2346,7 @@ export const createArenaRoomController = (
    */
   const reconcileUnknownLeave = async (operation: number): Promise<void> => {
     const current = state.session;
-    if (!current || disposed) return;
+    if (!current || !isActive()) return;
     publish({ notice: '正在重放退出请求以确认结果…', error: null });
     const exitNoticeFor = (error: ArenaRoomClientError): string => (
       error.code === 'ROOM_NOT_FOUND'
@@ -2074,7 +2361,7 @@ export const createArenaRoomController = (
       try {
         await options.client.leave(current.roomId, expectedEpoch);
       } catch (replayError) {
-        if (disposed || operation !== managementMutationGeneration) return;
+        if (!isActive() || operation !== managementMutationGeneration) return;
         if (
           replayError instanceof ArenaRoomClientError
           && isExitConfirmed(replayError)
@@ -2101,7 +2388,7 @@ export const createArenaRoomController = (
         try {
           authoritative = await options.client.getSession(current.roomId);
         } catch (sessionError) {
-          if (disposed || operation !== managementMutationGeneration) return;
+          if (!isActive() || operation !== managementMutationGeneration) return;
           if (
             sessionError instanceof ArenaRoomClientError
             && isExitConfirmed(sessionError)
@@ -2118,7 +2405,7 @@ export const createArenaRoomController = (
           return;
         }
         if (
-          disposed
+          !isActive()
           || operation !== managementMutationGeneration
           || authoritative.roomId !== current.roomId
           || authoritative.self.userId !== current.self.userId
@@ -2130,7 +2417,7 @@ export const createArenaRoomController = (
         expectedEpoch = authoritative.roomEpoch;
         continue;
       }
-      if (disposed || operation !== managementMutationGeneration) return;
+      if (!isActive() || operation !== managementMutationGeneration) return;
       finishRoomSession({ notice: '已离开房间' });
       return;
     }
@@ -2139,7 +2426,7 @@ export const createArenaRoomController = (
   const reconcileUnknownManagementMutation = async (): Promise<void> => {
     const current = state.session;
     const intent = unknownManagementMutation;
-    if (!current || !intent || disposed) return;
+    if (!current || !intent || !isActive()) return;
     const operation = managementMutationGeneration;
     const reconnectGeneration = operationGeneration;
     publish({ notice: '正在核对服务器状态并确认上次操作…', error: null });
@@ -2149,7 +2436,7 @@ export const createArenaRoomController = (
       if (intent.operation === 'kick') {
         const authoritative = await options.client.getSession(current.roomId);
         if (
-          disposed
+          !isActive()
           || operation !== managementMutationGeneration
           || state.session?.roomId !== current.roomId
           || authoritative.roomId !== current.roomId
@@ -2188,7 +2475,7 @@ export const createArenaRoomController = (
           authoritative.roomEpoch,
         );
         if (
-          disposed
+          !isActive()
           || operation !== managementMutationGeneration
           || state.session?.roomId !== current.roomId
           || state.session.roomEpoch !== authoritative.roomEpoch
@@ -2221,7 +2508,7 @@ export const createArenaRoomController = (
       if (intent.operation === 'close') {
         const authoritative = await options.client.getSession(current.roomId);
         if (
-          disposed
+          !isActive()
           || operation !== managementMutationGeneration
           || authoritative.roomId !== current.roomId
           || authoritative.self.userId !== current.self.userId
@@ -2240,7 +2527,7 @@ export const createArenaRoomController = (
         resubmitted = true;
         await options.client.close(current.roomId, authoritative.roomEpoch);
         if (
-          disposed
+          !isActive()
           || operation !== managementMutationGeneration
           || state.session?.roomId !== current.roomId
           || state.session.roomEpoch !== authoritative.roomEpoch
@@ -2256,7 +2543,7 @@ export const createArenaRoomController = (
         intent.generationId,
       );
       if (
-        disposed
+        !isActive()
         || operation !== managementMutationGeneration
         || state.session?.roomId !== current.roomId
         || state.session.roomEpoch !== current.roomEpoch
@@ -2266,7 +2553,7 @@ export const createArenaRoomController = (
         // 让房主基于新实例重新执行（或等待生成权威终态自然出现）。
         const rebased = await options.client.getSession(current.roomId);
         if (
-          disposed
+          !isActive()
           || operation !== managementMutationGeneration
           || rebased.roomId !== current.roomId
           || rebased.self.userId !== current.self.userId
@@ -2306,7 +2593,7 @@ export const createArenaRoomController = (
         });
       }
     } catch (error) {
-      if (disposed || operation !== managementMutationGeneration) return;
+      if (!isActive() || operation !== managementMutationGeneration) return;
       if (
         intent.operation !== 'cancel-generation'
         && error instanceof ArenaRoomClientError
@@ -2373,7 +2660,7 @@ export const createArenaRoomController = (
       )
     );
     if (
-      disposed
+      !isActive()
       || !access.enabled
       || !access.authenticated
       || !current
@@ -2406,22 +2693,46 @@ export const createArenaRoomController = (
     try {
       const view = await options.client.startGeneration(current.roomId, effectiveRequest);
       if (
-        disposed
+        !isActive()
         || operation !== generationStartOperation
         || state.session?.roomId !== expectedRoomId
         || state.session.roomEpoch !== expectedRoomEpoch
       ) return;
+      const observed = state.session.snapshot.activeGeneration;
+      const sameAttempt = observed?.generationId === view.generation.generationId
+        && observed.attempt === view.generation.attempt
+        && observed.generationRequestId === request.generationRequestId;
+      const responseIsActive = view.status === 'reserved' || view.status === 'running' || view.status === 'finalizing';
+      if (
+        (observed && observed.generationRequestId !== request.generationRequestId
+          && state.generation.pendingRequestId !== request.generationRequestId)
+        // Keep terminal replies eligible: a control event alone does not supply
+        // the final authoritative body if its safe GET is still unavailable.
+        || (sameAttempt && responseIsActive && (
+          observed.state === 'completed' || observed.state === 'failed' || observed.state === 'cancelled'
+          || (observed.state === 'running' && view.status === 'reserved')
+          || (state.generation.storyCursor?.chunkSeq ?? -1) >= view.nextChunkSeq
+        ))
+      ) return;
+      const key = recoveryKeyFor(expectedRoomId, expectedRoomEpoch, view.generation);
+      const stories = recoveryStories?.key === key && recoveryStories.fence === generationFence
+        ? recoveryStories.buffer
+        : undefined;
       advanceGenerationFence(true);
       if (!installAuthoritativeGenerationView(view, {
         roomId: expectedRoomId,
         roomEpoch: expectedRoomEpoch,
         generationId: view.generation.generationId,
         attempt: view.generation.attempt,
-      })) return;
+      }, stories)) return;
+      if (state.generation.gap && stories) {
+        recoveryStories = { key, fence: generationFence, buffer: stories };
+        void requestGenerationRecovery('gap');
+      }
       publish({ notice: '多人生成已开始', error: null });
     } catch (error) {
       if (
-        disposed
+        !isActive()
         || operation !== generationStartOperation
         || state.session?.roomId !== expectedRoomId
         || state.session.roomEpoch !== expectedRoomEpoch
@@ -2457,14 +2768,18 @@ export const createArenaRoomController = (
   };
 
   return Object.freeze({
-    getSnapshot: () => state,
+    getSnapshot: () => (
+      disposed || identityInvalidated || identity.isCurrent() ? state : UNAUTHENTICATED_STATE
+    ),
 
     subscribe(listener) {
+      isActive();
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
 
     setAccess(nextAccess) {
+      if (!isActive()) return;
       if (
         access.enabled === nextAccess.enabled
         && access.authenticated === nextAccess.authenticated
@@ -2492,7 +2807,7 @@ export const createArenaRoomController = (
     },
 
     async discover() {
-      if (disposed || !access.enabled || !access.authenticated) return;
+      if (!isActive() || !access.enabled || !access.authenticated) return;
       operationGeneration += 1;
       const generation = operationGeneration;
       publish({
@@ -2522,7 +2837,7 @@ export const createArenaRoomController = (
     },
 
     async discoverMore() {
-      if (disposed || !access.enabled || !access.authenticated) return;
+      if (!isActive() || !access.enabled || !access.authenticated) return;
       const cursor = state.directoryNextCursor;
       if (!cursor || state.directoryLoadingMore || state.phase !== 'ready') return;
       operationGeneration += 1;
@@ -2549,7 +2864,7 @@ export const createArenaRoomController = (
     },
 
     async create(request) {
-      if (disposed || !access.enabled || !access.authenticated) return;
+      if (!isActive() || !access.enabled || !access.authenticated) return;
       if (unresolvedCreateResult) return;
       const requestWithId: ArenaRoomCreateRequest = {
         ...request,
@@ -2589,7 +2904,7 @@ export const createArenaRoomController = (
     },
 
     async join(roomId, displayName) {
-      if (disposed || !access.enabled || !access.authenticated) return;
+      if (!isActive() || !access.enabled || !access.authenticated) return;
       if (unresolvedCreateResult) return;
       operationGeneration += 1;
       proposalMutationGeneration += 1;
@@ -2617,6 +2932,7 @@ export const createArenaRoomController = (
         if (!operationIsCurrent(generation)) return;
         await startSession(nextSession);
       } catch (error) {
+        if (!operationIsCurrent(generation)) return;
         if (error instanceof ArenaRoomClientError && error.code === 'ROOM_RESULT_UNKNOWN') {
           try {
             const reconciled = await options.client.getSession(roomId);
@@ -2633,7 +2949,7 @@ export const createArenaRoomController = (
     },
 
     async retryUnknownOperation() {
-      if (disposed || !access.enabled || !access.authenticated || state.phase !== 'unknown') return;
+      if (!isActive() || !access.enabled || !access.authenticated || state.phase !== 'unknown') return;
       const createRequest = pendingCreateRequest;
       const joinRoomId = pendingJoinRoomId;
       if (state.unknownOperation === 'create' && createRequest !== null) {
@@ -2672,7 +2988,7 @@ export const createArenaRoomController = (
     async leave() {
       if (
         !state.session
-        || disposed
+        || !isActive()
         || managementMutationPending
         || state.managementOperation !== null
         || state.managementResultUnknown
@@ -2741,7 +3057,7 @@ export const createArenaRoomController = (
       if (
         !state.session
         || state.session.self.role !== 'host'
-        || disposed
+        || !isActive()
         || managementMutationPending
         || state.managementOperation !== null
         || state.managementResultUnknown
@@ -2810,30 +3126,60 @@ export const createArenaRoomController = (
       await runKickMember(targetUserId);
     },
 
-    async cancelGeneration() {
-      await runCancelGeneration();
+    async cancelGeneration(target) {
+      await runCancelGeneration(target);
     },
 
-    async submitProposal(request) {
-      await runProposalMutation('submit', request.proposalId, 'member', (current) => (
-        options.client.submitProposal(current.roomId, request)
-      ));
+    async submitProposal(input) {
+      const request = structuredClone(input);
+      await runProposalMutation('submit', 'member', (current) => createArenaRoomProposalReconciliationTarget({
+        operation: 'submit', roomId: current.roomId, selfUserId: current.self.userId, request,
+      }), (current) => options.client.submitProposal(current.roomId, request));
     },
 
-    async resolveProposal(proposalId, request) {
-      await runProposalMutation('resolve', proposalId, 'host', (current) => (
-        options.client.resolveProposal(current.roomId, proposalId, request)
-      ));
+    async resolveProposal(proposalId, input) {
+      const request = structuredClone(input);
+      await runProposalMutation('resolve', 'host', (current) => createArenaRoomProposalReconciliationTarget({
+        operation: 'resolve', roomId: current.roomId, selfUserId: current.self.userId, proposalId, request,
+        pendingProposal: current.snapshot.proposals.find((proposal) => proposal.proposalId === proposalId) ?? null,
+      }), (current) => options.client.resolveProposal(current.roomId, proposalId, request));
     },
 
     async withdrawProposal(proposalId) {
-      await runProposalMutation('withdraw', proposalId, 'member', (current) => (
-        options.client.withdrawProposal(current.roomId, proposalId, current.roomEpoch)
-      ));
+      await runProposalMutation('withdraw', 'member', (current) => createArenaRoomProposalReconciliationTarget({
+        operation: 'withdraw', roomId: current.roomId, selfUserId: current.self.userId, proposalId,
+        request: { expectedRoomEpoch: current.roomEpoch },
+        pendingProposal: current.snapshot.proposals.find((proposal) => proposal.proposalId === proposalId) ?? null,
+      }), (current) => options.client.withdrawProposal(current.roomId, proposalId, current.roomEpoch));
+    },
+
+    endProposalTracking(id) {
+      if (!isActive() || !state.proposalResultUnknown || state.proposalTracking?.id !== id) return;
+      proposalMutationGeneration += 1;
+      proposalMutationPending = false;
+      unknownProposalMutation = null;
+      publish({ proposalResultUnknown: false, proposalOperation: null,
+        proposalTracking: { id, phase: 'ended-needs-read' },
+        notice: '已结束本机跟踪，不会取消服务器操作；请重新读取房间状态后明确下一操作', error: null });
     },
 
     async publishConfig(request) {
-      await runConfigPublish(request);
+      return runConfigPublish(request);
+    },
+
+    refreshSession,
+    checkConfigPublish,
+    endConfigPublishTracking,
+    readConfigAfterEnd,
+    acknowledgeConfigDraftSync(authority) {
+      const current = state.session;
+      if (!isActive() || !current || configPublishPending || state.configPublishResultUnknown || state.configTracking
+        || authority.roomId !== current.roomId || authority.roomEpoch !== current.roomEpoch
+        || authority.self.userId !== current.self.userId || current.self.role !== 'host'
+        || current.self.membershipState !== 'active'
+        || authority.snapshot.revision !== current.snapshot.revision
+        || !areArenaRoomSharedConfigsExactlyEqual(authority.snapshot.sharedConfig, current.snapshot.sharedConfig)) return;
+      publish({ configDraftPreserved: false });
     },
 
     async startGeneration(request) {
@@ -2855,7 +3201,7 @@ export const createArenaRoomController = (
         || !mirror
         || !recoveryCode
         || recoveryCode === GENERATION_RECOVERY_NOT_FOUND_CODE
-        || disposed
+        || !isActive()
         || !access.enabled
         || !access.authenticated
       ) return;
@@ -2867,7 +3213,7 @@ export const createArenaRoomController = (
       const latest = state.session?.snapshot.activeGeneration;
       if (
         existing !== undefined
-        && !disposed
+        && isActive()
         && state.generation.recoveryCode === recoveryCode
         && state.session?.roomId === current.roomId
         && state.session.roomEpoch === current.roomEpoch
@@ -2880,7 +3226,10 @@ export const createArenaRoomController = (
     },
 
     reconnect() {
-      if (!state.session || disposed || !access.enabled || !access.authenticated) return;
+      if (!state.session || !isActive() || !access.enabled || !access.authenticated) return;
+      if (proposalMutationPending && unknownProposalMutation) {
+        publish({ proposalOperation: null, proposalResultUnknown: true, notice: '提案请求尚未确认，正在只读核对' });
+      }
       operationGeneration += 1;
       proposalMutationGeneration += 1;
       proposalMutationPending = false;
@@ -2889,7 +3238,7 @@ export const createArenaRoomController = (
         void reconcileUnknownManagementMutation();
         return;
       }
-      if (state.proposalResultUnknown || state.configPublishResultUnknown) {
+      if (state.proposalResultUnknown || state.proposalTracking || state.configPublishResultUnknown) {
         void reconcileUnknownMutations(state.session, operationGeneration);
         return;
       }
@@ -2897,6 +3246,7 @@ export const createArenaRoomController = (
     },
 
     reset() {
+      if (!isActive()) return;
       operationGeneration += 1;
       proposalMutationGeneration += 1;
       generationStartOperation += 1;
@@ -2920,6 +3270,8 @@ export const createArenaRoomController = (
 
     dispose() {
       if (disposed) return;
+      unsubscribeIdentity?.();
+      unsubscribeIdentity = null;
       operationGeneration += 1;
       proposalMutationGeneration += 1;
       generationStartOperation += 1;
@@ -2934,6 +3286,7 @@ export const createArenaRoomController = (
       unknownProposalMutation = null;
       clearReconnectTimer();
       detachSocket(true);
+      state = { ...READY_STATE, phase: 'closed' };
       listeners.clear();
       disposed = true;
     },

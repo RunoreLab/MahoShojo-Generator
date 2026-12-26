@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import React, { act } from 'react';
+import React, { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_ROOM_MEMBERS, type ArenaRoomProposalSubmitRequest } from '@mahoshojo/contracts/arena-room';
 
 import {
   ArenaMultiplayerContextPanel,
@@ -16,6 +17,9 @@ import {
 } from '@/components/arena/multiplayer/useArenaRoom';
 import { useBattleStore } from '@/components/arena/stores/useBattleStore';
 import { authStorage } from '@/lib/auth';
+import type { ArenaRoomController } from '@/lib/arena-room/controller';
+import { beginAuthIdentityTransition } from '@/lib/auth-identity';
+import { createRoomInviteScope } from '@mahoshojo/ui-web/arena-room';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -117,6 +121,19 @@ class WiringSocket {
 let container: HTMLDivElement;
 let root: Root;
 let queryClient: QueryClient;
+let inviteController: ArenaRoomController;
+let renderedRoomIds: (string | null)[];
+let inviteClipboardDescriptor: PropertyDescriptor | undefined;
+let inviteExecCommandDescriptor: PropertyDescriptor | undefined;
+const InviteControllerProbe = () => {
+  const runtime = useArenaRoomContext();
+  useLayoutEffect(() => {
+    if (!runtime) return;
+    inviteController = runtime.controller;
+    renderedRoomIds.push(runtime.state.session?.roomId ?? null);
+  }, [runtime]);
+  return null;
+};
 
 const props = {
   enabled: true,
@@ -151,6 +168,7 @@ const productionTree = (panelProps: ArenaMultiplayerPanelProps) => (
   >
     <QueryClientProvider client={queryClient}>
       <ArenaMultiplayerContextPanel {...panelProps} />
+      <InviteControllerProbe />
       <ArenaEditorWorkspaceBoundary>
         <div data-arena-editor-placeholder="v1" />
       </ArenaEditorWorkspaceBoundary>
@@ -205,6 +223,10 @@ const setTextField = async (id: string, value: string): Promise<void> => {
 
 beforeEach(() => {
   WiringSocket.instances = [];
+  renderedRoomIds = [];
+  inviteClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  inviteExecCommandDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand');
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: vi.fn(() => false) });
   vi.stubGlobal('WebSocket', WiringSocket);
   vi.spyOn(authStorage, 'getAuthHeader').mockResolvedValue('Bearer verified-key');
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -219,6 +241,8 @@ afterEach(async () => {
   container.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  if (inviteClipboardDescriptor) Object.defineProperty(navigator, 'clipboard', inviteClipboardDescriptor); else Reflect.deleteProperty(navigator, 'clipboard');
+  if (inviteExecCommandDescriptor) Object.defineProperty(document, 'execCommand', inviteExecCommandDescriptor); else Reflect.deleteProperty(document, 'execCommand');
 });
 
 describe('Arena multiplayer production client/hook wiring', () => {
@@ -405,10 +429,92 @@ describe('Arena multiplayer production client/hook wiring', () => {
       // homura.colanns.me），邀请链接必须指向用户正在浏览的 Web 站点。
       expect(text).toContain(`${window.location.origin}/arena`);
       expect(text).toContain('room-1');
+      expect(text).toContain(`当前成员：1/${MAX_ROOM_MEMBERS} 人`);
+      expect(text).not.toContain('当前在线');
       expect(text).not.toContain('127.0.0.1:8787');
     } finally {
       delete (globalThis.navigator as { clipboard?: unknown }).clipboard;
     }
+  });
+
+  const mountInviteRoom = async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async input => {
+      const url = String(input);
+      if (url.endsWith('/languages.json')) return Response.json([]);
+      if (requestPath(url) === '/api/auth/verify') return Response.json({ success: false });
+      if (requestPath(url) === '/api/arena/rooms/v1') return Response.json({ protocolVersion: 1, items: [], nextCursor: null });
+      if (url.endsWith('/join')) return Response.json(sessionFor('host'));
+      if (url.endsWith('/ticket')) return Response.json({ protocolVersion: 1, ticket: 'ticket-invite', expiresInSeconds: 45,
+        websocket: { path: '/api/arena/rooms/v1/ws', protocol: 'mahoshojo.arena-room.v1' } });
+      if (url.endsWith('/generations')) return Response.json({ protocolVersion: 1, roomId: 'room-1', roomEpoch: 'epoch-1', items: [] });
+      throw new Error(`unexpected Room request: ${url}`);
+    }));
+    await act(async () => root.render(productionTree(props)));
+    await enterJoinCode(); await act(async () => button('加入房间').click()); await flush();
+    await act(async () => WiringSocket.instances.at(-1)!.open());
+  };
+  const rejoinInviteRoom = async () => {
+    const controller = inviteController;
+    const rendersBefore = renderedRoomIds.length;
+    const observed: (string | null)[] = [];
+    const retirement = createRoomInviteScope({ readScope: () => {
+      const current = controller.getSnapshot().session;
+      return current ? JSON.stringify([current.roomId, current.roomEpoch, current.self.userId]) : null;
+    }, subscribe: controller.subscribe });
+    const oldScope = retirement.getSnapshot(), stopRetirement = retirement.subscribe(() => {});
+    const unsubscribe = controller.subscribe(() => observed.push(controller.getSnapshot().session?.roomId ?? null));
+    await act(async () => controller.reset()); await flush();
+    // The real view refreshes the directory after reset. Let that read settle before
+    // an explicit rejoin; racing it would invalidate the join's operation generation.
+    await enterJoinCode(); await act(async () => button('加入房间').click()); await flush();
+    await act(async () => WiringSocket.instances.at(-1)!.open());
+    unsubscribe(); stopRetirement();
+    expect(inviteController).toBe(controller);
+    expect(observed).toContain(null); expect(observed.at(-1)).toBe('room-1');
+    expect(retirement.getSnapshot()).not.toBe(oldScope);
+    expect(renderedRoomIds.slice(rendersBefore)).toContain(null);
+  };
+
+  it.each([true, false])('真实 controller 同实例重进同房后丢弃迟到复制结果 success=%s', async success => {
+    let resolve!: () => void, reject!: (error: Error) => void;
+    const pending = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+    const writeText = vi.fn(() => pending), readText = vi.fn();
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText, readText } });
+    try {
+      await mountInviteRoom(); expect(writeText).not.toHaveBeenCalled();
+      await act(async () => button('分享房间').click());
+      expect(button('复制房间邀请文案').textContent).toBe('复制中…');
+      await rejoinInviteRoom();
+      await act(async () => { if (success) resolve(); else reject(new Error('clipboard failed')); });
+      expect(button('复制房间邀请文案').textContent).toBe('分享房间');
+      expect(writeText).toHaveBeenCalledTimes(1); expect(readText).not.toHaveBeenCalled();
+      expect(document.execCommand).not.toHaveBeenCalled();
+    } finally { Reflect.deleteProperty(navigator, 'clipboard'); }
+  });
+
+  it('真实 controller 房间换代后旧 timer 不清除新邀请反馈', async () => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => {}) } });
+    try {
+      await mountInviteRoom(); vi.useFakeTimers();
+      await act(async () => button('分享房间').click());
+      await act(async () => vi.advanceTimersByTime(1_000));
+      await rejoinInviteRoom(); expect(button('复制房间邀请文案').textContent).toBe('分享房间');
+      await act(async () => button('分享房间').click());
+      await act(async () => vi.advanceTimersByTime(1_000)); expect(button('复制房间邀请文案').textContent).toBe('已复制邀请');
+      await act(async () => vi.advanceTimersByTime(1_000)); expect(button('复制房间邀请文案').textContent).toBe('分享房间');
+    } finally { Reflect.deleteProperty(navigator, 'clipboard'); }
+  });
+
+  it.each([true, false])('账号退役后迟到复制 success=%s 不显示旧身份反馈', async success => {
+    let resolve!: () => void, reject!: (error: Error) => void;
+    const pending = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(() => pending) } });
+    try {
+      await mountInviteRoom(); await act(async () => button('分享房间').click());
+      await act(async () => { beginAuthIdentityTransition(); });
+      await act(async () => { if (success) resolve(); else reject(new Error('clipboard failed')); });
+      expect(container.textContent).not.toContain('已复制邀请'); expect(container.textContent).not.toContain('复制失败，请重试');
+    } finally { Reflect.deleteProperty(navigator, 'clipboard'); }
   });
 
   it('真实 hook 对 1013 取 fresh ticket，对 membership revoke 显示 replacement 并可 reset', async () => {
@@ -742,11 +848,12 @@ describe('Arena multiplayer production client/hook wiring', () => {
     expect(document.body.textContent).not.toContain(proposal.proposalId);
   });
 
-  it('malformed Proposal 2xx 只发一次并冻结，projected session snapshot 对账后才解锁', async () => {
+  it.each(['absent', 'matching-terminal'] as const)('malformed Proposal 2xx 只发一次；%s 对账仅在完整身份匹配终态时解锁', async (evidence) => {
     const memberSession = sessionFor('member');
     let proposalCalls = 0;
     let ticketIndex = 0;
-    const fetcher = vi.fn<typeof fetch>(async (input) => {
+    let submittedRequest: ArenaRoomProposalSubmitRequest | null = null;
+    const fetcher = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
       if (url.endsWith('/languages.json')) return Response.json([]);
       if (requestPath(url) === '/api/auth/verify') return Response.json({ success: false });
@@ -768,12 +875,26 @@ describe('Arena multiplayer production client/hook wiring', () => {
       }
       if (url.endsWith('/proposals')) {
         proposalCalls += 1;
+        submittedRequest = JSON.parse(String(init?.body)) as ArenaRoomProposalSubmitRequest;
         return Response.json({ ok: true, malformed: true });
       }
       if (url.endsWith('/session')) {
+        const confirmed = evidence === 'matching-terminal' ? submittedRequest : null;
         return Response.json({
           ...memberSession,
-          snapshot: { ...memberSession.snapshot, controlSeq: 1, proposals: [] },
+          snapshot: { ...memberSession.snapshot, controlSeq: 1,
+            ...(confirmed ? { revision: 1, sharedConfig: { ...sharedConfig, userGuidance: 'unknown 对账建议' } } : {}),
+            proposals: confirmed ? [{
+              proposalVersion: 1,
+              proposalId: confirmed.proposalId,
+              roomId: memberSession.roomId,
+              authorUserId: memberSession.self.userId,
+              baseRevision: confirmed.baseRevision,
+              changes: confirmed.changes,
+              status: 'accepted',
+              createdAt: '2026-08-28T00:01:00.000Z',
+            }] : [],
+          },
         });
       }
       if (url.endsWith('/generations')) {
@@ -805,6 +926,72 @@ describe('Arena multiplayer production client/hook wiring', () => {
     expect(fetcher.mock.calls.some(([input]) => String(input).endsWith('/session'))).toBe(true);
     expect(ticketIndex).toBe(2);
     expect(WiringSocket.instances).toHaveLength(2);
-    expect(container.textContent).not.toContain('上次提案请求结果未知');
+    expect(proposalCalls).toBe(1);
+    if (evidence === 'absent') {
+      // A successful GET and an absent ID cannot confirm the dispatched POST outcome.
+      expect(container.textContent).toContain('上次提案请求结果未知');
+      expect(button('预览提案').disabled).toBe(true);
+    } else {
+      expect(container.textContent).not.toContain('上次提案请求结果未知');
+      expect(container.textContent).toContain('提案已全量接受');
+      expect(button('预览提案').disabled).toBe(false);
+    }
   });
 });
+
+it.each(['mahoshojo.arena-room.presence.v1', 'mahoshojo.arena-room.v1', ''])(
+  '共享成员视图保留 Web socket-open 语义，presence 仅在真实协商和匹配帧后可用：%s',
+  async (protocol) => {
+    const session = sessionFor('member');
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/languages.json')) return Response.json([]);
+      if (requestPath(url) === '/api/auth/verify') return Response.json({ success: false });
+      if (requestPath(url) === '/api/arena/rooms/v1') return Response.json({ items: [], nextCursor: null });
+      if (url.endsWith('/join')) return Response.json(session);
+      if (url.endsWith('/generations')) {
+        return Response.json({ protocolVersion: 1, roomId: 'room-1', roomEpoch: 'epoch-1', items: [] });
+      }
+      if (url.endsWith('/ticket')) return Response.json({
+        protocolVersion: 1, ticket: 'ticket-presence', expiresInSeconds: 45,
+        websocket: { path: '/api/arena/rooms/v1/ws', protocol: 'mahoshojo.arena-room.v1' },
+      });
+      throw new Error(`unexpected Room request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await act(async () => root.render(productionTree(props)));
+    await enterJoinCode();
+    await act(async () => button('加入房间').click());
+    await flush();
+    const socket = WiringSocket.instances[0]!;
+    Object.defineProperty(socket, 'protocol', { value: protocol });
+    await act(async () => socket.open());
+    // Web 的既有 connected 表示 socket-open，不因本次抽取增加 session-attached 门槛。
+    expect(container.textContent).toContain('房间已连接');
+    await act(async () => button('更多').click());
+    await act(async () => button('房间成员与操作').click());
+    expect(document.body.querySelectorAll('[data-member-presence="unknown"]')).toHaveLength(2);
+    expect(button('离开房间').disabled).toBe(false);
+
+    const presence = {
+      protocolVersion: 1, type: 'room.presence', roomId: 'room-1', roomEpoch: 'epoch-1', onlineUserIds: ['user-host'],
+    };
+    for (const mismatch of [{ roomId: 'another-room' }, { roomEpoch: 'old-epoch' }]) {
+      await act(async () => socket.message(JSON.stringify({ ...presence, ...mismatch })));
+      expect(document.body.querySelectorAll('[data-member-presence="unknown"]')).toHaveLength(2);
+    }
+    await act(async () => socket.message(JSON.stringify(presence)));
+    if (protocol === 'mahoshojo.arena-room.presence.v1') {
+      expect(document.body.querySelectorAll('[data-member-presence="online"]')).toHaveLength(1);
+      expect(document.body.querySelectorAll('[data-member-presence="offline"]')).toHaveLength(1);
+      expect(document.body.textContent).toContain('当前 2 位成员，1 人在线，1 人离线。');
+    } else {
+      expect(document.body.querySelectorAll('[data-member-presence="unknown"]')).toHaveLength(2);
+      expect(document.body.textContent).toContain('在线状态暂不可用');
+    }
+    await act(async () => socket.closed(1006, 'connection-lost'));
+    expect(document.body.querySelectorAll('[data-member-presence="unknown"]')).toHaveLength(2);
+    expect(button('离开房间').disabled).toBe(true);
+    expect(fetcher.mock.calls.filter(([input]) => String(input).endsWith('/join'))).toHaveLength(1);
+  },
+);

@@ -1,3 +1,5 @@
+import { isGenerationApiRoutePin, type GenerationApiRoutePin } from '@mahoshojo/hosted-api/arena-generation/client';
+import { ARENA_GENERATION_DISPATCHED_HEADER } from '@mahoshojo/hosted-api/hosted-dr';
 import { authStorage } from '@/lib/auth';
 import { INFRASTRUCTURE_ERROR_MESSAGES } from '@/lib/client/apiError';
 import { honoApiConfig } from '@/config/hono-api';
@@ -31,18 +33,8 @@ export type GenerationApiClientErrorCode =
   | 'AMBIGUOUS_OPERATION_OUTCOME'
   | 'GENERATION_INTENT_ALREADY_DISPATCHED';
 
-export type GenerationApiRoutePin = Readonly<{
-  placement: 'hono-primary' | 'next-dr';
-}>;
-
-export const isGenerationApiRoutePin = (value: unknown): value is GenerationApiRoutePin => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (Object.keys(value).length !== 1 || !Object.prototype.hasOwnProperty.call(value, 'placement')) {
-    return false;
-  }
-  const placement = (value as { placement?: unknown }).placement;
-  return placement === 'hono-primary' || placement === 'next-dr';
-};
+export { isGenerationApiRoutePin };
+export type { GenerationApiRoutePin };
 
 export class GenerationApiClientError extends Error {
   readonly code: GenerationApiClientErrorCode;
@@ -76,7 +68,7 @@ type GenerationFetch = (
 
 export type GenerationApiAuth = Readonly<{
   getAuthHeader: () => Promise<string | null>;
-  getActivityHeaders: () => Promise<Record<string, string>>;
+  getActivityHeaders: (_options?: { skipSessionBootstrap?: boolean }) => Promise<Record<string, string>>;
 }>;
 
 export type GenerationApiIntentDependencies = {
@@ -84,6 +76,8 @@ export type GenerationApiIntentDependencies = {
   fetcher?: GenerationFetch;
   observe?: HostedDrClientTelemetryObserver;
   selectPlacement?: typeof selectHostedDrPlacement;
+  /** 同步的最终派发围栏；抛错表示业务请求尚未发出。 */
+  beforeDispatch?: () => void;
   onSettled?: () => void;
 };
 
@@ -155,7 +149,8 @@ export const buildGenerationApiHeaders = async (
     headers.set('Authorization', authHeader);
   }
 
-  const activityHeaders = await auth.getActivityHeaders();
+  // 会话探测已经由 getAuthHeader 完成；保留串行读取以使用它更新后的身份。
+  const activityHeaders = await auth.getActivityHeaders({ skipSessionBootstrap: true });
   for (const [name, value] of Object.entries(activityHeaders)) {
     if (!headers.has(name)) headers.set(name, value);
   }
@@ -285,7 +280,7 @@ const wrapAmbiguousBodyErrors = (
 
 type PinnedGenerationApiSafeReadDependencies = Pick<
   GenerationApiIntentDependencies,
-  'auth' | 'fetcher' | 'observe'
+  'auth' | 'fetcher' | 'observe' | 'beforeDispatch'
 >;
 
 export const createPinnedGenerationApiSafeReadDispatcher = (
@@ -294,6 +289,7 @@ export const createPinnedGenerationApiSafeReadDispatcher = (
     auth = authStorage,
     fetcher = fetch,
     observe = observeHostedDrClientTelemetry,
+    beforeDispatch,
   }: PinnedGenerationApiSafeReadDependencies = {},
 ): PinnedGenerationApiSafeReadDispatcher => {
   if (!isGenerationApiRoutePin(routePin)) {
@@ -317,6 +313,7 @@ export const createPinnedGenerationApiSafeReadDispatcher = (
       const target = pinnedRoute.placement === 'hono-primary'
         ? `${hostedDrClientRouting.primaryOrigin.replace(/\/+$/u, '')}${input}`
         : input;
+      beforeDispatch?.();
       let response: Response;
       try {
         response = await fetcher(target, {
@@ -340,6 +337,7 @@ export const createGenerationApiIntent = ({
   fetcher = fetch,
   observe = observeHostedDrClientTelemetry,
   selectPlacement = selectHostedDrPlacement,
+  beforeDispatch,
   onSettled,
 }: GenerationApiIntentDependencies = {}): GenerationApiIntent => {
   let consumed = false;
@@ -428,6 +426,8 @@ export const createGenerationApiIntent = ({
       let headers: Headers;
       try {
         headers = await buildGenerationApiHeaders(auth, init.headers);
+        notifyRoutePinSelected();
+        beforeDispatch?.();
       } catch (error) {
         if (decision) {
           emitHostedDrClientTelemetry(
@@ -438,8 +438,6 @@ export const createGenerationApiIntent = ({
         settle();
         throw error;
       }
-      notifyRoutePinSelected();
-
       let response: Response;
       try {
         response = await fetcher(target, {
@@ -458,7 +456,11 @@ export const createGenerationApiIntent = ({
         throw ambiguousOutcomeError(decision);
       }
 
-      if (ambiguousServerOutcome && response.status >= 500) {
+      const explicitNotDispatched = response.headers
+        .get(ARENA_GENERATION_DISPATCHED_HEADER)
+        ?.trim()
+        .toLowerCase() === 'false';
+      if (ambiguousServerOutcome && response.status >= 500 && !explicitNotDispatched) {
         if (decision) {
           emitHostedDrClientTelemetry(
             observe,
@@ -479,14 +481,14 @@ export const createGenerationApiIntent = ({
         decision,
         observe,
         settle,
-        ambiguousServerOutcome,
+        ambiguousServerOutcome && !explicitNotDispatched,
       );
     },
   });
 };
 
 export type GenerationApiIntentLatch = Readonly<{
-  tryAcquire: () => GenerationApiIntent | null;
+  tryAcquire: (_request?: Pick<GenerationApiIntentDependencies, 'auth' | 'beforeDispatch'>) => GenerationApiIntent | null;
 }>;
 
 export const createGenerationApiIntentLatch = (
@@ -494,10 +496,11 @@ export const createGenerationApiIntentLatch = (
 ): GenerationApiIntentLatch => {
   let activeIntent: GenerationApiIntent | null = null;
   return Object.freeze({
-    tryAcquire() {
+    tryAcquire(request = {}) {
       if (activeIntent) return null;
       const intent = createGenerationApiIntent({
         ...dependencies,
+        ...request,
         onSettled: () => {
           if (activeIntent === intent) activeIntent = null;
           dependencies.onSettled?.();

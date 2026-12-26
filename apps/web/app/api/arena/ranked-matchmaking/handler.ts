@@ -10,7 +10,7 @@ async function handler(req: NextRequest): Promise<Response> {
     });
   }
 
-  const message = '严格排位匹配已下线：已改为自选对手机制（无需排位匹配票据）。';
+  const message = '旧匹配接口已下线。请在严格排位中选择一张自己的角色卡，点击开始生成后由服务器匹配。';
   const body = { success: false, error: message } satisfies ApiErrorResponse;
   return new Response(JSON.stringify(body), {
     status: 410,

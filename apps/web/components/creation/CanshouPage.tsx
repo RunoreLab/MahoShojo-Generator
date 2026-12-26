@@ -1,38 +1,60 @@
 'use client';
 
+import { ImagePreviewModal } from '@mahoshojo/ui-web/modal';
+import { BackHomeLink } from '@mahoshojo/ui-web/shell';
+import { getQuestionnaireQuestionPresentation } from '@mahoshojo/ui-web/questionnaire';
+import { QuestionnaireResultActions, ResultJsonCopyButton } from '@mahoshojo/ui-web/details-controls';
+
+import { CanshouRegenerateButton, generationActionClassNames, generationSubmitClassName } from '@mahoshojo/ui-web/generation-actions';
+import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
+import { useUnsavedPageGuard } from '@mahoshojo/ui-web/client';
+import { assertSupportedQuestionnaireAnswerDraft, questionnaireAnswerDraftFingerprint } from '@/lib/questionnaire-draft-shape';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useProviderModeCooldown } from '@/lib/cooldown';
 import Link from 'next/link';
 import CanshouCard, { CanshouDetails } from '@/components/CanshouCard';
 import GeneralCharacterCard from '@/components/GeneralCharacterCard';
-import { CANSHOU_LORE } from '@/lib/canshou-lore';
 import { generateRandomCanshou } from '@/lib/random-character-generator';
 import SaveToCloudButton from '@/components/SaveToCloudButton';
 import Footer from '@/components/Footer';
 import QuestionNavigator from '@/components/QuestionNavigator';
+import {
+  AnswerReviewList,
+  BulkAnswerTools,
+  CANSHOU_SAVE_PREFERENCES_THEME,
+  CanshouLorePanel,
+  DetailsSavePreferencesPanel,
+  isMobileFormFactor,
+  QuestionnairePageCard,
+  QuestionnaireLanguageSection,
+  recommendedSaveModes,
+  SaveJsonButton,
+} from '@mahoshojo/ui-web/details-controls';
+import { DetailsIntroSection } from '@/components/shared/DetailsIntroSection';
+import {
+  CANSHOU_SELECTION_THEME,
+  QuestionnaireSelectionPanel,
+} from '@/components/questionnaire/QuestionnaireSelectionPanel';
 import { useAppRouterAdapter } from '@/lib/app-router-adapter';
+import { CANSHOU_PREFERENCES_STORAGE_KEY } from '@/lib/settings/page-preferences';
 import BattleDataModal from '@/components/BattleDataModal';
 import DataCardDetailsModal from '@/components/DataCardDetailsModal';
 import AiProviderSelector, { type UserAIProviderConfig } from '@/components/AiProviderSelector';
 import AiReasoningPanel from '@/components/ai/AiReasoningPanel';
 import { ProviderCooldownNotice } from '@/components/ai/ProviderCooldownNotice';
-import { parseBulkQuestionnaireAnswers } from '@/lib/questionnaire-bulk-parser';
-import {
-  applyQuestionnaireAnswerImportEntries,
-  extractQuestionnaireAnswersFromCharacterCard,
-  type QuestionnaireAnswerMergeMode,
-} from '@/lib/questionnaire-answer-import';
 import { ErrorMessage } from '@/components/ErrorMessage';
-import { EncyclopediaLinks } from '@/components/encyclopedia/EncyclopediaLinks';
 import { GenerationModeSwitcher, type GenerationMode } from '@/components/shared/GenerationModeSwitcher';
 import { TokenIndicator } from '@/components/shared/TokenIndicator';
 import { JsonSizeIndicator } from '@/components/shared/JsonSizeIndicator';
-import { ThemeImage } from '@/components/shared/ThemeImage';
 import {
   CANSHOU_QUESTIONNAIRE_THEME,
   QuestionnaireQuestionPanel,
 } from '@/components/questionnaire/QuestionnaireQuestionPanel';
 import { QuestionnaireAnswerExportPanel } from '@/components/questionnaire/QuestionnaireAnswerExportPanel';
+import {
+  buildQuestionnaireAnswerExportText,
+  collectQuestionnaireAnswerExportItems,
+} from '@mahoshojo/domain/questionnaire-answer-export';
 import { CreatorEntryLink } from '@/components/shared/CreatorEntryLink';
 import { StreamStopButton } from '@/components/shared/StreamStopButton';
 import { STREAM_ABORT_REASON_USER } from '@/lib/stream/abort';
@@ -42,52 +64,52 @@ import { readJsonOrTextFromResponse, resolveApiErrorMessage } from '@/lib/client
 import { AI_META_REQUEST_HEADER, AI_META_REQUEST_VALUE, readJsonWithAiMeta } from '@/lib/client/read-json-with-ai-meta';
 import { formatHttpErrorMessage } from '@/lib/client/httpError';
 import { downloadBlob } from '@/lib/client/blobUrl';
-import { authStorage } from '@/lib/auth';
 import { useGenerationApiIntentLatch } from '@/lib/use-generation-api-intent-latch';
 import { buildCustomProviderRequestPayload } from '@/lib/ai/custom-provider';
 import { mapDataCardSourceMeta } from '@/lib/data-card-read-mappers';
 import {
-  buildQuestionKey,
   buildQuestionnaireAnswerLookup,
   buildQuestionnaireFlow,
   collectStoredQuestionnaireAnswerItems,
   compactQuestionnaireAnswerItems,
   formatQuestionnaireAnswers,
   normalizeQuestionnaireDefinition,
-  parseQuestionnaireDataCardPayload,
   normalizeUserAnswers,
   resolveQuestionnaireAnswerTarget,
   resolveQuestionnaireReferences,
   type QuestionnaireAnswerItem,
   type QuestionnaireAnswerMatchTarget,
-  type QuestionnaireDefinition,
   type QuestionnairePresetEntry,
-  type QuestionnaireQuestion,
   type StoredQuestionnaireAnswerItem,
 } from '@/lib/questionnaires';
 import { getAnswerLimitInfo, isAnswerOverLimit, QUESTIONNAIRE_NATIVE_MAX_ANSWER_CHARS } from '@/lib/questionnaire-limits';
+import {
+  applyQuestionnaireSelection,
+  buildQuestionnaireContextItems,
+  buildQuestionnaireGenerationRequestFields,
+  buildQuestionnaireSelectionLoreText,
+  createStoredQuestionnaireSelectionNormalizer,
+  ensureQuestionnaireSelectionId,
+  isQuestionnaireSelectionNativeAllowed,
+  pickDefaultQuestionnairePresetEntry,
+  reconcileQuestionnaireSelectionsForSingleMode,
+  remapAnswersToQuestionnaireChange,
+  removeQuestionnaireSelection,
+  resolveQuestionnaireCardSelection,
+  setQuestionnaireSelectionLore,
+  type QuestionnaireContextItem as DomainQuestionnaireContextItem,
+  type QuestionnaireSelection as DomainQuestionnaireSelection,
+} from '@mahoshojo/domain/questionnaire-selection';
+
 import type { AIReasoningEnvelope } from '@/types/ai-reasoning';
 
-type QuestionnaireSelectionSource = 'preset' | 'upload' | 'database';
+const normalizeStoredSelection = createStoredQuestionnaireSelectionNormalizer({
+  fallbackKind: 'canshou',
+  normalize: (value, fallback) => normalizeQuestionnaireDefinition(value, fallback),
+});
 
-type QuestionnaireSelection = {
-  source: QuestionnaireSelectionSource;
-  questionnaire: QuestionnaireDefinition;
-  dataCardId?: string;
-  dataCardName?: string;
-  dataCardAuthor?: string;
-  selectionId?: string;
-  useLore?: boolean;
-};
-
-type QuestionnaireContextItem = {
-  key: string;
-  questionnaireId: string;
-  questionnaireScopeId: string;
-  questionnaireTitle: string;
-  indexInQuestionnaire: number;
-  question: QuestionnaireQuestion;
-};
+type QuestionnaireSelection = DomainQuestionnaireSelection;
+type QuestionnaireContextItem = DomainQuestionnaireContextItem;
 
 type JsonSaveMode = 'download' | 'text';
 type ImageSaveMode = 'download' | 'modal';
@@ -103,94 +125,17 @@ type CanshouResultPayload = CanshouDetails & {
   userAnswers?: QuestionnaireAnswerItem[] | string[] | Record<string, string>;
 };
 
-interface SaveJsonButtonProps {
-  data: CanshouResultPayload;
-  mode: JsonSaveMode;
-  recommendedMode: JsonSaveMode;
-}
-
-// 用于保存JSON的按钮组件
-const SaveJsonButton: React.FC<SaveJsonButtonProps> = ({ data, mode, recommendedMode }) => {
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'success' | 'error'>('idle');
-  const jsonPayload = useMemo(() => JSON.stringify(data, null, 2), [data]);
-
-  const downloadJson = () => {
-    const blob = new Blob([jsonPayload], { type: 'application/json' });
-    const sanitizedName = (data.name || 'data').replace(/[^a-z0-9\u4e00-\u9fa5]/gi, '_');
-    downloadBlob(blob, `残兽档案_${sanitizedName}.json`);
-    setCopyStatus('idle');
-  };
-
-  const handleCopy = async () => {
-    try {
-      if (typeof navigator === 'undefined' || !navigator.clipboard) {
-        throw new Error('clipboard-not-available');
-      }
-      await navigator.clipboard.writeText(jsonPayload);
-      setCopyStatus('success');
-      setTimeout(() => setCopyStatus('idle'), 2000);
-    } catch (err) {
-      console.error('复制 JSON 失败：', err);
-      setCopyStatus('error');
-      setTimeout(() => setCopyStatus('idle'), 2500);
-    }
-  };
-
-  const statusMessage = copyStatus === 'success'
-    ? '✅ JSON 已复制，记得粘贴到文件中保存'
-    : copyStatus === 'error'
-      ? '⚠️ 复制遇到问题，请手动长按选择'
-      : recommendedMode === 'text'
-        ? '推荐复制后在本地编辑器中保存为 .json 文件'
-        : '若下载失败，可切换到复制模式';
-
-  if (mode === 'download') {
-    return (
-      <div className="flex-1 min-w-[260px] text-left">
-        <p className="text-xs text-gray-500 mb-2 text-center">
-          {recommendedMode === 'download'
-            ? '推荐：直接下载 JSON 文件，方便在桌面端继续编辑'
-            : '实验功能：部分移动端浏览器支持直接下载，若失败请使用复制模式'}
-        </p>
-        <button onClick={downloadJson} className="generate-button w-full">
-          {recommendedMode === 'download' ? '💾 下载残兽档案' : '🧪 尝试直接下载 JSON'}
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex-1 min-w-[260px] text-left">
-      <div className="mb-3 rounded-lg border border-yellow-200 bg-yellow-50 p-3 text-xs text-yellow-800">
-        <p className="font-semibold mb-1">复制模式</p>
-        <p>复制完整内容后，粘贴到文本编辑器中，以 <code className="bg-yellow-100 px-1 rounded">.json</code> 结尾保存。</p>
-      </div>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-xs text-gray-500">{statusMessage}</span>
-        <button
-          onClick={handleCopy}
-          className="rounded-md border border-indigo-200 bg-white px-3 py-1 text-xs font-medium text-indigo-600 hover:border-indigo-400 hover:text-indigo-700"
-          type="button"
-        >
-          复制 JSON
-        </button>
-      </div>
-      <textarea
-        value={jsonPayload}
-        readOnly
-        className="w-full h-64 p-3 border rounded-lg text-xs font-mono bg-gray-50 text-gray-900"
-        onClick={(e) => (e.target as HTMLTextAreaElement).select()}
-      />
-      <p className="text-xs text-gray-400 mt-2 text-center">点击文本框可全选内容</p>
-    </div>
-  );
-};
+const resolveCanshouJsonFileName = (data: CanshouResultPayload): string =>
+  `残兽档案_${(data.name || 'data').replace(/[^a-z0-9一-龥]/gi, '_')}.json`;
 
 const LOCAL_STORAGE_KEY = 'canshouAnswersDraft'; // 定义本地存储的键
-const CANSHOU_PREFERENCE_KEY = 'mahoshojo.canshou.preferences.v1';
+// 偏好存储键的唯一来源在 `lib/settings/page-preferences`。
+const CANSHOU_PREFERENCE_KEY = CANSHOU_PREFERENCES_STORAGE_KEY;
 
 export const CanshouPage: React.FC = () => {
   const generationApiIntentLatch = useGenerationApiIntentLatch();
+  const resultSectionRef = useRef<HTMLDivElement | null>(null);
+  const beginResultNavigation = useGeneratedResultAutoScroll(resultSectionRef);
   const router = useAppRouterAdapter();
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [selectedQuestionnaires, setSelectedQuestionnaires] = useState<QuestionnaireSelection[]>([]);
@@ -205,6 +150,11 @@ export const CanshouPage: React.FC = () => {
   const [pasteQuestionnaireError, setPasteQuestionnaireError] = useState<string | null>(null);
   const [draftRestoreReady, setDraftRestoreReady] = useState(false);
   const draftRestoredRef = useRef(false);
+  const draftStorageBlocked = useRef(false);
+  const unsavedAnswers = useRef(false);
+  const savedAnswersBaseline = useRef(questionnaireAnswerDraftFingerprint({}));
+  const unpersistedResult = useRef(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
   const previousQuestionTargetsRef = useRef<QuestionnaireAnswerMatchTarget[] | null>(null);
   const previousQuestionTargetSignatureRef = useRef<string | null>(null);
   const currentQuestionKeyRef = useRef<string | null>(null);
@@ -242,8 +192,6 @@ export const CanshouPage: React.FC = () => {
     systemDurationMs: 60000,
     customDurationMs: 3000,
   });
-  const [bulkAnswers, setBulkAnswers] = useState(''); // 用于"一键填充"的textarea
-  const [characterImportMergeMode, setCharacterImportMergeMode] = useState<QuestionnaireAnswerMergeMode>('fill-empty');
   const [languages, setLanguages] = useState<{ code: string; name: string }[]>([]);
   const [selectedLanguage, setSelectedLanguage] = useState('zh-CN');
   const [showLanguageSection, setShowLanguageSection] = useState(false); // 控制生成语言区域的折叠状态
@@ -260,9 +208,8 @@ export const CanshouPage: React.FC = () => {
   const [streamNotice, setStreamNotice] = useState<string | null>(null);
   const streamAbortControllerRef = useRef<AbortController | null>(null);
   const [autoSaveTimestamp, setAutoSaveTimestamp] = useState<number | null>(null);
-  const recommendedImageMode: ImageSaveMode = deviceType === 'mobile' ? 'modal' : 'download';
-  const recommendedJsonMode: JsonSaveMode = deviceType === 'mobile' ? 'text' : 'download';
-  const preferenceButtonClass = (active: boolean) => `flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition ${active ? 'border-rose-500 bg-rose-50 text-rose-700 shadow-sm' : 'border-slate-200 text-slate-600 hover:border-rose-300 hover:text-rose-600'}`;
+  const recommendedImageMode: ImageSaveMode = recommendedSaveModes(deviceType === 'mobile').imageSaveMode;
+  const recommendedJsonMode: JsonSaveMode = recommendedSaveModes(deviceType === 'mobile').jsonSaveMode;
   const clearTransitionTimers = useCallback(() => {
     if (transitionTimerRef.current) {
       clearTimeout(transitionTimerRef.current);
@@ -280,35 +227,15 @@ export const CanshouPage: React.FC = () => {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   }, []);
   const ensureSelectionId = useCallback(
-    (selection: QuestionnaireSelection, used: Set<string>) => {
-      const base = selection.questionnaire.id || 'questionnaire';
-      let nextId = typeof selection.selectionId === 'string' ? selection.selectionId.trim() : '';
-      if (!nextId) {
-        nextId = used.has(base) ? `${base}::${createSelectionSuffix()}` : base;
-      } else if (used.has(nextId)) {
-        nextId = `${base}::${createSelectionSuffix()}`;
-      }
-      used.add(nextId);
-      return { ...selection, selectionId: nextId };
-    },
+    (selection: QuestionnaireSelection, used: Set<string>) =>
+      ensureQuestionnaireSelectionId(selection, used, createSelectionSuffix),
     [createSelectionSuffix]
   );
 
-  const questionnaireItems = useMemo<QuestionnaireContextItem[]>(() => {
-    return selectedQuestionnaires.flatMap((selection) =>
-      selection.questionnaire.questions.map((question, index) => {
-        const questionnaireScopeId = selection.selectionId ?? selection.questionnaire.id;
-        return {
-          key: buildQuestionKey(questionnaireScopeId, question.id, index),
-          questionnaireId: selection.questionnaire.id,
-          questionnaireScopeId,
-          questionnaireTitle: selection.questionnaire.title,
-          indexInQuestionnaire: index,
-          question,
-        };
-      })
-    );
-  }, [selectedQuestionnaires]);
+  const questionnaireItems = useMemo<QuestionnaireContextItem[]>(
+    () => buildQuestionnaireContextItems(selectedQuestionnaires),
+    [selectedQuestionnaires]
+  );
 
   const resolvedQuestionItems = useMemo(
     () => resolveQuestionnaireReferences(questionnaireItems),
@@ -346,6 +273,19 @@ export const CanshouPage: React.FC = () => {
     flow: mergedQuestions,
     indexByKey: mergedQuestionIndexByKey,
   } = useMemo(() => getQuestionnaireFlow(answersByKey), [answersByKey, getQuestionnaireFlow]);
+
+  // 可见流序的目标集：无元数据批量条目按页面展示序号回落（与 DetailsPage 同口径）。
+  const mergedQuestionTargets = useMemo<QuestionnaireAnswerMatchTarget[]>(
+    () => mergedQuestions.map((item, index) => ({
+      key: item.key,
+      index,
+      question: item.question.question,
+      questionId: item.question.id,
+      questionnaireId: item.questionnaireId,
+      questionnaireTitle: item.questionnaireTitle,
+    })),
+    [mergedQuestions]
+  );
 
   const answerItems = useMemo<QuestionnaireAnswerItem[]>(() => {
     const items: QuestionnaireAnswerItem[] = [];
@@ -386,28 +326,15 @@ export const CanshouPage: React.FC = () => {
   const overLimitItems = useMemo(() => buildOverLimitItems(answersByKey), [answersByKey, buildOverLimitItems]);
   const hasOverLimitAnswer = overLimitItems.length > 0;
 
-  const isQuestionnaireNativeAllowed = useMemo(() => {
-    if (selectedQuestionnaires.length === 0) return false;
-    return selectedQuestionnaires.every((selection) => {
-      const hasQuestions = selection.questionnaire.questions.length > 0;
-      const hasLore = Boolean(selection.questionnaire.loreMarkdown?.trim());
-      const usesLore = hasLore && selection.useLore !== false;
-      if (!hasQuestions && !usesLore) return true;
-      return selection.questionnaire.nativeAllowed === true;
-    });
-  }, [selectedQuestionnaires]);
+  const isQuestionnaireNativeAllowed = useMemo(
+    () => isQuestionnaireSelectionNativeAllowed(selectedQuestionnaires),
+    [selectedQuestionnaires]
+  );
 
-  const questionnaireLoreText = useMemo(() => {
-    const blocks = selectedQuestionnaires
-      .filter((selection) => selection.useLore !== false)
-      .map((selection) => ({
-        title: selection.questionnaire.title,
-        lore: selection.questionnaire.loreMarkdown?.trim() ?? '',
-      }))
-      .filter((item) => Boolean(item.lore))
-      .map((item) => `【设定来源：${item.title}】\n${item.lore}`);
-    return blocks.length > 0 ? blocks.join('\n\n') : '';
-  }, [selectedQuestionnaires]);
+  const questionnaireLoreText = useMemo(
+    () => buildQuestionnaireSelectionLoreText(selectedQuestionnaires),
+    [selectedQuestionnaires]
+  );
 
   const tokenEstimateText = useMemo(() => {
     const answerText = formatQuestionnaireAnswers(answerItems);
@@ -416,16 +343,6 @@ export const CanshouPage: React.FC = () => {
   }, [answerItems, questionnaireLoreText]);
 
   const shouldDisableRemove = selectedQuestionnaires.length <= 1;
-
-  const answerableSelections = useMemo(
-    () => selectedQuestionnaires.filter((selection) => selection.questionnaire.questions.length > 0),
-    [selectedQuestionnaires]
-  );
-
-  const loreSelections = useMemo(
-    () => selectedQuestionnaires.filter((selection) => Boolean(selection.questionnaire.loreMarkdown?.trim())),
-    [selectedQuestionnaires]
-  );
 
   const resolvedResultPayload = useMemo(() => {
     if (!canshouDetails) return null;
@@ -440,7 +357,6 @@ export const CanshouPage: React.FC = () => {
   }, [canshouDetails, answerItems, questionnaireItems]);
 
   const streamedGeneralCardForDisplay = useMemo(() => {
-    if (generationMode !== 'stream') return null;
     const markdown = streamingMarkdown ?? streamedGeneralCard?.content ?? null;
     if (markdown === null) return null;
 
@@ -450,7 +366,7 @@ export const CanshouPage: React.FC = () => {
     });
 
     return card;
-  }, [generationMode, streamingMarkdown, streamedGeneralCard]);
+  }, [streamingMarkdown, streamedGeneralCard]);
 
   useEffect(() => {
     fetch('/languages.json')
@@ -461,12 +377,11 @@ export const CanshouPage: React.FC = () => {
 
   useEffect(() => {
     if (typeof navigator === 'undefined') return;
-    const userAgent = navigator.userAgent.toLowerCase();
-    const isMobileDevice = /mobile|android|iphone|ipad|ipod|blackberry|iemobile|opera mini/.test(userAgent);
+    const isMobileDevice = isMobileFormFactor();
     const detectedType: DeviceType = isMobileDevice ? 'mobile' : 'desktop';
     setDeviceType(detectedType);
-    const defaultImageMode: ImageSaveMode = isMobileDevice ? 'modal' : 'download';
-    const defaultJsonMode: JsonSaveMode = isMobileDevice ? 'text' : 'download';
+    const defaultImageMode: ImageSaveMode = recommendedSaveModes(isMobileDevice).imageSaveMode;
+    const defaultJsonMode: JsonSaveMode = recommendedSaveModes(isMobileDevice).jsonSaveMode;
 
     try {
       const saved = window.localStorage.getItem(CANSHOU_PREFERENCE_KEY);
@@ -510,37 +425,8 @@ export const CanshouPage: React.FC = () => {
       if (Array.isArray(parsed?.questionnaireSelections)) {
         const usedSelectionIds = new Set<string>();
         const restored = (parsed.questionnaireSelections as unknown[])
-          .map((raw): QuestionnaireSelection | null => {
-            if (!raw || typeof raw !== 'object') return null;
-            const rawRecord = raw as Record<string, unknown>;
-            const source: QuestionnaireSelectionSource =
-              rawRecord.source === 'upload' || rawRecord.source === 'database' || rawRecord.source === 'preset'
-                ? rawRecord.source
-                : 'preset';
-            const rawQuestionnaire = rawRecord.questionnaire as { id?: unknown; title?: unknown; nativeAllowed?: unknown } | null;
-            const fallbackNativeAllowed = source === 'preset'
-              ? (typeof rawQuestionnaire?.nativeAllowed === 'boolean' ? rawQuestionnaire.nativeAllowed : true)
-              : source === 'upload'
-                ? false
-                : (typeof rawQuestionnaire?.nativeAllowed === 'boolean' ? rawQuestionnaire.nativeAllowed : false);
-            const normalized = normalizeQuestionnaireDefinition(rawRecord.questionnaire, {
-              fallbackKind: 'canshou',
-              fallbackId: typeof rawQuestionnaire?.id === 'string' ? rawQuestionnaire.id : 'canshou-custom',
-              fallbackTitle: typeof rawQuestionnaire?.title === 'string' ? rawQuestionnaire.title : '未命名问卷',
-              nativeAllowed: fallbackNativeAllowed,
-            });
-            if (!normalized) return null;
-            if (source === 'database' && normalized.nativeAllowed == null) normalized.nativeAllowed = false;
-            return {
-              source,
-              questionnaire: normalized,
-              dataCardId: typeof rawRecord.dataCardId === 'string' ? rawRecord.dataCardId : undefined,
-              dataCardName: typeof rawRecord.dataCardName === 'string' ? rawRecord.dataCardName : undefined,
-              dataCardAuthor: typeof rawRecord.dataCardAuthor === 'string' ? rawRecord.dataCardAuthor : undefined,
-              selectionId: typeof rawRecord.selectionId === 'string' ? rawRecord.selectionId : undefined,
-              useLore: typeof rawRecord.useLore === 'boolean' ? rawRecord.useLore : undefined,
-            } satisfies QuestionnaireSelection;
-          })
+          .map((raw): QuestionnaireSelection | null =>
+            normalizeStoredSelection(raw))
           .filter((item): item is QuestionnaireSelection => Boolean(item))
           .map((item) => ensureSelectionId(item, usedSelectionIds));
         if (restored.length > 0) {
@@ -632,7 +518,7 @@ export const CanshouPage: React.FC = () => {
     if (presetEntries.length === 0) return;
     let cancelled = false;
     const loadDefaultPreset = async () => {
-      const defaultPreset = presetEntries.find((item) => item.isDefault) ?? presetEntries[0];
+      const defaultPreset = pickDefaultQuestionnairePresetEntry(presetEntries);
       if (!defaultPreset) {
         if (!cancelled) setSelectionReady(true);
         return;
@@ -682,53 +568,22 @@ export const CanshouPage: React.FC = () => {
       return;
     }
 
-    setAnswersByKey((prev) => {
-      const previousEntries = collectStoredQuestionnaireAnswerItems(previousTargets, prev);
-      if (previousEntries.length === 0) return {};
-
-      const nextAnswers: Record<string, string> = {};
-      previousEntries.forEach((entry, index) => {
-        const target = resolveQuestionnaireAnswerTarget(
-          questionAnswerLookup,
-          { ...entry, index },
-          { allowIndexFallback: false }
-        );
-        if (!target) return;
-        nextAnswers[target.key] = entry.answer;
-      });
-      return nextAnswers;
-    });
+    setAnswersByKey((prev) =>
+      remapAnswersToQuestionnaireChange({
+        previousTargets,
+        answersByKey: prev,
+        lookup: questionAnswerLookup,
+      }),
+    );
   }, [allQuestionTargets, questionAnswerLookup, questionTargetSignature]);
 
   const applySelection = (selection: QuestionnaireSelection) => {
-    const hasQuestions = selection.questionnaire.questions.length > 0;
-    const hasLore = Boolean(selection.questionnaire.loreMarkdown?.trim());
-    const isLoreOnly = !hasQuestions && hasLore;
-
-    setSelectedQuestionnaires((prev) => {
-      const usedSelectionIds = new Set<string>();
-      prev.forEach((item) => {
-        const existingId = item.selectionId || item.questionnaire.id;
-        if (existingId) usedSelectionIds.add(existingId);
-      });
-
-      const normalizedSelection = ensureSelectionId(selection, usedSelectionIds);
-
-      if (allowMultipleQuestionnaires) {
-        return [...prev, normalizedSelection];
-      }
-
-      if (hasQuestions) {
-        const preservedLoreOnly = prev.filter((item) => item.questionnaire.questions.length === 0);
-        return [normalizedSelection, ...preservedLoreOnly];
-      }
-
-      if (isLoreOnly && prev.length > 0) {
-        return [...prev, normalizedSelection];
-      }
-
-      return [normalizedSelection];
-    });
+    setSelectedQuestionnaires((prev) =>
+      applyQuestionnaireSelection(prev, selection, {
+        allowMultiple: allowMultipleQuestionnaires,
+        createSuffix: createSelectionSuffix,
+      }),
+    );
     setPasteQuestionnaireError(null);
     setPasteQuestionnaireText('');
     setShowPasteImport(false);
@@ -739,15 +594,11 @@ export const CanshouPage: React.FC = () => {
   const handleRemoveSelection = (selectionId: string) => {
     clearTransitionTimers();
     setIsTransitioning(false);
-    setSelectedQuestionnaires((prev) => prev.filter((item) => (item.selectionId ?? item.questionnaire.id) !== selectionId));
+    setSelectedQuestionnaires((prev) => removeQuestionnaireSelection(prev, selectionId));
   };
 
   const handleToggleSelectionLore = (selectionId: string, enabled: boolean) => {
-    setSelectedQuestionnaires((prev) => prev.map((item) => {
-      const id = item.selectionId ?? item.questionnaire.id;
-      if (id !== selectionId) return item;
-      return { ...item, useLore: enabled };
-    }));
+    setSelectedQuestionnaires((prev) => setQuestionnaireSelectionLore(prev, selectionId, enabled));
   };
 
   const handleOpenQuestionnaireDetails = useCallback((selection: QuestionnaireSelection) => {
@@ -774,17 +625,16 @@ export const CanshouPage: React.FC = () => {
 
   const handleSelectQuestionnaireCard = (card: any) => {
     try {
-      const rawData = parseQuestionnaireDataCardPayload(card);
+      const source = card?._storageLocation === 'local' || card?._storageLocation === 'cache' ? 'upload' : 'database';
       const cardSourceMeta = mapDataCardSourceMeta(card);
-      const normalized = normalizeQuestionnaireDefinition(rawData, {
+      const normalized = resolveQuestionnaireCardSelection(card, source, (rawData) => ({
         fallbackKind: 'canshou',
         fallbackId: typeof rawData?.id === 'string' ? rawData.id : `canshou-card-${card?.id ?? ''}`,
         fallbackTitle: typeof rawData?.title === 'string' ? rawData.title : card?.name || '未命名问卷',
-        nativeAllowed: typeof rawData?.nativeAllowed === 'boolean' ? rawData.nativeAllowed : false,
-      });
+      }));
       if (!normalized) throw new Error('问卷数据卡解析失败');
       applySelection({
-        source: 'database',
+        source,
         questionnaire: normalized,
         ...cardSourceMeta,
       });
@@ -792,6 +642,7 @@ export const CanshouPage: React.FC = () => {
       setShowQuestionnairePicker(false);
     } catch (error) {
       setQuestionnairePickerError(error instanceof Error ? error.message : '解析问卷失败');
+      return false;
     }
   };
 
@@ -866,20 +717,8 @@ export const CanshouPage: React.FC = () => {
 
   useEffect(() => {
     if (allowMultipleQuestionnaires) return;
-    if (selectedQuestionnaires.length <= 1) return;
-
-    const firstAnswerableIndex = selectedQuestionnaires.findIndex((selection) => selection.questionnaire.questions.length > 0);
-    if (firstAnswerableIndex < 0) return;
-
-    const hasExtraAnswerable = selectedQuestionnaires.some(
-      (selection, index) => index !== firstAnswerableIndex && selection.questionnaire.questions.length > 0
-    );
-    if (!hasExtraAnswerable) return;
-
-    const nextSelections = selectedQuestionnaires.filter(
-      (selection, index) => selection.questionnaire.questions.length === 0 || index === firstAnswerableIndex
-    );
-
+    const nextSelections = reconcileQuestionnaireSelectionsForSingleMode(selectedQuestionnaires);
+    if (!nextSelections) return;
     setSelectedQuestionnaires(nextSelections);
     setCurrentQuestionIndex(0);
   }, [allowMultipleQuestionnaires, selectedQuestionnaires]);
@@ -911,8 +750,9 @@ export const CanshouPage: React.FC = () => {
 
     try {
       const savedDraft = localStorage.getItem(LOCAL_STORAGE_KEY);
-      if (!savedDraft) return;
+      if (savedDraft === null) return;
       const parsed = JSON.parse(savedDraft);
+      assertSupportedQuestionnaireAnswerDraft(parsed, allQuestionTargets);
       const nextAnswers: Record<string, string> = {};
       const applyStoredEntry = (entry: StoredQuestionnaireAnswerItem, index: number, allowIndexFallback: boolean) => {
         const answer = typeof entry.answer === 'string' ? entry.answer : '';
@@ -1003,6 +843,7 @@ export const CanshouPage: React.FC = () => {
         }
       }
 
+      savedAnswersBaseline.current = questionnaireAnswerDraftFingerprint(nextAnswers);
       if (Object.keys(nextAnswers).length > 0) {
         setAnswersByKey((prev) => ({ ...prev, ...nextAnswers }));
         const firstKey = mergedQuestions[0]?.key;
@@ -1011,6 +852,8 @@ export const CanshouPage: React.FC = () => {
       }
     } catch (e) {
       console.error("Failed to load answers from localStorage", e);
+      draftStorageBlocked.current = true;
+      setDraftError('旧问卷存档无法读取，原数据已保留。可以继续填写和生成；本次内容暂不自动保存，请及时导出备份。');
     } finally {
       setDraftRestoreReady(true);
     }
@@ -1018,6 +861,10 @@ export const CanshouPage: React.FC = () => {
 
   useEffect(() => {
     if (!draftRestoreReady || allQuestionTargets.length === 0) return;
+    if (draftStorageBlocked.current) {
+      unsavedAnswers.current = questionnaireAnswerDraftFingerprint(answersByKey) !== savedAnswersBaseline.current;
+      return;
+    }
     try {
       const answerEntries = collectStoredQuestionnaireAnswerItems(allQuestionTargets, answersByKey);
       if (answerEntries.length > 0) {
@@ -1027,8 +874,14 @@ export const CanshouPage: React.FC = () => {
       } else {
         localStorage.removeItem(LOCAL_STORAGE_KEY);
       }
+      savedAnswersBaseline.current = questionnaireAnswerDraftFingerprint(answersByKey);
+      unsavedAnswers.current = false;
+      setDraftError(null);
     } catch (e) {
       console.error("Failed to save answers to localStorage", e);
+      unsavedAnswers.current = questionnaireAnswerDraftFingerprint(answersByKey) !== savedAnswersBaseline.current;
+      setAutoSaveTimestamp(null);
+      setDraftError('问卷存档写入失败，当前内容仅保留在本页，请及时导出备份。');
     }
   }, [allQuestionTargets, answersByKey, draftRestoreReady]);
 
@@ -1217,10 +1070,8 @@ export const CanshouPage: React.FC = () => {
       const customProviderPayload = buildCustomProviderRequestPayload(userProviderConfig);
 
       const endpoint = generationMode === 'stream' ? '/api/generate-canshou-stream?format=sse' : '/api/generate-canshou';
-      const activityHeaders = await authStorage.getActivityHeaders();
       const requestHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
-        ...activityHeaders,
       };
       if (generationMode === 'stream') {
         requestHeaders.Accept = 'text/event-stream';
@@ -1234,31 +1085,13 @@ export const CanshouPage: React.FC = () => {
       }
       const generationIntent = generationApiIntentLatch.tryAcquire();
       if (!generationIntent) return;
+      const revealGeneratedResult = beginResultNavigation(generationIntent, streamController?.signal);
       const response = await generationIntent.dispatch(endpoint, {
         method: 'POST',
         headers: requestHeaders,
         body: JSON.stringify({
           answers: finalAnswerItems,
-          questionnaireSelections: selectedQuestionnaires.map((selection) => ({
-            source: selection.source,
-            kind: selection.questionnaire.kind,
-            presetId: selection.source === 'preset' ? selection.questionnaire.id : undefined,
-            dataCardId: selection.source === 'database' ? selection.dataCardId : undefined,
-            useLore: selection.useLore === false ? false : undefined,
-          })),
-          questionnaires: selectedQuestionnaires.map((selection) => ({
-            id: selection.questionnaire.id,
-            title: selection.questionnaire.title,
-            kind: selection.questionnaire.kind,
-            useLore: selection.useLore === false ? false : undefined,
-            loreMarkdown: selection.questionnaire.loreMarkdown ?? undefined,
-            questions: selection.questionnaire.questions.map((question) => ({
-              id: question.id,
-              question: question.question,
-              required: question.required === true,
-              maxLength: question.maxLength ?? null,
-            })),
-          })),
+          ...buildQuestionnaireGenerationRequestFields(selectedQuestionnaires),
           allowNativeSignature: allowNativeSignatureForSubmit,
           language: selectedLanguage,
           customProvider: customProviderPayload,
@@ -1298,9 +1131,13 @@ export const CanshouPage: React.FC = () => {
           throw new Error('流式控制器初始化失败');
         }
         const { text: markdown, outputSafetyStatus, wasAborted, abortReason } = await readSafeTextAndReasoningStreamFromResponse(response, {
+          onTimeoutNotice: setStreamNotice,
           abortController: controller,
           label: '残兽档案（流式）',
-          onText: (text) => setStreamingMarkdown(text),
+          onText: (text) => {
+            setStreamingMarkdown(text);
+            if (text.trim()) revealGeneratedResult();
+          },
           onReasoning: (reasoning) => setStreamingReasoning(reasoning),
           safetyReason: '使用危险符文',
         });
@@ -1353,6 +1190,7 @@ export const CanshouPage: React.FC = () => {
 
       const { data: result, aiMeta } = await readJsonWithAiMeta<CanshouResultPayload>(response);
       setCanshouDetails(result);
+      revealGeneratedResult();
       setNonStreamReasoning(aiMeta?.aiReasoning ?? null);
       shouldStartCooldown = true;
     } catch (err) {
@@ -1399,166 +1237,58 @@ export const CanshouPage: React.FC = () => {
     downloadBlob(blob, `通用残兽角色_${sanitizedName}.json`);
   };
 
-  const copyStreamedGeneralCard = async (data: any) => {
-    if (!data) return;
-    try {
-      if (typeof navigator === 'undefined' || !navigator.clipboard) {
-        throw new Error('clipboard-not-available');
-      }
-      await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
-      alert('✅ 通用角色卡 JSON 已复制到剪贴板');
-    } catch (err) {
-      console.error('复制 JSON 失败：', err);
-      alert('⚠️ 复制失败，请手动长按选择 JSON 内容后复制。');
-    }
-  };
+  const hasDraftResult = canshouDetails !== null || streamedGeneralCard !== null || Boolean(streamingMarkdown);
+  useEffect(() => {
+    if (!hasDraftResult) unpersistedResult.current = false;
+    else if (draftStorageBlocked.current || draftError !== null) unpersistedResult.current = true;
+  }, [hasDraftResult, draftError]);
+  useUnsavedPageGuard(() => unsavedAnswers.current || unpersistedResult.current || ((draftStorageBlocked.current || draftError !== null)
+    && (hasDraftResult)));
 
   const handleClearDraft = () => {
-    if (window.confirm('确定要清空所有已保存的问卷答案吗？此操作不可撤销。')) {
-      localStorage.removeItem(LOCAL_STORAGE_KEY);
-      setAnswersByKey({});
-      setCurrentAnswer('');
-      setAutoSaveTimestamp(null);
-      alert('存档已清空！');
+    if (!window.confirm(draftStorageBlocked.current ? '确定清空本页填写的问卷答案吗？原有存档会保留，生成结果不会清除。' : '确定要清空所有已保存的问卷答案吗？此操作不可撤销。')) return;
+    if (!draftStorageBlocked.current) {
+      try { localStorage.removeItem(LOCAL_STORAGE_KEY); }
+      catch {
+        setDraftError('清空存档失败，当前答案和原存档均已保留。');
+        return;
+      }
+      savedAnswersBaseline.current = questionnaireAnswerDraftFingerprint({});
+      unsavedAnswers.current = false;
+      setDraftError(null);
     }
+    setAnswersByKey({});
+    setCurrentAnswer('');
+    setAutoSaveTimestamp(null);
+    if (!draftStorageBlocked.current) alert('存档已清空！');
   };
 
-  const handleBulkFill = () => {
-    if (allQuestionTargets.length === 0) {
-      setError('⚠️ 当前没有可填充的题目，请先选择问卷。');
-      return;
-    }
-    const parsed = parseBulkQuestionnaireAnswers(bulkAnswers, {
-      expectedCount: allQuestionTargets.length,
-      orderedQuestionIds: allQuestionTargets.map((item) => item.questionId ?? ''),
-      orderedQuestionKeys: allQuestionTargets.map((item) => item.key),
-    });
-
-    if (parsed.entries.length === 0) {
-      setError('⚠️ 未识别到可填充的答案。支持逐行答案、Q/A 格式、编号列表，以及 JSON（数组/含 userAnswers/问卷回答）。');
-      return;
-    }
-
-    const newAnswers = { ...answersByKey };
-    let appliedCount = 0;
-    let ignoredCount = 0;
-    parsed.entries.forEach(entry => {
-      const hasMetadata = Boolean(
-        entry.key || entry.question || entry.questionId || entry.questionnaireId || entry.questionnaireTitle
-      );
-      const target = hasMetadata
-        ? resolveQuestionnaireAnswerTarget(questionAnswerLookup, entry, { allowIndexFallback: false })
-        : mergedQuestions[entry.index] ?? null;
-      if (!target) {
-        ignoredCount += 1;
-        return;
-      }
-      const trimmed = entry.value.trim();
-      if (!trimmed) {
-        ignoredCount += 1;
-        return;
-      }
-      newAnswers[target.key] = entry.value;
-      appliedCount += 1;
-    });
-    setAnswersByKey(newAnswers);
+  // 批量填充/角色卡导入成功后统一写回：同步当前题输入框并清错误态。
+  const handleApplyImportedAnswers = (next: Record<string, string>) => {
+    setAnswersByKey(next);
     const currentKey = mergedQuestions[currentQuestionIndex]?.key;
-    setCurrentAnswer(currentKey ? newAnswers[currentKey] || '' : '');
+    setCurrentAnswer(currentKey ? next[currentKey] || '' : '');
     setError(null);
-    const formatLabel = parsed.format === 'qa'
-      ? 'Q/A'
-      : parsed.format === 'json'
-        ? 'JSON'
-        : parsed.format === 'paragraphs'
-          ? '段落'
-          : '逐行';
-    alert(`成功填充了 ${appliedCount} 个答案（识别格式：${formatLabel}${ignoredCount > 0 ? `，忽略了 ${ignoredCount} 条超出范围的内容` : ''}）！`);
-    setBulkAnswers('');
-  };
-
-  const handleCharacterCardAnswerImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    if (allQuestionTargets.length === 0) {
-      setError('⚠️ 当前没有可填充的题目，请先选择问卷。');
-      return;
-    }
-
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as unknown;
-      const extracted = extractQuestionnaireAnswersFromCharacterCard(parsed);
-      if (!extracted.success) {
-        setError(`⚠️ ${extracted.error}`);
-        return;
-      }
-
-      const applied = applyQuestionnaireAnswerImportEntries({
-        currentAnswersByKey: answersByKey,
-        targets: allQuestionTargets,
-        lookup: questionAnswerLookup,
-        entries: extracted.entries,
-        mergeMode: characterImportMergeMode,
-      });
-
-      setAnswersByKey(applied.answersByKey);
-      const currentKey = mergedQuestions[currentQuestionIndex]?.key;
-      setCurrentAnswer(currentKey ? applied.answersByKey[currentKey] || '' : '');
-      setError(null);
-
-      const skippedExisting = extracted.entries.length - applied.appliedCount - applied.ignoredCount;
-      const modeLabel = characterImportMergeMode === 'overwrite' ? '覆盖匹配题' : '只填空题';
-      alert(
-        `已从${extracted.sourceLabel}导入问卷答案（${modeLabel}）：成功填充 ${applied.appliedCount} 条` +
-        `${applied.overwrittenCount > 0 ? `，覆盖 ${applied.overwrittenCount} 条` : ''}` +
-        `${skippedExisting > 0 ? `，保留已有 ${skippedExisting} 条` : ''}` +
-        `${applied.ignoredCount > 0 ? `，忽略 ${applied.ignoredCount} 条未匹配内容` : ''}。`
-      );
-    } catch (error) {
-      const message = error instanceof SyntaxError
-        ? '角色卡 JSON 无法解析：请检查文件内容是否为有效 JSON。'
-        : error instanceof Error
-          ? error.message
-          : '导入角色卡答案失败。';
-      setError(`⚠️ ${message}`);
-    }
   };
 
   const buildAnswerExportText = useCallback(() => {
-    const now = new Date();
-    const answered = mergedQuestions.flatMap((item, index) => {
-      const raw = answersByKey[item.key];
-      const trimmed = typeof raw === 'string' ? raw.trim() : '';
-      if (!trimmed) return [];
-      return [{
-        index,
-        questionnaireTitle: item.questionnaireTitle,
-        question: item.question.question,
-        answer: raw,
-      }];
-    });
-
     const selectedTitles = selectedQuestionnaires
       .map((selection) => selection.questionnaire.title?.trim())
       .filter((title): title is string => Boolean(title));
     const questionnaireLabel = selectedTitles.length > 0 ? selectedTitles.join(' + ') : '';
-
-    const lines: string[] = [];
-    lines.push('【残兽问卷答案备份】');
-    lines.push(`导出时间：${now.toLocaleString()}`);
-    lines.push(`已填写：${answered.length} / ${mergedQuestions.length}`);
-    if (questionnaireLabel) lines.push(`问卷：${questionnaireLabel}`);
-    lines.push('');
-
-    answered.forEach((entry) => {
-      const title = entry.questionnaireTitle ? `（${entry.questionnaireTitle}）` : '';
-      lines.push(`Q${entry.index + 1}${title}: ${entry.question}`);
-      lines.push(`A: ${entry.answer}`);
-      lines.push('');
+    return buildQuestionnaireAnswerExportText({
+      title: '残兽问卷答案备份',
+      items: collectQuestionnaireAnswerExportItems(
+        mergedQuestions.map((item) => ({
+          key: item.key,
+          question: item.question.question,
+          questionnaireTitle: item.questionnaireTitle,
+        })),
+        answersByKey,
+      ),
+      total: mergedQuestions.length,
+      questionnaireLabel,
     });
-
-    return lines.join('\n').trimEnd();
   }, [answersByKey, mergedQuestions, selectedQuestionnaires]);
 
   if (loading) {
@@ -1587,7 +1317,7 @@ export const CanshouPage: React.FC = () => {
               <div className="mt-4 flex flex-col items-center justify-center gap-2">
                 <button
                   type="button"
-                  className="generate-button"
+                  className={generationSubmitClassName}
                   onClick={() => {
                     setSelectedQuestionnaires([]);
                     setSelectionReady(false);
@@ -1618,7 +1348,6 @@ export const CanshouPage: React.FC = () => {
   const currentQuestion = currentQuestionItem?.question;
   const currentQuestionnaireTitle = currentQuestionItem?.questionnaireTitle ?? '';
   const primaryQuestionnaire = selectedQuestionnaires[0]?.questionnaire;
-  const isLastQuestion = currentQuestionIndex === mergedQuestions.length - 1;
   const progressPercent = Math.round(((currentQuestionIndex + 1) / mergedQuestions.length) * 100);
   const navigatorItems = mergedQuestions.map((item) => ({
     id: item.key,
@@ -1629,87 +1358,58 @@ export const CanshouPage: React.FC = () => {
   const currentMaxLength = currentLimitInfo.limit;
   const currentAnswerLength = currentAnswer.trim().length;
   const isCurrentOverLimit = Boolean(currentMaxLength && currentAnswerLength > currentMaxLength);
-  const currentLimitLabel = currentLimitInfo.source === 'question'
-    ? `题目上限 ${currentMaxLength} 字`
-    : currentLimitInfo.source === 'global'
-      ? `原生统一上限 ${currentMaxLength} 字`
-      : '不限';
+
   const isCurrentRequired = currentQuestion?.required === true;
   const hasOptions = (currentQuestion?.options?.length ?? 0) > 0;
   const showTextInput = allowCustomInput || !hasOptions;
-  const fallbackQuickOptions = allowCustomInput ? ['记录未知', '稍后补充'] : [];
-  const suggestionPool = showTextInput ? (currentQuestion?.suggestions ?? []).filter(Boolean) : [];
-  const nextButtonLabel = isCooldown
-    ? `冷却中 (${remainingTime}s)`
-    : submitting
-      ? '生成中...'
-      : isLastQuestion
-        ? (isCurrentRequired || currentAnswer.trim() ? '生成档案' : '跳过并生成')
-        : (!isCurrentRequired && !currentAnswer.trim() ? '跳过并继续' : '下一题');
-  const optionsHintText = allowCustomInput
-    ? '推荐选项（点击后将自动进入下一题，可在下方补充）'
-    : '推荐选项（点击后将自动进入下一题，本题仅可从选项中选择）';
-  const overLimitText = `⚠️ 已超过${currentLimitLabel}，继续提交将导致生成内容丧失原生性。`;
+  const questionPresentation = getQuestionnaireQuestionPresentation({
+    variant: 'canshou', question: currentQuestion, answer: currentAnswer,
+    index: currentQuestionIndex, total: mergedQuestions.length,
+    busy: submitting, cooldownSeconds: isCooldown ? remainingTime : 0,
+  });
+  const { quickOptions: fallbackQuickOptions, nextButtonLabel, optionsHintText, overLimitText, limitLabel: currentLimitLabel, suggestions: suggestionPool } = questionPresentation;
+
 
   return (
     <>
       <div className="magic-background-dark">
         <div className="container">
-          <div className="card">
-            <div className="text-center mb-4">
-              <ThemeImage lightSrc="/beast-logo.svg" darkSrc="/beast-logo-white.svg" className="w-full px-8" alt="残兽调查" />
-              {primaryQuestionnaire?.description && (
-                <p className="text-gray-600 mt-2">{primaryQuestionnaire.description}</p>
-              )}
-            </div>
-
+          <QuestionnairePageCard variant="canshou" description={primaryQuestionnaire?.description}>
+            {draftError && <p role="alert" className="my-3 text-sm text-amber-700">{draftError}</p>}
             {showIntroduction ? (
-              <div className="text-center">
-                {/* 注意事项 */}
-                <div className="mb-6 p-3 bg-yellow-100 border-l-4 border-yellow-500 text-yellow-800 text-sm text-left rounded-r-lg">
-                  <p className="font-bold">⚠️ 注意事项</p>
-                  <p className="mt-1">请勿在问卷中输入任何真实的隐私信息，或任何不适宜、攻击性、不符合公序良俗的内容。所有回答将被用于生成虚拟角色，并且将会被储存在角色信息中。</p>
-                </div>
-                <EncyclopediaLinks
-                  items={[{ slug: 'character-generator', text: '百科：角色生成（/name、/details、/canshou）' }]}
-                  linkClassName="text-blue-200 hover:underline"
-                  labelClassName="text-slate-300"
-                />
-                <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                  <button onClick={() => setShowIntroduction(false)} className="generate-button text-lg flex-1">开始调查</button>
-                  <button
-                    onClick={() => { // 移除 async
-                      setSubmitting(true);
-                      setError(null);
-                      try {
-                        // 直接同步调用，移除 await
-                        const data = generateRandomCanshou();
-                        setCanshouDetails(data);
-                        setShowIntroduction(false);
-                      } catch (err) {
-                        console.error('随机生成失败: ', err);
-                        setError('随机生成失败，请稍后再试。');
-                      } finally {
-                        setSubmitting(false);
-                      }
-                    }}
-                    disabled={submitting}
-                    className="generate-button text-lg flex-1"
-                    style={{ background: 'linear-gradient(to right, #7e22ce, #a855f7)' }}
-                  >
-                    {submitting ? '生成中...' : '快速随机生成'}
-                  </button>
-                </div>
-                <div className="mt-4 text-center">
+              <DetailsIntroSection
+                description={null}
+                onStart={() => setShowIntroduction(false)}
+                startLabel="开始调查"
+                onQuickRandom={() => {
+                  setSubmitting(true);
+                  setError(null);
+                  try {
+                    const data = generateRandomCanshou();
+                    setCanshouDetails(data);
+                    beginResultNavigation(data)();
+                    setShowIntroduction(false);
+                  } catch (err) {
+                    console.error('随机生成失败: ', err);
+                    setError('随机生成失败，请稍后再试。');
+                  } finally {
+                    setSubmitting(false);
+                  }
+                }}
+                quickRandomBusy={submitting}
+                quickRandomStyle={{ background: 'linear-gradient(to right, #7e22ce, #a855f7)' }}
+                encyclopediaItems={[{ slug: 'character-generator', text: '百科：角色生成（/name、/details、/canshou）' }]}
+                onNavigateEntry={(href) => router.push(href)}
+                encyclopediaLinkClassName="text-blue-200 hover:underline"
+                encyclopediaLabelClassName="text-slate-300"
+                extraLink={(
                   <CreatorEntryLink
                     className="text-sm text-slate-300"
                     linkClassName="font-semibold text-emerald-300 hover:underline"
                   />
-                </div>
-                <div className="mt-8">
-                  <Link href="/" className="footer-link">返回首页</Link>
-                </div>
-              </div>
+                )}
+                backHome={<BackHomeLink renderLink={(props) => <Link {...props} />} />}
+              />
             ) : (!canshouDetails && !streamedGeneralCard) ? (
               <>
                 <QuestionNavigator
@@ -1723,227 +1423,51 @@ export const CanshouPage: React.FC = () => {
                   theme="dark"
                 />
 
-                <div className="my-4 rounded-xl border border-slate-700 bg-slate-900/70 p-4 text-sm text-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setShowQuestionnaireSettings(!showQuestionnaireSettings)}
-                    className="flex w-full items-center justify-between font-semibold text-emerald-300"
-                  >
-                    <span>问卷设置</span>
-                    <span>{showQuestionnaireSettings ? '▲' : '▼'}</span>
-                  </button>
-	                  {showQuestionnaireSettings && (
-	                    <div className="mt-3 space-y-3 text-xs text-slate-400">
-	                      <p>你可以选择预设、上传或从云端问卷库挑选。多问卷只影响题目顺序；设定（Lore）可单独启用/禁用。</p>
-	                      <div className="flex flex-wrap items-center gap-3">
-	                        <label className="flex items-center gap-2">
-	                          <input
-	                            type="checkbox"
-	                            checked={allowMultipleQuestionnaires}
-	                            onChange={(e) => setAllowMultipleQuestionnaires(e.target.checked)}
-	                          />
-	                          允许同时回答多份问卷
-	                        </label>
-	                        {!allowMultipleQuestionnaires && (
-	                          <span className="text-[11px] text-slate-500">关闭时：仅允许 1 份可作答问卷，但仍可叠加纯设定卡。</span>
-	                        )}
-	                        {!isQuestionnaireNativeAllowed && (
-	                          <span className="text-rose-400">提示：当前问卷未获得原生许可，生成结果将不具备原生性。</span>
-	                        )}
-	                        {isQuestionnaireNativeAllowed && hasOverLimitAnswer && (
-	                          <span className="text-amber-300">提示：已有答案超过字数上限（原生统一上限 {QUESTIONNAIRE_NATIVE_MAX_ANSWER_CHARS} 字），生成结果将不具备原生性。</span>
-	                        )}
-	                      </div>
-	                      <div className="space-y-2">
-	                        <div className="text-[11px] font-semibold text-slate-500">可作答问卷（题目）</div>
-	                        {answerableSelections.length === 0 ? (
-	                          <div className="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2 text-[11px] text-slate-500">
-	                            暂无可作答问卷
-	                          </div>
-	                        ) : (
-	                          answerableSelections.map((selection) => {
-	                            const selectionId = selection.selectionId ?? selection.questionnaire.id;
-	                            const hasLore = Boolean(selection.questionnaire.loreMarkdown?.trim());
-	                            const loreStatus = hasLore ? (selection.useLore !== false ? ' · 设定：启用' : ' · 设定：关闭') : '';
-	                            return (
-	                              <div key={selectionId} className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2">
-	                                <div>
-	                                  <div className="font-semibold text-emerald-200">{selection.questionnaire.title}</div>
-	                                  <div className="text-[11px] text-slate-500">
-	                                    来源：{selection.source === 'preset' ? '预设' : selection.source === 'upload' ? '本地上传' : '云端问卷'}
-	                                    {selection.dataCardAuthor ? ` · 作者：${selection.dataCardAuthor}` : ''}
-	                                    {selection.questionnaire.nativeAllowed ? ' · 原生许可' : ' · 非原生'}
-	                                    {loreStatus}
-	                                  </div>
-	                                </div>
-	                                <div className="flex items-center gap-3">
-	                                  <button
-	                                    type="button"
-	                                    onClick={() => handleOpenQuestionnaireDetails(selection)}
-	                                    className="text-xs text-emerald-300 hover:underline"
-	                                  >
-	                                    详情
-	                                  </button>
-	                                  <button
-	                                    type="button"
-	                                    disabled={shouldDisableRemove}
-	                                    onClick={() => handleRemoveSelection(selectionId)}
-	                                    className={`text-xs ${shouldDisableRemove ? 'text-slate-700' : 'text-rose-400 hover:underline'}`}
-	                                  >
-	                                    移除
-	                                  </button>
-	                                </div>
-	                              </div>
-	                            );
-	                          })
-	                        )}
-	                      </div>
-	                      <div className="space-y-2">
-	                        <div className="text-[11px] font-semibold text-slate-500">设定（Lore）注入</div>
-	                        {loreSelections.length === 0 ? (
-	                          <div className="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2 text-[11px] text-slate-500">
-	                            暂无设定来源
-	                          </div>
-	                        ) : (
-	                          loreSelections.map((selection) => {
-	                            const selectionId = selection.selectionId ?? selection.questionnaire.id;
-	                            const isLoreOnly = selection.questionnaire.questions.length === 0;
-	                            return (
-	                              <div key={selectionId} className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-2">
-	                                <div>
-	                                  <div className="font-semibold text-emerald-200">{selection.questionnaire.title}</div>
-	                                  <div className="text-[11px] text-slate-500">
-	                                    来源：{selection.source === 'preset' ? '预设' : selection.source === 'upload' ? '本地上传' : '云端问卷'}
-	                                    {selection.dataCardAuthor ? ` · 作者：${selection.dataCardAuthor}` : ''}
-	                                    {selection.questionnaire.nativeAllowed ? ' · 原生许可' : ' · 非原生'}
-	                                    {isLoreOnly ? ' · 仅设定' : ' · 来自问卷'}
-	                                  </div>
-	                                </div>
-	                                <div className="flex items-center gap-3">
-	                                  <label className="flex items-center gap-2 text-[11px] text-emerald-200">
-	                                    <input
-	                                      type="checkbox"
-	                                      checked={selection.useLore !== false}
-	                                      onChange={(e) => handleToggleSelectionLore(selectionId, e.target.checked)}
-	                                    />
-	                                    使用设定
-	                                  </label>
-	                                  <button
-	                                    type="button"
-	                                    onClick={() => handleOpenQuestionnaireDetails(selection)}
-	                                    className="text-xs text-emerald-300 hover:underline"
-	                                  >
-	                                    详情
-	                                  </button>
-	                                  {isLoreOnly && (
-	                                    <button
-	                                      type="button"
-	                                      disabled={shouldDisableRemove}
-	                                      onClick={() => handleRemoveSelection(selectionId)}
-	                                      className={`text-xs ${shouldDisableRemove ? 'text-slate-700' : 'text-rose-400 hover:underline'}`}
-	                                    >
-	                                      移除
-	                                    </button>
-	                                  )}
-	                                </div>
-	                              </div>
-	                            );
-	                          })
-	                        )}
-	                      </div>
-	                      <div className="flex flex-wrap items-center gap-2">
-	                        <select
-	                          className="input-field text-xs"
-	                          onChange={(e) => {
-                            if (e.target.value) {
-                              void handleAddPreset(e.target.value);
-                              e.currentTarget.value = '';
-                            }
-                          }}
-                          defaultValue=""
-                        >
-                          <option value="" disabled>选择预设问卷</option>
-                          {presetEntries.map((preset) => (
-                            <option key={preset.id} value={preset.id}>{preset.title}</option>
-                          ))}
-                        </select>
-                        <label className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200 hover:border-emerald-300 hover:bg-emerald-500/20 cursor-pointer">
-                          上传问卷 JSON
-                          <input
-                            type="file"
-                            accept="application/json"
-                            onChange={(e) => void handleUploadQuestionnaire(e.target.files?.[0] ?? null)}
-                            className="hidden"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setQuestionnairePickerError(null);
-                            setShowQuestionnairePicker(true);
-                          }}
-                          className="rounded-lg border border-emerald-500/40 bg-slate-900 px-3 py-1 text-xs text-emerald-300 hover:border-emerald-400"
-                        >
-                          从云端问卷库选择
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPasteQuestionnaireError(null);
-                            setShowPasteImport((prev) => !prev);
-                          }}
-                          className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200 hover:border-emerald-300 hover:bg-emerald-500/20"
-                        >
-                          {showPasteImport ? '收起粘贴导入' : '粘贴导入 JSON'}
-                        </button>
-                        <Link href="/questionnaire-editor" className="text-xs text-emerald-300 hover:underline">
-                          打开问卷编辑器
-                        </Link>
-                      </div>
-                      {showPasteImport && (
-                        <div className="rounded-lg border border-slate-700 bg-slate-900/80 p-3 text-xs text-slate-300">
-                          <label className="text-xs text-slate-500">粘贴问卷 JSON</label>
-                          <textarea
-                            value={pasteQuestionnaireText}
-                            onChange={(e) => setPasteQuestionnaireText(e.target.value)}
-                            placeholder="在此粘贴问卷 JSON"
-                            className="input-field mt-2 h-28"
-                            rows={6}
-                          />
-                          <div className="mt-2 flex items-center justify-between">
-                            <button
-                              type="button"
-                              onClick={handlePasteQuestionnaireImport}
-                              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs text-emerald-200 hover:border-emerald-300 hover:bg-emerald-500/20"
-                            >
-                              解析并载入
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPasteQuestionnaireText('');
-                                setPasteQuestionnaireError(null);
-                              }}
-                              className="text-xs text-slate-500 hover:text-slate-200"
-                            >
-                              清空
-                            </button>
-                          </div>
-                          {pasteQuestionnaireError && (
-                            <p className="mt-2 text-rose-400">{pasteQuestionnaireError}</p>
-                          )}
-                        </div>
-                      )}
-                      {questionnaireLoadError && (
-                        <p className="text-rose-400">{questionnaireLoadError}</p>
-                      )}
-                    </div>
+                <QuestionnaireSelectionPanel
+                  theme={CANSHOU_SELECTION_THEME}
+                  expanded={showQuestionnaireSettings}
+                  onToggleExpanded={() => setShowQuestionnaireSettings(!showQuestionnaireSettings)}
+                  allowMultiple={allowMultipleQuestionnaires}
+                  onAllowMultipleChange={setAllowMultipleQuestionnaires}
+                  selections={selectedQuestionnaires}
+                  shouldDisableRemove={shouldDisableRemove}
+                  onRemoveSelection={handleRemoveSelection}
+                  onToggleLore={handleToggleSelectionLore}
+                  onShowDetails={handleOpenQuestionnaireDetails}
+                  nativeAllowed={isQuestionnaireNativeAllowed}
+                  hasOverLimitAnswer={hasOverLimitAnswer}
+                  nativeMaxAnswerChars={QUESTIONNAIRE_NATIVE_MAX_ANSWER_CHARS}
+                  presets={presetEntries}
+                  onSelectPreset={(presetId) => void handleAddPreset(presetId)}
+                  onUploadFile={(file) => void handleUploadQuestionnaire(file)}
+                  onOpenPicker={() => {
+                    setQuestionnairePickerError(null);
+                    setShowQuestionnairePicker(true);
+                  }}
+                  editorLink={(
+                    <Link href="/questionnaire-editor" className="text-xs text-emerald-300 hover:underline">
+                      打开问卷编辑器
+                    </Link>
                   )}
-                </div>
+                  pasteExpanded={showPasteImport}
+                  onTogglePasteExpanded={() => {
+                    setPasteQuestionnaireError(null);
+                    setShowPasteImport((prev) => !prev);
+                  }}
+                  pasteText={pasteQuestionnaireText}
+                  onPasteTextChange={setPasteQuestionnaireText}
+                  onApplyPaste={handlePasteQuestionnaireImport}
+                  onClearPaste={() => {
+                    setPasteQuestionnaireText('');
+                    setPasteQuestionnaireError(null);
+                  }}
+                  pasteError={pasteQuestionnaireError}
+                  error={questionnaireLoadError}
+                />
 
                 <QuestionnaireQuestionPanel
                   theme={CANSHOU_QUESTIONNAIRE_THEME}
-                  progressLabel={`问题 ${currentQuestionIndex + 1} / ${mergedQuestions.length}`}
+                  progressLabel={questionPresentation.progressLabel}
                   progressPercent={progressPercent}
                   progressExtra={autoSaveTimestamp ? (
                     <span className="text-xs text-slate-500">已自动保存于 {new Date(autoSaveTimestamp).toLocaleTimeString()}</span>
@@ -1965,7 +1489,7 @@ export const CanshouPage: React.FC = () => {
                   showTextInput={showTextInput}
                   answer={currentAnswer}
                   onAnswerChange={handleCurrentAnswerChange}
-                  placeholder={currentQuestion?.placeholder || '请在此输入你的想法...'}
+                  placeholder={questionPresentation.placeholder}
                   answerLength={currentAnswerLength}
                   maxLength={currentMaxLength}
                   limitLabel={currentLimitLabel}
@@ -1973,14 +1497,12 @@ export const CanshouPage: React.FC = () => {
                   isOverLimit={isCurrentOverLimit}
                   overLimitText={overLimitText}
                   isTransitioning={isTransitioning}
-                  prevLabel="返回上题"
+                  prevLabel={questionPresentation.prevLabel}
                   nextButtonContent={nextButtonLabel}
                   onPrev={handlePreviousQuestion}
                   onNext={handleNext}
                   disablePrev={currentQuestionIndex === 0 || submitting || isTransitioning || isCooldown}
                   disableNext={submitting || isTransitioning || isCooldown || (isCurrentRequired && !currentAnswer.trim())}
-                  prevButtonClass="generate-button sm:w-1/4"
-                  nextButtonClass="generate-button flex-1"
                 />
 
                 <TokenIndicator
@@ -1988,8 +1510,9 @@ export const CanshouPage: React.FC = () => {
                   warningText="⚠️ 预计问卷回答较长，可能更易超时/失败。可尝试精简答案或减少问卷数量。"
                 />
 
-                {generationMode === 'stream' && streamedGeneralCardForDisplay && (
-                  <div className="my-6">
+                {/* 保留本次失败的部分输出；模式控件只配置下一次请求。 */}
+                {streamedGeneralCardForDisplay && (
+                  <div ref={resultSectionRef} className="my-6">
                     <GeneralCharacterCard
                       general={streamedGeneralCardForDisplay}
                       isStreaming={submitting}
@@ -1999,34 +1522,15 @@ export const CanshouPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* 多语言支持 */}
-                <div className="my-4 bg-gray-100 rounded-lg p-3">
-                  <button
-                    onClick={() => setShowLanguageSection(!showLanguageSection)}
-                    className="flex items-center justify-between w-full text-left font-medium text-gray-700 hover:text-blue-600"
-                  >
-                    <span>
-                      <img src="/globe.svg" alt="Language" className="inline-block w-4 h-4 mr-2" />
-                      生成语言
-                    </span>
-                    <span className="ml-2">{showLanguageSection ? '▼' : '▶'}</span>
-                  </button>
-                  {showLanguageSection && (
-                    <div className="mt-3">
-                      <select
-                        id="language-select"
-                        value={selectedLanguage}
-                        onChange={(e) => setSelectedLanguage(e.target.value)}
-                        className="input-field"
-                        disabled={submitting}
-                      >
-                        {languages.map(lang => (
-                          <option key={lang.code} value={lang.code}>{lang.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
+                <QuestionnaireLanguageSection
+                  variant="canshou"
+                  expanded={showLanguageSection}
+                  onToggle={() => setShowLanguageSection(!showLanguageSection)}
+                  languages={languages}
+                  value={selectedLanguage}
+                  onChange={setSelectedLanguage}
+                  disabled={submitting}
+                />
 
                 {/* 生成方式：非流式 / 流式 */}
                 <div className="my-4 bg-gray-100 rounded-lg p-3">
@@ -2055,95 +1559,35 @@ export const CanshouPage: React.FC = () => {
                   />
                 </div>
 
-                <div className="my-4 bg-gray-100 rounded-lg p-3">
-                  <button
-                    onClick={() => setShowBulkFillSection(!showBulkFillSection)}
-                    className="flex items-center justify-between w-full text-left font-medium text-gray-700 hover:text-blue-600"
-                  >
-                    <span>一键填充答案</span>
-                    <span className="ml-2">{showBulkFillSection ? '▼' : '▶'}</span>
-                  </button>
-                  {showBulkFillSection && (
-                    <div className="mt-3">
-                      <textarea
-                        id="bulk-answers"
-                        value={bulkAnswers}
-                        onChange={(e) => setBulkAnswers(e.target.value)}
-                        placeholder="在此处粘贴所有答案：支持每行一个、Q/A 复制内容、编号列表、JSON。"
-                        className="input-field h-20"
-                        rows={4}
-                      />
-                      <div className="flex justify-between items-center mt-2">
-                        <button onClick={handleBulkFill} className="text-sm text-blue-600 hover:underline">填充</button>
-                        <button onClick={handleClearDraft} className="text-sm text-red-600 hover:underline">清空存档</button>
-                      </div>
-                      <div className="mt-4 rounded-lg border border-slate-700 bg-slate-950/40 p-3">
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                          <div>
-                            <p className="text-sm font-medium text-slate-100">从角色卡 JSON 导入答案</p>
-                            <p className="mt-1 text-xs text-slate-400">支持本仓库角色 JSON、万途互通 JSON 与万途往返 JSON。</p>
-                          </div>
-                          <select
-                            value={characterImportMergeMode}
-                            onChange={(event) => setCharacterImportMergeMode(event.target.value as QuestionnaireAnswerMergeMode)}
-                            className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-xs text-slate-100"
-                          >
-                            <option value="fill-empty">只填空题</option>
-                            <option value="overwrite">覆盖匹配题</option>
-                          </select>
-                        </div>
-                        <label className="mt-3 inline-flex cursor-pointer items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-200 hover:border-emerald-300 hover:bg-emerald-500/20">
-                          选择角色卡 JSON
-                          <input
-                            type="file"
-                            accept="application/json,.json"
-                            className="sr-only"
-                            onChange={handleCharacterCardAnswerImport}
-                          />
-                        </label>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                {/* 批量回答问卷 + 角色卡导入（与 /details 同一共享区段） */}
+                <BulkAnswerTools
+                  variant="contrast"
+                  targets={allQuestionTargets}
+                  indexFallbackTargets={mergedQuestionTargets}
+                  answersByKey={answersByKey}
+                  onApplyAnswers={handleApplyImportedAnswers}
+                  onInfo={(message) => alert(message)}
+                  onError={(message) => setError(`⚠️ ${message}`)}
+                  onClearDraft={handleClearDraft}
+                  open={showBulkFillSection}
+                  onOpenChange={setShowBulkFillSection}
+                />
 
-                <div className="my-4 rounded-lg border border-slate-700 bg-slate-900/60 p-3">
-                  <button
-                    onClick={() => setShowAnswerReview(!showAnswerReview)}
-                    className="flex w-full items-center justify-between text-left text-sm font-semibold text-emerald-300"
-                  >
-                    <span>答案概览</span>
-                    <span>{showAnswerReview ? '▲' : '▼'}</span>
-                  </button>
-                  {showAnswerReview && (
-                    <div className="mt-3 max-h-52 space-y-2 overflow-y-auto pr-1 text-sm">
-                      {mergedQuestions.map((item, index) => (
-                        <div key={`canshou-review-${item.key}`} className="rounded-lg border border-slate-700 bg-slate-900/80 p-3">
-                          <div className="text-xs font-semibold text-emerald-300">Q{index + 1}</div>
-                          <div className="mt-1 text-xs text-slate-300">
-                            {item.questionnaireTitle ? `(${item.questionnaireTitle}) ` : ''}{item.question.question}
-                          </div>
-                          <div className="mt-2 text-slate-100 whitespace-pre-wrap">
-                            {answersByKey[item.key] && answersByKey[item.key].trim().length > 0
-                              ? answersByKey[item.key]
-                              : <span className="text-slate-500">尚未填写</span>}
-                          </div>
-                          <div className="mt-2 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleNavigateToQuestion(index)}
-                              className="text-xs text-emerald-300 hover:underline"
-                            >
-                              编辑此题
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <AnswerReviewList
+                  variant="dark"
+                  items={mergedQuestionTargets.map((item) => ({
+                    key: item.key,
+                    index: item.index,
+                    question: item.question,
+                    questionnaireTitle: item.questionnaireTitle,
+                    answer: answersByKey[item.key] ?? '',
+                  }))}
+                  onEdit={handleNavigateToQuestion}
+                  open={showAnswerReview}
+                  onOpenChange={setShowAnswerReview}
+                />
 
                 {error && <ErrorMessage message={error} />}
-                {streamNotice ? <div className="mt-3 text-center text-sm text-amber-700">{streamNotice}</div> : null}
                 {isQuestionnaireNativeAllowed && hasOverLimitAnswer && (
                   <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700">
                     ⚠️ 已有 {overLimitItems.length} 条答案超过字数上限，继续提交将导致生成内容丧失原生性。
@@ -2164,15 +1608,17 @@ export const CanshouPage: React.FC = () => {
                   filenameBase="残兽问卷_答案备份"
                   hasContent={answerItems.length > 0}
                   buildContent={buildAnswerExportText}
+                  backupTargets={allQuestionTargets}
+                  answersByKey={answersByKey}
                   disabled={submitting || isTransitioning || isCooldown}
                 />
 
                 <div className="mt-8 text-center">
-                  <Link href="/" className="footer-link">返回首页</Link>
+                  <BackHomeLink renderLink={(props) => <Link {...props} />} />
                 </div>
               </>
             ) : (
-              <>
+              <div ref={resultSectionRef}>
                 {generationMode === 'stream' && streamedGeneralCard ? (
                   <>
                     <GeneralCharacterCard
@@ -2184,49 +1630,23 @@ export const CanshouPage: React.FC = () => {
                       saveButtonLabel={imageSaveButtonLabel}
                     />
                     <AiReasoningPanel reasoning={streamingReasoning} status={streamingReasoning?.status ?? 'idle'} compact />
+                    {streamNotice ? <div className="mt-3 text-center text-sm text-amber-700">{streamNotice}</div> : null}
 
-                    <div className="card" style={{ marginTop: '1rem' }}>
-                      <div className="text-center">
-                        <h3 className="text-lg font-medium text-gray-800" style={{ marginBottom: '1rem' }}>后续操作</h3>
-                        <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                          <button onClick={() => downloadStreamedGeneralCard(streamedGeneralCard)} className="generate-button flex-1">
-                            下载通用角色卡
-                          </button>
-                          <SaveToCloudButton
-                            data={streamedGeneralCard}
-                            cardType="character"
-                            buttonText="保存到云端"
-                            className="generate-button flex-1"
-                            style={{ backgroundColor: '#22c55e', backgroundImage: 'linear-gradient(to right, #22c55e, #16a34a)' }}
-                          />
-                          <button
-                            onClick={() => void copyStreamedGeneralCard(streamedGeneralCard)}
-                            className="generate-button flex-1"
-                            style={{ backgroundColor: '#3b82f6', backgroundImage: 'linear-gradient(to right, #3b82f6, #2563eb)' }}
-                          >
-                            复制到剪贴板
-                          </button>
-                        </div>
-                        <JsonSizeIndicator
-                          data={streamedGeneralCard}
-                          warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
-                        />
-                        <button
-                          onClick={handleRegenerate}
-                          disabled={submitting || isCooldown}
-                          className="generate-button"
-                          style={{ marginTop: '0.5rem', backgroundColor: '#a855f7', backgroundImage: 'linear-gradient(to right, #a855f7, #d946ef)' }}
-                        >
-                          {isCooldown ? `冷却中 (${remainingTime}s)` : submitting ? '重新生成中...' : '不满意？再来一次'}
-                        </button>
-                        <div className="mt-2 pt-6 border-t border-gray-200">
-                          <p className="text-sm text-gray-600 mb-2">保存好你的档案了吗？</p>
-                          <Link href="/battle" className="footer-link text-lg text-purple-600">
-                            前往竞技场，让它大闹一场！→
-                          </Link>
-                        </div>
-                      </div>
-                    </div>
+                    <QuestionnaireResultActions
+                      variant="canshou"
+                      renderLink={(props) => <Link {...props} />}
+                      sizeIndicator={streamedGeneralCard && <JsonSizeIndicator data={streamedGeneralCard} warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。" />}
+                      regenerateAction={<CanshouRegenerateButton
+                        onClick={handleRegenerate}
+                        disabled={submitting || isCooldown}
+                      >
+                        {isCooldown ? `冷却中 (${remainingTime}s)` : submitting ? '重新生成中...' : '不满意？再来一次'}
+                      </CanshouRegenerateButton>}
+                    >
+                      <button onClick={() => downloadStreamedGeneralCard(streamedGeneralCard)} className={`${generationActionClassNames.secondary} flex-1`}>下载通用角色卡</button>
+                      <SaveToCloudButton data={streamedGeneralCard} cardType="character" buttonText="保存到云端" className={`${generationActionClassNames.primary} flex-1`} />
+                      <ResultJsonCopyButton data={streamedGeneralCard} className={`${generationActionClassNames.secondary} flex-1`} onResult={(copied) => alert(copied ? '✅ 通用角色卡 JSON 已复制到剪贴板' : '⚠️ 复制失败，请手动长按选择 JSON 内容后复制。')} />
+                    </QuestionnaireResultActions>
                   </>
                 ) : (
                   <>
@@ -2244,132 +1664,45 @@ export const CanshouPage: React.FC = () => {
                       imageSaveMode={imageSaveMode}
                       saveButtonLabel={imageSaveButtonLabel}
                     />
-                    <div className="card" style={{ marginTop: '1rem' }}>
-                      <div className="space-y-5 text-left">
-                        <div>
-                          <div className="flex items-center justify-between text-sm">
-                            <span className="font-medium text-gray-800">设定长图保存方式</span>
-                            <span className="text-xs text-gray-500">推荐：{recommendedImageMode === 'download' ? '一键下载' : '长按保存弹窗'}</span>
-                          </div>
-                          <div className="flex flex-col sm:flex-row gap-2 mt-2">
-                            <button
-                              type="button"
-                              className={preferenceButtonClass(imageSaveMode === 'download')}
-                              onClick={() => setImageSaveMode('download')}
-                            >
-                              一键下载长图
-                              {recommendedImageMode === 'download' && (
-                                <span className="ml-2 inline-flex items-center rounded-full bg-rose-100 px-2 text-[10px] font-semibold text-rose-600">推荐</span>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              className={preferenceButtonClass(imageSaveMode === 'modal')}
-                              onClick={() => setImageSaveMode('modal')}
-                            >
-                              长按保存弹窗
-                              {recommendedImageMode === 'modal' && (
-                                <span className="ml-2 inline-flex items-center rounded-full bg-rose-100 px-2 text-[10px] font-semibold text-rose-600">推荐</span>
-                              )}
-                            </button>
-                          </div>
-                          <p className="mt-2 text-xs text-gray-500">如果当前浏览器阻止下载，可切换为弹窗模式再手动保存。</p>
-                        </div>
-
-                        <div>
-                          <div className="flex items-center justify-between text-sm">
-                            <span className="font-medium text-gray-800">JSON 保存方式</span>
-                            <span className="text-xs text-gray-500">推荐：{recommendedJsonMode === 'download' ? '直接下载' : '复制 JSON'}</span>
-                          </div>
-                          <div className="flex flex-col sm:flex-row gap-2 mt-2">
-                            <button
-                              type="button"
-                              className={preferenceButtonClass(jsonSaveMode === 'download')}
-                              onClick={() => setJsonSaveMode('download')}
-                            >
-                              直接下载 JSON
-                              {recommendedJsonMode === 'download' && (
-                                <span className="ml-2 inline-flex items-center rounded-full bg-rose-100 px-2 text-[10px] font-semibold text-rose-600">推荐</span>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              className={preferenceButtonClass(jsonSaveMode === 'text')}
-                              onClick={() => setJsonSaveMode('text')}
-                            >
-                              复制原始数据
-                              {recommendedJsonMode === 'text' && (
-                                <span className="ml-2 inline-flex items-center rounded-full bg-rose-100 px-2 text-[10px] font-semibold text-rose-600">推荐</span>
-                              )}
-                            </button>
-                          </div>
-                          <p className="mt-2 text-xs text-gray-500">两种方式都可跨终端使用，可随时切换体验。</p>
-                        </div>
-
-                        <p className="text-xs text-gray-400 text-center">提示：偏好设置已保存到浏览器，刷新后仍会保留；切换不会触发重新生成。</p>
-                      </div>
-                    </div>
-                    <div className="card" style={{ marginTop: '1rem' }}>
-                      <div className="text-center">
-                        <h3 className="text-lg font-medium text-gray-800" style={{ marginBottom: '1rem' }}>后续操作</h3>
-                        <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                          {resolvedResultPayload && (
-                            <>
-                              <SaveJsonButton
-                                data={resolvedResultPayload}
-                                mode={jsonSaveMode}
-                                recommendedMode={recommendedJsonMode}
-                              />
-                              <SaveToCloudButton
-                                data={resolvedResultPayload}
-                                buttonText="保存到云端"
-                                style={{ backgroundColor: '#22c55e', backgroundImage: 'linear-gradient(to right, #22c55e, #16a34a)' }}
-                              />
-                            </>
-                          )}
-                        </div>
-                        {resolvedResultPayload && (
-                          <JsonSizeIndicator
-                            data={resolvedResultPayload}
-                            warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。"
-                          />
-                        )}
-                        <button
-                          onClick={handleRegenerate}
-                          disabled={submitting || isCooldown}
-                          className="generate-button"
-                          style={{ marginTop: '0.5rem', backgroundColor: '#a855f7', backgroundImage: 'linear-gradient(to right, #a855f7, #d946ef)' }}
-                        >
-                          {isCooldown ? `冷却中 (${remainingTime}s)` : submitting ? '重新生成中...' : '不满意？再来一次'}
-                        </button>
-                        <div className="mt-2 pt-6 border-t border-gray-200">
-                          <p className="text-sm text-gray-600 mb-2">
-                            保存好你的档案了吗？
-                          </p>
-                          <Link href="/battle" className="footer-link text-lg text-purple-600">
-                            前往竞技场，让它大闹一场！→
-                          </Link>
-                        </div>
-                      </div>
-                    </div>
+                    <DetailsSavePreferencesPanel
+                      theme={CANSHOU_SAVE_PREFERENCES_THEME}
+                      imageSaveMode={imageSaveMode}
+                      jsonSaveMode={jsonSaveMode}
+                      recommendedImageMode={recommendedImageMode}
+                      recommendedJsonMode={recommendedJsonMode}
+                      onImageSaveModeChange={setImageSaveMode}
+                      onJsonSaveModeChange={setJsonSaveMode}
+                      imageHint="如果当前浏览器阻止下载，可切换为弹窗模式再手动保存。"
+                      jsonHint="两种方式都可跨终端使用，可随时切换体验。"
+                      jsonGroupTitle="JSON 保存方式"
+                      jsonRecommendLabels={{ download: '直接下载', text: '复制 JSON' }}
+                      footerNote="提示：偏好设置已保存到浏览器，刷新后仍会保留；切换不会触发重新生成。"
+                    />
+                    <QuestionnaireResultActions
+                      variant="canshou"
+                      renderLink={(props) => <Link {...props} />}
+                      sizeIndicator={resolvedResultPayload && <JsonSizeIndicator data={resolvedResultPayload} warningText="⚠️ 接近云端 300KB 上限，保存/替换可能失败，请先精简数据。" />}
+                      regenerateAction={<CanshouRegenerateButton
+                        onClick={handleRegenerate}
+                        disabled={submitting || isCooldown}
+                      >
+                        {isCooldown ? `冷却中 (${remainingTime}s)` : submitting ? '重新生成中...' : '不满意？再来一次'}
+                      </CanshouRegenerateButton>}
+                    >
+                      {resolvedResultPayload && <>
+                        <SaveJsonButton data={resolvedResultPayload} mode={jsonSaveMode} recommendedMode={recommendedJsonMode} resolveFileName={resolveCanshouJsonFileName} downloadLabel="💾 下载残兽档案" />
+                        <SaveToCloudButton data={resolvedResultPayload} buttonText="保存到云端" className={`${generationActionClassNames.primary} flex-1`} />
+                      </>}
+                    </QuestionnaireResultActions>
                   </>
                 )}
-                <div className="card">
-                  <button onClick={() => setShowLore(!showLore)} className="text-lg font-medium text-gray-800 w-full text-left">
-                    {showLore ? '▼ ' : '▶ '}残兽设定说明
-                  </button>
-                  {showLore && (
-                    <div className="mt-4 text-sm text-gray-700 whitespace-pre-wrap font-mono bg-gray-100 p-4 rounded-lg">
-                      {CANSHOU_LORE}
-                    </div>
-                  )}
-                </div>
+                <CanshouLorePanel open={showLore} onOpenChange={setShowLore} />
                 <div className="mt-8 text-center">
-                  <Link href="/" className="footer-link">返回首页</Link>
+                  <BackHomeLink renderLink={(props) => <Link {...props} />} />
                 </div>
-              </>
+              </div>
             )}
-          </div>
+          </QuestionnairePageCard>
 
           <Footer textWhite={true} />
         </div>
@@ -2390,6 +1723,7 @@ export const CanshouPage: React.FC = () => {
 
       {questionnaireDetailsCard && (
         <DataCardDetailsModal
+          source={{ kind: 'local', label: '当前问卷副本' }}
           isOpen={showQuestionnaireDetailsModal}
           onClose={() => {
             setShowQuestionnaireDetailsModal(false);
@@ -2407,25 +1741,17 @@ export const CanshouPage: React.FC = () => {
         />
       )}
 
-      {showImageModal && savedImageUrl && (
-        <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg max-w-lg w-full max-h-[80vh] overflow-auto relative">
-            <div className="sticky top-0 z-10 bg-white/95 backdrop-blur flex justify-end p-2">
-              <button
-                onClick={() => setShowImageModal(false)}
-                aria-label="关闭"
-                className="text-3xl leading-none text-gray-600 hover:text-gray-900"
-              >
-                ×
-              </button>
-            </div>
-            <div className="px-4 pb-4">
-              <p className="text-center text-sm text-gray-600 mb-2">长按图片保存到相册</p>
-              <img src={savedImageUrl} alt="残兽档案" className="w-full h-auto rounded-lg" />
-            </div>
-          </div>
-        </div>
-      )}
+      <ImagePreviewModal
+        isOpen={showImageModal}
+        imageUrl={savedImageUrl}
+        onClose={() => setShowImageModal(false)}
+        imageAlt="残兽档案"
+        imageWidth="full"
+        hint="长按图片保存到相册"
+        closeOnBackdrop={false}
+        closeButtonAriaLabel="关闭"
+        deferToOtherModals
+      />
     </>
   );
 };

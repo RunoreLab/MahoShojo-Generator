@@ -4,7 +4,22 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./pagination": {
+      "types": "./src/pagination/index.tsx",
+      "import": "./src/pagination/index.tsx",
+      "default": "./src/pagination/index.tsx"
+    },
+    "./me": {
+      "types": "./src/me/index.tsx",
+      "import": "./src/me/index.tsx",
+      "default": "./src/me/index.tsx"
+    },
     "./styles.css": "./src/styles.css",
+    "./showroom": {
+      "types": "./src/showroom/index.ts",
+      "import": "./src/showroom/index.ts",
+      "default": "./src/showroom/index.ts"
+    },
     "./navigation": {
       "types": "./src/navigation.ts",
       "import": "./src/navigation.ts",
@@ -20,15 +35,51 @@
       "import": "./src/capability/index.ts",
       "default": "./src/capability/index.ts"
     },
+    "./color-mode": {
+      "types": "./src/color-mode/index.ts",
+      "import": "./src/color-mode/index.ts",
+      "default": "./src/color-mode/index.ts"
+    },
+    "./color-mode-init": {
+      "types": "./src/color-mode/init.ts",
+      "import": "./src/color-mode/init.ts",
+      "default": "./src/color-mode/init.ts"
+    },
+    "./device-preferences": {
+      "types": "./src/device-preferences/index.ts",
+      "import": "./src/device-preferences/index.ts",
+      "default": "./src/device-preferences/index.ts"
+    },
+    "./device-preferences-init": {
+      "types": "./src/device-preferences/init.ts",
+      "import": "./src/device-preferences/init.ts",
+      "default": "./src/device-preferences/init.ts"
+    },
+    "./settings": {
+      "types": "./src/settings/index.ts",
+      "import": "./src/settings/index.ts",
+      "default": "./src/settings/index.ts"
+    },
     "./encyclopedia": {
       "types": "./src/encyclopedia/index.ts",
       "import": "./src/encyclopedia/index.ts",
       "default": "./src/encyclopedia/index.ts"
     },
+    "./encyclopedia-links": "./src/encyclopedia/views/EncyclopediaLinks.tsx",
+    "./encyclopedia-frame": {
+      "types": "./src/encyclopedia/views/EncyclopediaPageFrame.tsx",
+      "import": "./src/encyclopedia/views/EncyclopediaPageFrame.tsx",
+      "default": "./src/encyclopedia/views/EncyclopediaPageFrame.tsx"
+    },
     "./encyclopedia-views": {
       "types": "./src/encyclopedia/views/index.ts",
       "import": "./src/encyclopedia/views/index.ts",
       "default": "./src/encyclopedia/views/index.ts"
+    },
+    "./free": {
+      "types": "./src/free/index.ts",
+      "import": "./src/free/index.ts",
+      "default": "./src/free/index.ts"
     },
     "./markdown": {
       "types": "./src/markdown/index.ts",
@@ -45,10 +96,41 @@
       "import": "./src/questionnaire/index.ts",
       "default": "./src/questionnaire/index.ts"
     },
+    "./scenario": {
+      "types": "./src/scenario/index.ts",
+      "import": "./src/scenario/index.ts",
+      "default": "./src/scenario/index.ts"
+    },
+    "./client": {
+      "types": "./src/client/index.ts",
+      "import": "./src/client/index.ts",
+      "default": "./src/client/index.ts"
+    },
+    "./details-controls": {
+      "types": "./src/details-controls/index.ts",
+      "import": "./src/details-controls/index.ts",
+      "default": "./src/details-controls/index.ts"
+    },
     "./character-result": {
       "types": "./src/character-result/index.ts",
       "import": "./src/character-result/index.ts",
       "default": "./src/character-result/index.ts"
+    },
+    "./character-card": {
+      "types": "./src/character-card/index.ts",
+      "import": "./src/character-card/index.ts",
+      "default": "./src/character-card/index.ts"
+    },
+    "./disclosure": "./src/creator/CollapsibleSection.tsx",
+    "./creator-copy": {
+      "types": "./src/creator/page-copy.ts",
+      "import": "./src/creator/page-copy.ts",
+      "default": "./src/creator/page-copy.ts"
+    },
+    "./creator": {
+      "types": "./src/creator/index.ts",
+      "import": "./src/creator/index.ts",
+      "default": "./src/creator/index.ts"
     },
     "./local-archive": {
       "types": "./src/local-archive/index.ts",
@@ -65,17 +147,110 @@
       "import": "./src/ai-provider/index.ts",
       "default": "./src/ai-provider/index.ts"
     },
+    "./card-library": {
+      "types": "./src/card-library/index.ts",
+      "import": "./src/card-library/index.ts",
+      "default": "./src/card-library/index.ts"
+    },
+    "./card-library-visibility": {
+      "types": "./src/card-library/visibility.ts",
+      "import": "./src/card-library/visibility.ts",
+      "default": "./src/card-library/visibility.ts"
+    },
+    "./modal": {
+      "types": "./src/modal/index.ts",
+      "import": "./src/modal/index.ts",
+      "default": "./src/modal/index.ts"
+    },
     "./local-cards": {
       "types": "./src/local-cards/index.ts",
       "import": "./src/local-cards/index.ts",
       "default": "./src/local-cards/index.ts"
+    },
+    "./character-manager": {
+      "types": "./src/character-manager/index.ts",
+      "import": "./src/character-manager/index.ts",
+      "default": "./src/character-manager/index.ts"
+    },
+    "./media": {
+      "types": "./src/media/index.ts",
+      "import": "./src/media/index.ts",
+      "default": "./src/media/index.ts"
     },
     "./home": {
       "types": "./src/home/index.ts",
       "import": "./src/home/index.ts",
       "default": "./src/home/index.ts"
     },
-    "./markdown.css": "./src/markdown/markdown.css"
+    "./community": {
+      "types": "./src/community/index.ts",
+      "import": "./src/community/index.ts",
+      "default": "./src/community/index.ts"
+    },
+    "./announcement": {
+      "types": "./src/announcement/index.ts",
+      "import": "./src/announcement/index.ts",
+      "default": "./src/announcement/index.ts"
+    },
+    "./messages": {
+      "types": "./src/messages/index.ts",
+      "import": "./src/messages/index.ts",
+      "default": "./src/messages/index.ts"
+    },
+    "./markdown.css": "./src/markdown/markdown.css",
+    "./product-shell.css": "./src/product-shell.css",
+    "./generation-actions": {
+      "types": "./src/generation-actions/index.tsx",
+      "import": "./src/generation-actions/index.tsx",
+      "default": "./src/generation-actions/index.tsx"
+    },
+    "./narrative-history": {
+      "types": "./src/narrative-history/index.ts",
+      "import": "./src/narrative-history/index.ts",
+      "default": "./src/narrative-history/index.ts"
+    },
+    "./sublimation": {
+      "types": "./src/sublimation/index.ts",
+      "import": "./src/sublimation/index.ts",
+      "default": "./src/sublimation/index.ts"
+    },
+    "./tavern": "./src/tavern/index.ts",
+    "./tavern-default-base": "./src/tavern/default-base.ts",
+    "./team": "./src/team/index.ts",
+    "./questionnaire-editor": "./src/questionnaire-editor/index.ts",
+    "./card-forge": "./src/card-forge/index.ts",
+    "./card-forge.css": "./src/card-forge/styles.css",
+    "./cloud-save": {
+      "types": "./src/cloud-save/index.ts",
+      "import": "./src/cloud-save/index.ts",
+      "default": "./src/cloud-save/index.ts"
+    },
+    "./arena": "./src/arena/index.ts",
+    "./arena-room": "./src/arena-room/index.ts",
+    "./magic-tea-party": "./src/magic-tea-party/index.ts",
+    "./arena.css": "./src/arena/styles.css",
+    "./arena-report": "./src/arena-report/index.ts",
+    "./arena-report-views": "./src/arena-report/views.ts",
+    "./arena-report-text": "./src/arena-report/text.ts",
+    "./arena-story-session-read": "./src/arena-story-session-read/index.ts",
+    "./arena-story-session": "./src/arena-story-session/index.ts",
+    "./battle-report-history": {
+      "types": "./src/battle-report-history/index.ts",
+      "import": "./src/battle-report-history/index.ts",
+      "default": "./src/battle-report-history/index.ts"
+    },
+    "./ranking": "./src/ranking/index.ts",
+    "./card-details": "./src/card-details/index.ts",
+    "./name-generation": "./src/name-generation/index.ts",
+    "./image-generation": "./src/image-generation/index.tsx",
+    "./local-images": "./src/local-images/index.ts",
+    "./local-images/browser-image": "./src/local-images/browser-image.ts",
+    "./cooldown": "./src/cooldown/index.ts",
+    "./error-help": {
+      "types": "./src/details-controls/error-help.ts",
+      "import": "./src/details-controls/error-help.ts",
+      "default": "./src/details-controls/error-help.ts"
+    }
   },
   "scripts": {
     "test": "vitest run --config vitest.config.ts",
@@ -84,32 +259,47 @@
   },
   "dependencies": {
     "@mahoshojo/ai-core": "workspace:*",
+    "@mahoshojo/contracts": "workspace:*",
+    "@mahoshojo/domain": "workspace:*",
     "@mahoshojo/local-library": "workspace:*",
-    "katex": "^0.16.27",
+    "@mahoshojo/multiplayer-core": "workspace:*",
+    "@mahoshojo/web-package": "workspace:*",
+    "@types/mdast": "^4.0.4",
+    "@zumer/snapdom": "3.11.1",
+    "clsx": "^2.1.1",
+    "katex": "^0.19.2",
+    "lucide-react": "1.96.0",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-math": "^3.0.0",
+    "micromark-extension-math": "^3.1.0",
     "react-markdown": "^10.1.0",
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
-    "remark-math": "^6.0.0"
+    "remark-math": "^6.0.0",
+    "tailwind-merge": "^3.7.3",
+    "unified": "^11.0.5",
+    "unist-util-visit": "^5.2.0"
   },
   "peerDependencies": {
-    "react": "^19.2.1",
-    "react-dom": "^19.2.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "@typescript-eslint/eslint-plugin": "^8.50.0",
-    "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react": "^7.37.0",
-    "eslint-plugin-react-hooks": "^5.0.0",
-    "jsdom": "^30.0.1",
-    "react": "^19.2.1",
-    "react-dom": "^19.2.1",
-    "tailwindcss": "^4",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "jsdom": "^31.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^5.1.2"
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { AIProviderOption } from '@mahoshojo/ai-core/provider-catalog';
-import { CUSTOM_AI_MODEL_OPTION_VALUE } from '@mahoshojo/ai-core/provider-catalog';
+import { CUSTOM_AI_MODEL_OPTION_VALUE, findAiProviderPreset, SYSTEM_PROVIDER_OPTION } from '@mahoshojo/ai-core/provider-catalog';
 
 import {
   createAiProviderStorageKeys,
@@ -59,6 +59,14 @@ describe('createAiProviderStorageKeys', () => {
 });
 
 describe('resolveModelSelection', () => {
+  it.each(['kimi-k2.6', 'glm-5.1'])('已撤下的系统模型 %s 回退默认策略', (modelId) => {
+    expect(resolveModelSelection(SYSTEM_PROVIDER_OPTION, modelId, '').selectedModel).toBe('default');
+  });
+
+  it('独立渠道保持原 Kimi 选择', () => {
+    expect(resolveModelSelection(findAiProviderPreset('kourichat')!, 'kimi-k2.6', '').selectedModel).toBe('kimi-k2.6');
+  });
+
   it('目录命中的模型原样保留', () => {
     expect(resolveModelSelection(provider(), 'm2', '')).toEqual({
       selectedModel: 'm2',
@@ -78,6 +86,14 @@ describe('resolveModelSelection', () => {
       selectedModel: CUSTOM_AI_MODEL_OPTION_VALUE,
       customModelId: 'unknown-model',
     });
+  });
+
+  it('ModelScope 已移除的历史选择保留为自定义模型', () => {
+    const modelscope = findAiProviderPreset('modelscope')!;
+    const oldModel = 'moonshotai/Kimi-K2.5';
+    const restored = resolveModelSelection(modelscope, oldModel, '');
+    expect(restored).toEqual({ selectedModel: CUSTOM_AI_MODEL_OPTION_VALUE, customModelId: oldModel });
+    expect(resolveEffectiveModelId(modelscope, restored.selectedModel, restored.customModelId)).toBe(oldModel);
   });
 
   it('不支持自定义时未收录 modelId 回退 provider 默认', () => {

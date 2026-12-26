@@ -14,7 +14,10 @@ on:
       - 'content/**'
       - 'scripts/generate-encyclopedia-content.mjs'
       - 'tests/desktop-offline-content.test.ts'
+      - '.node-version'
       - '.github/workflows/desktop-ci.yml'
+      - '.github/workflows/desktop-package.yml'
+      - '.github/workflows/desktop-release-candidate.yml'
   push:
     branches:
       - refactor/platform-rearchitecture
@@ -24,11 +27,19 @@ on:
       - 'content/**'
       - 'scripts/generate-encyclopedia-content.mjs'
       - 'tests/desktop-offline-content.test.ts'
+      - '.node-version'
       - '.github/workflows/desktop-ci.yml'
+      - '.github/workflows/desktop-package.yml'
+      - '.github/workflows/desktop-release-candidate.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# 新提交取代旧验证，不影响发布工作流的串行保护。
+concurrency:
+  group: desktop-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify-rust:
@@ -41,18 +52,27 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 11.3.0
+          version: 12.31.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: pnpm
+
+      - name: Prefer Ubuntu archive for Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          # 保留 runner 自带的 Azure 后备、security 源及签名校验，仅调整已知官方镜像的优先级。
+          # https://github.com/actions/runner-images/blob/main/images/ubuntu/scripts/build/configure-apt-sources.sh
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            sudo sed -i -E 's|^(https://archive\.ubuntu\.com/ubuntu/[[:blank:]]+)priority:2$|\1priority:0|' /etc/apt/apt-mirrors.txt
+          fi
 
       - name: Install Linux Tauri system dependencies
         if: runner.os == 'Linux'

@@ -1,3 +1,4 @@
+import { resolveAdjudicationEvents } from '@mahoshojo/domain/arena-adjudication';
 import {
   ArenaGenerationFinalizationPendingError,
   type ArenaGenerationPersistenceWarning,
@@ -27,7 +28,8 @@ import type {
 } from '@mahoshojo/hosted-api/arena-generation/service';
 import { createArenaStreamProjector } from './stream-projector';
 import { assertStreamCompletion } from './completion';
-import { WebPackageRefSchema, type WebPackageArtifact } from '@mahoshojo/contracts/web-package';
+import { WebPackageRefSchema, type WebPackageArtifact, type WebPackagePromptProjection } from '@mahoshojo/contracts/web-package';
+import { ARENA_WEB_PACKAGE_META_ABSENT_MESSAGE, ArenaWebPackageQualificationError, qualifyArenaWebPackageOutput } from '@mahoshojo/ai-core/arena-generation';
 import { createWebPackageOverlay, createWebPackageOverlayFromProjection, isWebPackageTargetError } from '@mahoshojo/web-package';
 import { isWebArenaOutputContract } from './output-contract';
 
@@ -79,6 +81,10 @@ export type ArenaGenerationFinalizationResult = {
 };
 
 export interface ArenaGenerationRuntimeDependencies {
+  finishStrictMatch?: ArenaGenerationExecutor['finishStrictMatch'];
+  readActiveStrictMatch?: ArenaGenerationExecutor['readActiveStrictMatch'];
+  readStrictMatchIdentity?: ArenaGenerationExecutor['readStrictMatchIdentity'];
+  matchStrict?(_input: { generationId: string; generationRequestId: string; payloadHash: string; request: Request; actorKey: string; payload: Record<string, unknown> }): Promise<Response | null>;
   preparePayload?(_input: {
     request: Request;
     actorKey: string;
@@ -203,7 +209,7 @@ const validateInfrastructureBudget = (
 const validatePayload = (payload: Record<string, unknown>): ArenaPayloadValidationFailure | null => {
   const mode = typeof payload.mode === 'string' ? payload.mode : 'classic';
   const combatants = payload.combatants;
-  const minimum = mode === 'daily' || mode === 'scenario' ? 1 : 2;
+  const minimum = payload.strictRandomMatch === true || mode === 'daily' || mode === 'scenario' ? 1 : 2;
   if (!Array.isArray(combatants) || combatants.length < minimum) {
     return validationFailure(
       'ARENA_PARTICIPANTS_INVALID',
@@ -353,69 +359,6 @@ const createSeededRandom = async (preparationSeed: string): Promise<() => number
   };
 };
 
-type AdjudicationEvent = {
-  type?: unknown;
-  description?: unknown;
-  probability?: unknown;
-  outcomes?: unknown;
-  onSuccess?: unknown;
-  onFailure?: unknown;
-};
-
-const resolveAdjudicationEvents = (
-  value: unknown,
-  random: () => number,
-  depth = 0,
-): Array<Record<string, unknown>> => {
-  if (!Array.isArray(value) || depth > 20) return [];
-  const results: Array<Record<string, unknown>> = [];
-  for (const raw of value) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
-    const event = raw as AdjudicationEvent;
-    const roll = Math.floor(Math.max(0, Math.min(0.999999999, random())) * 100) + 1;
-    let outcome = '未知';
-    let details = '';
-    let next: unknown = null;
-    if (event.type === 'binary' && typeof event.probability === 'number') {
-      const success = roll <= event.probability;
-      outcome = success ? '成功' : '失败';
-      details = `掷骰(${roll}) vs 成功率(${event.probability}%)`;
-      const branch = success ? event.onSuccess : event.onFailure;
-      if (branch && typeof branch === 'object') next = (branch as { event?: unknown }).event;
-    } else if (event.type === 'custom' && Array.isArray(event.outcomes)) {
-      const candidates = event.outcomes.filter((item) => item && typeof item === 'object') as Array<{
-        name?: unknown;
-        probability?: unknown;
-        chainedEvent?: { event?: unknown };
-      }>;
-      const total = candidates.reduce(
-        (sum, item) => sum + (typeof item.probability === 'number' ? item.probability : 0),
-        0,
-      );
-      let cumulative = 0;
-      for (const candidate of candidates) {
-        const probability = typeof candidate.probability === 'number' ? candidate.probability : 0;
-        cumulative += probability * (100 / (total || 100));
-        if (roll <= cumulative) {
-          outcome = typeof candidate.name === 'string' ? candidate.name : '未知';
-          details = `掷骰(${roll}) 命中概率区间`;
-          next = candidate.chainedEvent?.event ?? null;
-          break;
-        }
-      }
-    }
-    results.push({
-      depth,
-      description: typeof event.description === 'string' ? event.description : '',
-      type: typeof event.type === 'string' ? event.type : 'unknown',
-      roll,
-      outcome,
-      details,
-    });
-    if (next) results.push(...resolveAdjudicationEvents([next], random, depth + 1));
-  }
-  return results;
-};
 
 const readPrepared = (payload: Record<string, unknown>): PreparedRuntimePayload => {
   const value = payload[PREPARED_PAYLOAD_KEY];
@@ -516,6 +459,11 @@ export const createArenaGenerationRuntime = (
     }
     const materializationPayload = { ...authorizedPayload };
     delete materializationPayload.adjudicationResults;
+    if (materializationPayload.strictRandomMatch === true) {
+      if (!dependencies.matchStrict) return jsonResponse({code: 'STRICT_UNAVAILABLE', error: '当前环境不支持严格排位'}, 503);
+      // Check safety on the authoritative pair once, after winning the reservation.
+      return { semanticPayload: redactArenaGenerationSemanticPayload(authorizedPayload), materializationPayload };
+    }
     const safetyStartedAt = performance.now();
     let safetyResponse: Response | null;
     try {
@@ -558,6 +506,10 @@ export const createArenaGenerationRuntime = (
   };
 
   const materialize: NonNullable<ArenaGenerationExecutor['materialize']> = async ({
+    request,
+    reservedGenerationId,
+    reservationPayloadHash,
+    generationRequestId,
     actorKey,
     payload,
     preparationSeed,
@@ -572,6 +524,13 @@ export const createArenaGenerationRuntime = (
     const random = await createSeededRandom(preparationSeed);
     const executionPayload = { ...payload };
     delete executionPayload.adjudicationResults;
+    if (payload.strictRandomMatch === true) {
+      if (!reservedGenerationId || !reservationPayloadHash || !dependencies.matchStrict) return jsonResponse({code: 'STRICT_UNAVAILABLE', error: '缺少可信排位请求'}, 503);
+      const rejection = await dependencies.matchStrict({ generationId: reservedGenerationId, generationRequestId, payloadHash: reservationPayloadHash, request, actorKey, payload: executionPayload });
+      if (rejection) return rejection;
+      const safety = await dependencies.checkSafety({ request, actorKey, payload: executionPayload });
+      if (safety) return safety;
+    }
     if (
       Array.isArray(payload.adjudicationEvents)
       && payload.adjudicationEvents.length > 0
@@ -726,6 +685,8 @@ export const createArenaGenerationRuntime = (
     const projector = createArenaStreamProjector({
       expectsMeta: prepared.metadata.expectsMeta === true,
       strictTrailer: Boolean(prepared.metadata.webPackageRef),
+      recoverMarkdown: prepared.metadata.outputContract === 'stream-markdown',
+      combatants: input.payload.combatants,
     });
 
     const consumeOutputBudget = (text: string): void => {
@@ -795,6 +756,7 @@ export const createArenaGenerationRuntime = (
       if (finalizationStarted) throw new Error('ARENA_GENERATION_FINALIZATION_REENTRY');
       finalizationStarted = true;
       const startedAt = performance.now();
+      let recordedSuccess = false;
       try {
         const terminal: GenerationTerminal = {
           status,
@@ -820,6 +782,14 @@ export const createArenaGenerationRuntime = (
             errorCode: claimedCancellationCode,
             signal: input.signal,
           });
+          observe({
+            event: 'phase',
+            generationId: input.generationId,
+            phase: 'finalization',
+            outcome: 'success',
+            durationMs: performance.now() - startedAt,
+          });
+          recordedSuccess = true;
           throw new Error('ARENA_GENERATION_CANCELLED');
         }
         if (claim.kind !== 'claimed') {
@@ -847,15 +817,18 @@ export const createArenaGenerationRuntime = (
           outcome: 'success',
           durationMs: performance.now() - startedAt,
         });
+        recordedSuccess = true;
         return result;
       } catch (error) {
-        observe({
-          event: 'phase',
-          generationId: input.generationId,
-          phase: 'finalization',
-          outcome: 'failure',
-          durationMs: performance.now() - startedAt,
-        });
+        if (!recordedSuccess) {
+          observe({
+            event: 'phase',
+            generationId: input.generationId,
+            phase: 'finalization',
+            outcome: 'failure',
+            durationMs: performance.now() - startedAt,
+          });
+        }
         throw error;
       }
     };
@@ -901,49 +874,44 @@ export const createArenaGenerationRuntime = (
       } finally {
         reader.releaseLock();
       }
-      for (const projected of projector.finish().markdown) {
+      for (const projected of projector.finish(telemetry.finishReason === 'stop').markdown) {
         markdown += projected;
         await emit({ type: 'markdown', data: { chunk: projected } });
       }
       await flushReasoningEvents();
-      const { metaEvent } = projector.result();
-      assertStreamCompletion(telemetry);
+      let { metaEvent } = projector.result();
+      const { rawTail } = projector.result();
+      // Only an actual, unclosed control marker distinguishes a cut trailer from a cut body.
+      const metadataTruncated = telemetry.finishReason === 'length'
+        && prepared.metadata.outputContract === 'stream-markdown'
+        && metaEvent?.type === 'meta_error' && rawTail.length > 0 && !rawTail.includes('-->')
+        && Boolean(markdown.trim());
+      if (metadataTruncated) executionMetadata.metadataTruncated = true;
+      assertStreamCompletion(telemetry, metadataTruncated);
       if (prepared.metadata.webPackageRef) {
         const eventData = metaEvent?.type === 'meta' ? metaEvent.data as Record<string, unknown> : null;
-        const meta = eventData?.meta as Record<string, unknown> | undefined;
-        const report = meta?.report as Record<string, unknown> | undefined;
-        if (meta?.version !== 1 || !report || typeof report.headline !== 'string' || !report.headline.trim()
-          || typeof report.winner !== 'string' || !report.winner.trim()) {
-          throw webPackageOutputError('ARENA_WEB_PACKAGE_OUTPUT_INVALID');
-        }
         try {
-          const projection = prepared.metadata.webPackagePromptProjection;
-          const overlay = projection !== undefined
-            ? await createWebPackageOverlayFromProjection(
-              projection as Parameters<typeof createWebPackageOverlayFromProjection>[0],
-              markdown,
-              { maxBytes: ARENA_RESOURCE_BUDGET.maxOutputBytes },
-            )
-            : await createWebPackageOverlay(
-              WebPackageRefSchema.parse(prepared.metadata.webPackageRef),
-              markdown,
-              { maxBytes: ARENA_RESOURCE_BUDGET.maxOutputBytes },
-            );
-          const expectedRef = WebPackageRefSchema.parse(prepared.metadata.webPackageRef);
-          if (overlay.packageRef.id !== expectedRef.id
-            || overlay.packageRef.version !== expectedRef.version
-            || overlay.packageRef.digest !== expectedRef.digest) {
-            throw new Error('Web Package overlay 与请求 ref 不匹配');
-          }
-          webPackage = {
-            packageRef: overlay.packageRef,
-            targetPath: overlay.targetPath,
-            targetMediaType: overlay.targetMediaType,
-            generatedDigest: overlay.generatedDigest,
-          };
+          const projection = prepared.metadata.webPackagePromptProjection as WebPackagePromptProjection | undefined;
+          const { artifact, metaStatus } = await qualifyArenaWebPackageOutput({
+            ref: WebPackageRefSchema.parse(prepared.metadata.webPackageRef),
+            projection,
+            content: markdown,
+            meta: eventData?.meta,
+            finishReason: telemetry.finishReason,
+            controlTail: projector.result().rawTail,
+            createOverlay: (content, options) => projection !== undefined
+              ? createWebPackageOverlayFromProjection(projection, content, options)
+              : createWebPackageOverlay(WebPackageRefSchema.parse(prepared.metadata.webPackageRef), content, options),
+          });
+          webPackage = artifact;
           executionMetadata.webPackage = webPackage;
-          if (eventData) eventData.webPackage = webPackage;
+          if (metaStatus === 'valid' && eventData) eventData.webPackage = webPackage;
+          else metaEvent = { type: 'meta_error', data: { parseOk: false,
+            error: ARENA_WEB_PACKAGE_META_ABSENT_MESSAGE } };
         } catch (error) {
+          if (error instanceof ArenaWebPackageQualificationError && error.failure === 'meta') {
+            throw webPackageOutputError('ARENA_WEB_PACKAGE_OUTPUT_INVALID');
+          }
           // The failure kind travels in the code, not in the message: the model
           // output is already retained as plain text, so routing it through the
           // error channel would only widen that surface for no new information.
@@ -1019,9 +987,15 @@ export const createArenaGenerationRuntime = (
       }
       if (!finalizationStarted && !input.signal.aborted) {
         // Flush the projector's guarded tail on upstream failure as well as normal EOF.
-        for (const chunk of projector.finish().markdown) {
+        for (const chunk of projector.finish(false).markdown) {
           markdown += chunk;
           await emit({ type: 'markdown', data: { chunk } }).catch(() => undefined);
+        }
+        if (prepared.metadata.webPackageRef && projector.result().rawTail) {
+          // Failed targets remain fully inspectable; never turn a hidden control suffix into an artifact.
+          const tail = projector.result().rawTail;
+          markdown += tail;
+          await emit({ type: 'markdown', data: { chunk: tail } }).catch(() => undefined);
         }
         // A replay transport failure must not prevent durable failed finalization.
         await emit({ type: 'telemetry', data: telemetry }).catch(() => undefined);
@@ -1069,6 +1043,9 @@ export const createArenaGenerationRuntime = (
   };
 
   return Object.freeze({
+    finishStrictMatch: dependencies.finishStrictMatch,
+    readActiveStrictMatch: dependencies.readActiveStrictMatch,
+    readStrictMatchIdentity: dependencies.readStrictMatchIdentity,
     materializationVersion: ARENA_GENERATION_MATERIALIZATION_VERSION,
     preflight,
     materialize,

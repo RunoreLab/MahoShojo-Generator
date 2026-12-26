@@ -1,11 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { captureArenaRoomGenerationCancelTarget, isArenaRoomGenerationCancelTargetCurrent, type ArenaRoomGenerationCancelTarget } from '@mahoshojo/multiplayer-core';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 
 import { ChevronDown } from 'lucide-react';
 
 import { MAX_ROOM_MEMBERS, type RoomDirectoryVisibility } from '@mahoshojo/contracts/arena-room';
+import { RoomGenerationCancelAction, RoomLobbyContent, RoomMembersView, RoomExitActions, RoomGenerationResult, RoomInviteShareButton, useRoomInviteCopy, createRoomInviteScope, projectRoomMembers } from '@mahoshojo/ui-web/arena-room';
+import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
+import { useEscapeLayer } from '@mahoshojo/ui-web/modal';
 
 import type { ArenaRoomControllerState } from '@/lib/arena-room/controller';
 import type { ArenaRoomPanelUi } from './useArenaRoom';
@@ -19,21 +23,11 @@ import {
   buildArenaRoomInviteText,
   parseArenaRoomJoinCode,
 } from '@/lib/arena-room/join-code';
-import { copyTextToClipboard } from '@/lib/clipboard';
+import { captureAuthIdentity, getAuthIdentitySnapshot, subscribeAuthIdentity } from '@/lib/auth-identity';
 import { ActionBar } from '@/components/shared/ui/ActionBar';
 import { Badge, CountBadge } from '@/components/shared/ui/Badge';
 import { Button, buttonClassName } from '@/components/shared/ui/Button';
-import { inputClassName } from '@/components/shared/ui/Input';
 import { StatusLine } from '@/components/shared/ui/StatusNotice';
-import {
-  arenaRoomGenerationErrorCopy,
-  arenaRoomGenerationGapNotice,
-  arenaRoomGenerationRecoveryCode,
-  arenaRoomGenerationRecoveryNotice,
-  arenaRoomGenerationStatusLabel,
-  arenaRoomGenerationUnknownNotice,
-  isArenaRoomGenerationRecoveryCode,
-} from './presentation/generation-copy';
 import { arenaRoomConfigSyncLabel } from './presentation/room-copy';
 import { useBattleStore } from '@/components/arena/stores/useBattleStore';
 import { ArenaProposalPanel } from './ArenaProposalPanel';
@@ -60,6 +54,8 @@ export type ArenaMultiplayerResultProps = {
 
 export type ArenaMultiplayerPanelViewProps = {
   readonly state: ArenaRoomControllerState;
+  readonly getCurrentState?: () => ArenaRoomControllerState;
+  readonly subscribeState?: (listener: () => void) => () => void;
   readonly authLoading: boolean;
   readonly origin?: string;
   readonly actionPending?: boolean;
@@ -85,24 +81,13 @@ export type ArenaMultiplayerPanelViewProps = {
   readonly onLeave: () => void;
   readonly onClose: () => void;
   readonly onKick?: (targetUserId: string) => void;
-  readonly onCancelGeneration?: () => void;
+  readonly onCancelGeneration?: (target: ArenaRoomGenerationCancelTarget) => void;
   readonly onReconnect: () => void;
   readonly onRetryUnknown: () => void;
   readonly onReset: () => void;
 };
 
 const MULTIPLAYER_GUIDE_HREF = '/encyclopedia/arena-multiplayer';
-
-const formatRoomActivityTime = (iso: string): string => {
-  const timestamp = Date.parse(iso);
-  if (!Number.isFinite(timestamp)) return '';
-  const deltaMinutes = Math.max(0, Math.round((Date.now() - timestamp) / 60_000));
-  if (deltaMinutes < 1) return '刚刚活跃';
-  if (deltaMinutes < 60) return `${deltaMinutes} 分钟前活跃`;
-  const deltaHours = Math.floor(deltaMinutes / 60);
-  if (deltaHours < 24) return `${deltaHours} 小时前活跃`;
-  return `${Math.floor(deltaHours / 24)} 天前活跃`;
-};
 
 const StatusNotice = ({ state }: { readonly state: ArenaRoomControllerState }) => {
   const session = state.phase === 'closed' || state.phase === 'replacement'
@@ -147,22 +132,25 @@ const RoomMoreMenu = ({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // Escape 收口进共享层级栈（DESK-PARITY-007）：只关本层并把焦点还给触发按钮；
+  // 上方另有打开层时它们先消费，本菜单不会被连带关闭。
+  useEscapeLayer({
+    active: open,
+    onEscape: () => {
+      setOpen(false);
+      triggerRef.current?.focus();
+      return true;
+    },
+  });
   useEffect(() => {
     if (!open) return;
     const handlePointerDown = (event: PointerEvent): void => {
       if (rootRef.current?.contains(event.target as Node)) return;
       setOpen(false);
     };
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return;
-      setOpen(false);
-      triggerRef.current?.focus();
-    };
     document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [open]);
   const closeWith = (action: () => void): void => {
@@ -261,119 +249,25 @@ const ArenaRoomLobbyDialog = ({
       widthClassName="max-w-4xl"
     >
       <StatusNotice state={state} />
-      <div className="grid gap-4 lg:grid-cols-2">
-            <fieldset className="space-y-3 rounded-xl border border-gray-200 bg-white/70 p-4 dark:border-gray-700 dark:bg-gray-900/60">
-              <legend className="px-1 text-sm font-semibold text-gray-950 dark:text-gray-100">创建房间</legend>
-              <div>
-                <label htmlFor="arena-room-title" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-200">
-                  房间标题
-                </label>
-                <input
-                  id="arena-room-title"
-                  className={inputClassName()}
-                  maxLength={80}
-                  required
-                  value={roomTitle}
-                  onChange={(event: ChangeEvent<HTMLInputElement>) => onRoomTitleChange(event.target.value)}
-                />
-              </div>
-              <div>
-                <label htmlFor="arena-room-visibility" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-200">
-                  可发现性
-                </label>
-                <select
-                  id="arena-room-visibility"
-                  className={inputClassName()}
-                  value={visibility}
-                  onChange={(event: ChangeEvent<HTMLSelectElement>) => onVisibilityChange(event.target.value as RoomDirectoryVisibility)}
-                >
-                  <option value="public">公开发现</option>
-                  <option value="unlisted">仅凭房间码</option>
-                </select>
-              </div>
-              <button type="button" className={buttonClassName({ variant: 'primary' })} disabled={busy || !roomTitle.trim()} onClick={onCreate}>
-                创建多人房间
-              </button>
-            </fieldset>
-
-            <fieldset className="space-y-3 rounded-xl border border-gray-200 bg-white/70 p-4 dark:border-gray-700 dark:bg-gray-900/60">
-              <legend className="px-1 text-sm font-semibold text-gray-950 dark:text-gray-100">凭房间码加入</legend>
-              <div>
-                <label htmlFor="arena-room-join-code" className="mb-1 block text-sm font-medium text-gray-800 dark:text-gray-200">
-                  房间码
-                </label>
-                <input
-                  id="arena-room-join-code"
-                  className={inputClassName()}
-                  maxLength={1024}
-                  value={joinCode}
-                  onChange={(event: ChangeEvent<HTMLInputElement>) => onJoinCodeChange(event.target.value)}
-                />
-                <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">
-                  支持直接粘贴完整邀请文案或分享文本，会自动识别其中的房间码。
-                </p>
-              </div>
-              <button type="button" className={buttonClassName({ variant: 'primary' })} disabled={busy || !joinCode.trim()} onClick={() => onJoin(joinCode.trim())}>
-                加入房间
-              </button>
-            </fieldset>
-          </div>
-
-          <section aria-labelledby="arena-public-room-heading" className="mt-4 rounded-xl border border-gray-200 p-4 dark:border-gray-700">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 id="arena-public-room-heading" className="text-sm font-semibold text-gray-950 dark:text-gray-100">公开房间</h4>
-              <button type="button" className={buttonClassName()} disabled={busy} onClick={onDiscover}>
-                {state.phase === 'listing' ? '正在加载…' : state.error ? '重试' : '刷新'}
-              </button>
-            </div>
-            {state.error ? (
-              <p role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300">{state.error}</p>
-            ) : null}
-            {state.phase === 'listing' && state.rooms.length === 0 ? (
-              <p role="status" className="mt-3 text-sm text-gray-600 dark:text-gray-400">正在加载公开房间…</p>
-            ) : state.rooms.length === 0 ? (
-              <p className="mt-3 text-sm text-gray-600 dark:text-gray-400">暂无公开房间</p>
-            ) : (
-              <ul className="mt-3 grid max-h-64 gap-2 overflow-y-auto pr-1 sm:grid-cols-2" aria-label="公开房间列表">
-                {state.rooms.map((room) => {
-                  const memberLine = [
-                    room.hostDisplayName ?? null,
-                    room.memberCount ? `${room.memberCount}/${room.memberLimit ?? MAX_ROOM_MEMBERS} 人` : null,
-                  ].filter((part): part is string => Boolean(part)).join(' · ');
-                  return (
-                    <li
-                      key={room.roomId}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white/80 p-3 dark:border-gray-700 dark:bg-gray-900/70"
-                      title={room.roomId}
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-gray-950 dark:text-gray-100" title={room.title}>{room.title}</p>
-                        {memberLine ? (
-                          <p className="mt-0.5 truncate text-xs text-gray-600 dark:text-gray-400">{memberLine}</p>
-                        ) : null}
-                        <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-500">{formatRoomActivityTime(room.lastActivityAt)}</p>
-                      </div>
-                      <Button className="shrink-0" disabled={busy} onClick={() => onJoin(room.roomId)}>
-                        加入
-                      </Button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {state.directoryNextCursor ? (
-              <div className="mt-3 flex justify-center">
-                <button
-                  type="button"
-                  className={buttonClassName()}
-                  disabled={Boolean(state.directoryLoadingMore)}
-                  onClick={onDiscoverMore}
-                >
-                  {state.directoryLoadingMore ? '正在加载更多…' : '加载更多'}
-                </button>
-              </div>
-            ) : null}
-          </section>
+      <RoomLobbyContent
+        roomTitle={roomTitle}
+        visibility={visibility}
+        joinCode={joinCode}
+        rooms={state.rooms}
+        loading={state.phase === 'listing'}
+        nextCursor={state.directoryNextCursor}
+        loadingMore={state.directoryLoadingMore}
+        busy={busy}
+        error={state.error}
+        joinCodeHint="支持直接粘贴完整邀请文案或分享文本，会自动识别其中的房间码。"
+        onRoomTitleChange={onRoomTitleChange}
+        onVisibilityChange={onVisibilityChange}
+        onJoinCodeChange={onJoinCodeChange}
+        onCreate={onCreate}
+        onDiscover={onDiscover}
+        onDiscoverMore={onDiscoverMore}
+        onJoin={onJoin}
+      />
 
           <div className="mt-4 rounded-xl border border-fuchsia-200 bg-fuchsia-50/70 p-3 text-sm text-gray-700 dark:border-fuchsia-900 dark:bg-fuchsia-950/20 dark:text-gray-200">
             <p className="font-medium text-gray-950 dark:text-gray-100">两种最简单的玩法</p>
@@ -390,81 +284,19 @@ const ArenaRoomLobbyDialog = ({
   );
 };
 
-export const ArenaRoomGenerationResult = ({ state, onSaveImage, onRetryRecovery }: {
+export const ArenaRoomGenerationResult = ({ state, onSaveImage, onRetryRecovery, resultRef }: {
   readonly state: ArenaRoomControllerState;
+  readonly resultRef?: RefObject<HTMLElement | null>;
   readonly onSaveImage?: (imageUrl: string) => void;
   readonly onRetryRecovery?: () => void | Promise<void>;
 }) => {
   const generation = state.generation;
-  if (generation.phase === 'idle' && !generation.markdown) return null;
-
-  const statusLabel = arenaRoomGenerationStatusLabel(generation);
-  const recoveryNotice = arenaRoomGenerationRecoveryNotice(generation);
-  const recoveryCode = arenaRoomGenerationRecoveryCode(generation);
-  const generationErrorCode = generation.errorCode
-    && !isArenaRoomGenerationRecoveryCode(generation.errorCode)
-    ? generation.errorCode
-    : null;
-  const errorCopy = generationErrorCode ? arenaRoomGenerationErrorCopy(generationErrorCode) : null;
-  const canRetryRecovery = Boolean(onRetryRecovery)
-    && recoveryCode !== null
-    && recoveryCode !== 'ROOM_GENERATION_RECOVERY_NOT_FOUND'
-    && generation.phase !== 'resyncing';
-
   return (
-    <section
-      aria-labelledby="arena-room-generation-heading"
-      className="rounded-xl border border-fuchsia-200 bg-white/80 p-4 dark:border-fuchsia-900 dark:bg-gray-900/70"
-      data-arena-room-generation-report="v1"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="arena-room-generation-heading" className="text-sm font-semibold text-gray-950 dark:text-gray-100">
-          房间战报
-        </h3>
-        <Badge>{statusLabel}</Badge>
-      </div>
-      {generation.phase === 'unknown' ? (
-        <p role="status" className="mt-3 text-sm text-amber-800 dark:text-amber-200">
-          {arenaRoomGenerationUnknownNotice}
-        </p>
-      ) : null}
-      {generation.gap ? (
-        <p role="status" className="mt-3 text-sm text-amber-800 dark:text-amber-200">
-          {arenaRoomGenerationGapNotice}
-        </p>
-      ) : null}
-      {recoveryNotice ? (
-        <p role="status" className="mt-3 text-sm text-amber-800 dark:text-amber-200">
-          {recoveryNotice}
-        </p>
-      ) : null}
-      {canRetryRecovery ? (
-        <ActionBar className="mt-3">
-          <button
-            type="button"
-            className={buttonClassName()}
-            onClick={() => { void onRetryRecovery?.(); }}
-          >
-            重新同步战报
-          </button>
-        </ActionBar>
-      ) : null}
-      {errorCopy ? (
-        <div role="alert" className="mt-3 text-sm text-red-700 dark:text-red-300" data-generation-error-code={generationErrorCode}>
-          <p>{errorCopy.message}</p>
-          <details className="mt-1 text-xs opacity-80">
-            <summary className="cursor-pointer select-none">技术详情</summary>
-            <p className="mt-1">错误代码：{generationErrorCode}</p>
-          </details>
-        </div>
-      ) : null}
-      {generation.phase !== 'unknown' && (
-        generation.markdown
-        || generation.phase === 'running'
-        || generation.phase === 'starting'
-        || generation.phase === 'resyncing'
-        || generation.phase === 'completed'
-      ) ? (
+    <RoomGenerationResult
+      generation={generation}
+      resultRef={resultRef}
+      onRetry={onRetryRecovery}
+      report={
         <BattleResultPresentation
           report={{
             format: generation.result?.format ?? 'stream-markdown',
@@ -491,15 +323,8 @@ export const ArenaRoomGenerationResult = ({ state, onSaveImage, onRetryRecovery 
           adjudicationResults={generation.result?.adjudicationResults ?? null}
           combatantUpdates={generation.result?.combatantUpdates ?? null}
         />
-      ) : ['starting', 'running'].includes(generation.phase) ? (
-        <p className="mt-3 text-sm text-gray-600 dark:text-gray-400">等待服务器发布战报内容…</p>
-      ) : null}
-      {generation.finalAuthoritative && generation.generationRecordId ? (
-        <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">
-          最终内容已从生成记录恢复并核验。
-        </p>
-      ) : null}
-    </section>
+      }
+    />
   );
 };
 
@@ -520,22 +345,17 @@ export function ArenaMultiplayerPanelView(props: ArenaMultiplayerPanelViewProps)
   }, [props.hostPanelUi]);
   const [generationHistoryOpen, setGenerationHistoryOpen] = useState(false);
   const [roomOpen, setRoomOpen] = useState(false);
-  const [copiedInvite, setCopiedInvite] = useState(false);
   const [kickConfirmation, setKickConfirmation] = useState<{
     readonly targetUserId: string;
     readonly displayName: string;
   } | null>(null);
   const [managementConfirmation, setManagementConfirmation] = useState<
-    'cancel' | 'close' | 'leave' | null
+    'close' | 'leave' | null
   >(null);
   const panelRef = useRef<HTMLElement>(null);
   const kickConfirmationActionRef = useRef<HTMLButtonElement>(null);
   const kickTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const managementConfirmationActionRef = useRef<HTMLButtonElement>(null);
-  const cancelGenerationTriggerRef = useRef<HTMLButtonElement>(null);
-  const closeRoomTriggerRef = useRef<HTMLButtonElement>(null);
-  const leaveRoomTriggerRef = useRef<HTMLButtonElement>(null);
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [cancelConfirmation, setCancelConfirmation] = useState<{ target: ArenaRoomGenerationCancelTarget; identity: ReturnType<typeof captureAuthIdentity>; roomToken: unknown } | null>(null);
   const session = state.phase === 'closed' || state.phase === 'replacement'
     ? null
     : state.session;
@@ -558,32 +378,35 @@ export function ArenaMultiplayerPanelView(props: ArenaMultiplayerPanelViewProps)
     setLobbyOpen(true);
     onDiscoverRef.current();
   }, [session, state.phase]);
-  useEffect(() => () => {
-    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-  }, []);
   useEffect(() => {
     if (kickConfirmation) kickConfirmationActionRef.current?.focus();
   }, [kickConfirmation]);
-  useEffect(() => {
-    if (managementConfirmation) managementConfirmationActionRef.current?.focus();
-  }, [managementConfirmation]);
-  if (state.phase === 'disabled') return null;
+  const currentStateRef = useRef(state);
+  currentStateRef.current = state;
+  const authIdentity = useSyncExternalStore(subscribeAuthIdentity, getAuthIdentitySnapshot, getAuthIdentitySnapshot);
+  const { getCurrentState, subscribeState } = props;
+  const inviteRoomScope = useMemo(() => createRoomInviteScope({
+    readScope: () => {
+      const latest = getCurrentState?.() ?? currentStateRef.current;
+      const active = ['disabled', 'closed', 'replacement'].includes(latest.phase) ? null : latest.session;
+      return active ? JSON.stringify([active.roomId, active.roomEpoch, active.self.userId]) : null;
+    },
+    subscribe: subscribeState ?? (() => () => {}),
+  }), [getCurrentState, subscribeState]);
+  const inviteRoomToken = useSyncExternalStore(inviteRoomScope.subscribe, inviteRoomScope.getSnapshot, inviteRoomScope.getSnapshot);
+  const inviteScope = useMemo(() => ({ room: inviteRoomToken, identity: authIdentity }), [inviteRoomToken, authIdentity]);
 
   const busy = Boolean(props.actionPending)
     || (state.managementOperation !== null && state.managementOperation !== undefined)
     || ['connecting', 'listing', 'reconnecting'].includes(state.phase);
-  const activeMembers = session?.snapshot.members.filter((member) => (
-    member.membershipState === 'active'
-  )) ?? [];
-  const presence = state.phase === 'connected' && session
-    && state.presence?.roomId === session.roomId && state.presence.roomEpoch === session.roomEpoch
-    ? state.presence : null;
-  const onlineIds = presence ? new Set(presence.onlineUserIds) : null;
-  const onlineCount = onlineIds ? activeMembers.filter((member) => onlineIds.has(member.userId)).length : null;
-  const presenceSummary = onlineCount === null
-    ? `当前 ${activeMembers.length} 位成员；在线状态暂不可用。`
-    : `当前 ${activeMembers.length} 位成员，${onlineCount} 人在线，${activeMembers.length - onlineCount} 人离线。`;
-  const host = activeMembers.find((member) => member.role === 'host');
+  const membersView = projectRoomMembers({
+    roomId: session?.roomId ?? null,
+    roomEpoch: session?.roomEpoch ?? null,
+    members: session?.snapshot.members ?? [],
+    presence: state.presence ?? null,
+    presenceEligible: state.phase === 'connected' && session !== null,
+  });
+  const { activeMembers, onlineCount, host, summary: presenceSummary } = membersView;
   const directoryRoom = session
     ? state.rooms.find((room) => room.roomId === session.roomId)
     : undefined;
@@ -593,28 +416,37 @@ export function ArenaMultiplayerPanelView(props: ArenaMultiplayerPanelViewProps)
   const pendingProposalCount = session?.self.role === 'host'
     ? session.snapshot.proposals.length
     : 0;
-  const hostConfigNeedsAttention = state.configPublishResultUnknown
+  const hostConfigNeedsAttention = Boolean(state.configTracking) || state.configPublishResultUnknown
     || props.hostConfigStatus === 'attention';
   const hostConfigSynchronizing = state.configPublishPending
     || props.hostConfigStatus === 'synchronizing';
 
-  const copyRoomInfo = async (): Promise<void> => {
-    if (!session) return;
-    // 邀请链接必须指向用户正在浏览的 Web 站点（production/preview/本地天然正确）；
-    // props.origin 是 Hono API origin，不能用于产品分享链接。
-    const text = buildArenaRoomInviteText(window.location.origin, session.roomId, {
-      roomTitle: directoryRoom?.title
-        ?? (session.self.role === 'host' ? props.roomTitle : undefined),
-      hostDisplayName: host?.displayName,
-      memberCount: activeMembers.length,
-      memberLimit: directoryRoom?.memberLimit ?? MAX_ROOM_MEMBERS,
-    });
-    const ok = await copyTextToClipboard(text);
-    if (!ok) return;
-    setCopiedInvite(true);
-    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-    copiedTimerRef.current = setTimeout(() => setCopiedInvite(false), 2_000);
-  };
+  const inviteCopy = useRoomInviteCopy({
+    scope: inviteScope,
+    prepare: () => {
+      if (!session) return null;
+      const identity = captureAuthIdentity();
+      if (identity !== authIdentity || inviteRoomScope.getSnapshot() !== inviteRoomToken) return null;
+      const isCurrent = () => {
+        const latest = getCurrentState?.() ?? currentStateRef.current;
+        return identity.isCurrent() && inviteRoomScope.getSnapshot() === inviteRoomToken
+          && !['disabled', 'closed', 'replacement'].includes(latest.phase)
+          && latest.session?.roomId === session.roomId && latest.session.roomEpoch === session.roomEpoch
+          && latest.session.self.userId === session.self.userId;
+      };
+      return {
+        // props.origin 是 Hono API origin；产品链接保留当前 production/preview/本地站点。
+        text: buildArenaRoomInviteText(window.location.origin, session.roomId, {
+          roomTitle: directoryRoom?.title ?? (session.self.role === 'host' ? props.roomTitle : undefined),
+          hostDisplayName: host?.displayName,
+          memberCount: activeMembers.length,
+          memberLimit: directoryRoom?.memberLimit ?? MAX_ROOM_MEMBERS,
+        }),
+        isCurrent,
+      };
+    },
+  });
+  if (state.phase === 'disabled') return null;
 
   return (
     <section
@@ -692,6 +524,12 @@ export function ArenaMultiplayerPanelView(props: ArenaMultiplayerPanelViewProps)
         </div>
       ) : null}
 
+      {state.configTracking && (session?.self.role !== 'host' || session.self.membershipState !== 'active') ? (
+        <div className="mt-3" data-arena-config-tracking-independent="true">
+          {props.hostConfigContent}
+        </div>
+      ) : null}
+
       {props.authLoading ? (
         <p className="mt-4 text-sm text-gray-700 dark:text-gray-300">正在确认登录状态…</p>
       ) : state.phase === 'unauthenticated' ? (
@@ -738,12 +576,7 @@ export function ArenaMultiplayerPanelView(props: ArenaMultiplayerPanelViewProps)
             {/* 一级操作：窄屏是设计好的 2×2 网格（状态区占整行），≥sm 恢复单行不换行；
                 不依赖 flex-wrap 碰运气，也不在 320/375px 横向溢出。 */}
             <ActionBar className="w-full shrink-0 grid grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-nowrap">
-              <Button
-                aria-label="复制房间邀请文案"
-                onClick={() => { void copyRoomInfo(); }}
-              >
-                {copiedInvite ? '已复制邀请' : '分享房间'}
-              </Button>
+              <RoomInviteShareButton status={inviteCopy.status} onCopy={() => { void inviteCopy.copy(); }} />
               {session.self.role === 'host' ? (
                 <Button
                   className={hostConfigNeedsAttention
@@ -878,144 +711,59 @@ export function ArenaMultiplayerPanelView(props: ArenaMultiplayerPanelViewProps)
                 </ActionBar>
               </div>
             ) : null}
-            <section aria-labelledby="arena-room-members-heading">
-              <h3 id="arena-room-members-heading" className="text-sm font-semibold text-gray-950 dark:text-gray-100">
-                房间成员
-              </h3>
-              <p className="mt-2 text-xs text-gray-600 dark:text-gray-400">
-                关闭页面或断网只会离线，仍保留成员席位和提案；彻底退出请点“离开房间”，房主也可移除成员。
-              </p>
-              <ul className="mt-3 grid gap-2 sm:grid-cols-2" aria-label="房间成员列表">
-                {activeMembers.map((member) => (
-                  <li key={member.userId} className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white/80 px-3 py-2 text-sm dark:border-gray-700 dark:bg-gray-900/70">
-                    <span>
-                      <span className="font-medium text-gray-950 dark:text-gray-100">{member.displayName}</span>
-                      <span className="ml-2 text-gray-600 dark:text-gray-400">
-                        {member.role === 'host' ? '房主' : '成员'}
-                      </span>
-                      <span className="ml-2 text-xs text-gray-600 dark:text-gray-400" data-member-presence={
-                        onlineIds === null ? 'unknown' : onlineIds.has(member.userId) ? 'online' : 'offline'
-                      }>
-                        {onlineIds === null ? '在线状态未知' : onlineIds.has(member.userId) ? '在线' : '离线（保留席位）'}
-                      </span>
-                    </span>
-                    {session.self.role === 'host' && member.role !== 'host' && member.userId !== session.self.userId ? (
-                      <button
-                        type="button"
-                        className={buttonClassName()}
-                        disabled={busy}
-                        onClick={(event) => {
-                          kickTriggerRef.current = event.currentTarget;
-                          setManagementConfirmation(null);
-                          setKickConfirmation({
-                            targetUserId: member.userId,
-                            displayName: member.displayName,
-                          });
-                        }}
-                      >
-                        移除
-                      </button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-              {activeMembers.length <= 1 ? (
-                <p className="mt-2 text-xs text-gray-600 dark:text-gray-400">
-                  房间里还没有其他成员；把房间面板中的房间码分享给朋友即可邀请加入。
-                </p>
-              ) : null}
-            </section>
+            <RoomMembersView
+              view={membersView}
+              busy={busy}
+              selfUserId={session.self.userId}
+              membershipHint="关闭页面或断网只会离线，仍保留成员席位和提案；彻底退出请点“离开房间”，房主也可移除成员。"
+              emptyHint="房间里还没有其他成员；把房间面板中的房间码分享给朋友即可邀请加入。"
+              onKick={session.self.role === 'host' ? (member, trigger) => {
+                kickTriggerRef.current = trigger;
+                setManagementConfirmation(null);
+                setKickConfirmation({ targetUserId: member.userId, displayName: member.displayName });
+              } : undefined}
+            />
 
-            <section aria-labelledby="arena-room-actions-heading" className="mt-5 border-t border-gray-200 pt-4 dark:border-gray-700">
-              <h3 id="arena-room-actions-heading" className="text-sm font-semibold text-gray-950 dark:text-gray-100">
-                {session.self.role === 'host' ? '房间操作' : '退出房间'}
-              </h3>
-              {managementConfirmation ? (
-                <div role="alertdialog" aria-label="确认房间管理动作" className="mt-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-950 dark:border-red-900 dark:bg-red-950/30 dark:text-red-100">
-                  <p>
-                    {managementConfirmation === 'close'
-                      ? '确定关闭房间吗？所有成员都会断开。'
-                      : managementConfirmation === 'leave'
-                        ? '确定离开当前房间吗？'
-                        : '确定停止当前战报生成吗？'}
-                  </p>
-                  <ActionBar className="mt-3">
-                    <button
-                      ref={managementConfirmationActionRef}
-                      type="button"
-                      className={buttonClassName({ variant: 'primary' })}
-                      disabled={busy}
-                      onClick={() => {
-                        const operation = managementConfirmation;
-                        setManagementConfirmation(null);
-                        setRoomOpen(false);
-                        if (operation === 'close') props.onClose();
-                        else if (operation === 'leave') props.onLeave();
-                        else props.onCancelGeneration?.();
-                      }}
-                    >
-                      {managementConfirmation === 'close'
-                        ? '确认关闭房间'
-                        : managementConfirmation === 'leave'
-                          ? '确认离开房间'
-                          : '确认停止生成'}
-                    </button>
-                    <button
-                      type="button"
-                      className={buttonClassName()}
-                      onClick={() => {
-                        const operation = managementConfirmation;
-                        setManagementConfirmation(null);
-                        queueMicrotask(() => {
-                          if (operation === 'cancel') cancelGenerationTriggerRef.current?.focus();
-                          else if (operation === 'close') closeRoomTriggerRef.current?.focus();
-                          else leaveRoomTriggerRef.current?.focus();
-                        });
-                      }}
-                    >
-                      取消
-                    </button>
-                  </ActionBar>
-                </div>
-              ) : session.self.role === 'host' ? (
-                <ActionBar className="mt-3">
-                  <button
-                    ref={cancelGenerationTriggerRef}
-                    type="button"
-                    className={buttonClassName()}
-                    disabled={busy || !canCancelGeneration}
-                    onClick={() => {
-                      setKickConfirmation(null);
-                      setManagementConfirmation('cancel');
-                    }}
-                  >
-                    停止当前生成
-                  </button>
-                  <button
-                    ref={closeRoomTriggerRef}
-                    type="button"
-                    className={buttonClassName()}
-                    disabled={busy}
-                    onClick={() => {
-                      setKickConfirmation(null);
-                      setManagementConfirmation('close');
-                    }}
-                  >
-                    关闭房间
-                  </button>
-                </ActionBar>
-              ) : (
-                <button
-                  ref={leaveRoomTriggerRef}
-                  type="button"
-                  className={buttonClassName({ className: 'mt-3' })}
-                  disabled={busy}
-                  onClick={() => setManagementConfirmation('leave')}
-                >
-                  离开房间
-                </button>
-              )}
-            </section>
+            <RoomExitActions
+              role={session.self.role}
+              confirmation={managementConfirmation}
+              busy={busy}
+              onConfirmationChange={(confirmation) => {
+                if (confirmation) setKickConfirmation(null);
+                setManagementConfirmation(confirmation);
+              }}
+              onClose={() => {
+                setRoomOpen(false);
+                props.onClose();
+              }}
+              onLeave={() => {
+                setRoomOpen(false);
+                props.onLeave();
+              }}
+              extraActions={<RoomGenerationCancelAction
+                disabled={busy || !canCancelGeneration || state.managementResultUnknown}
+                confirmation={!!cancelConfirmation && cancelConfirmation.identity.isCurrent()
+                  && cancelConfirmation.roomToken === inviteRoomToken
+                  && isArenaRoomGenerationCancelTargetCurrent(cancelConfirmation.target, session)}
+                onRequest={() => {
+                  const latest = getCurrentState?.() ?? currentStateRef.current;
+                  const target = captureArenaRoomGenerationCancelTarget(latest.session);
+                  if (!target || busy || latest.managementOperation || latest.managementResultUnknown) return;
+                  setKickConfirmation(null); setManagementConfirmation(null);
+                  setCancelConfirmation({ target, identity: captureAuthIdentity(), roomToken: inviteRoomScope.getSnapshot() });
+                }}
+                onDismiss={() => setCancelConfirmation(null)}
+                onConfirm={() => {
+                  const frozen = cancelConfirmation;
+                  setCancelConfirmation(null);
+                  const latest = getCurrentState?.() ?? currentStateRef.current;
+                  if (!frozen || !frozen.identity.isCurrent() || frozen.roomToken !== inviteRoomScope.getSnapshot()
+                    || latest.managementOperation || latest.managementResultUnknown || props.actionPending
+                    || !isArenaRoomGenerationCancelTargetCurrent(frozen.target, latest.session)) return;
+                  setRoomOpen(false); props.onCancelGeneration?.(frozen.target);
+                }} />}
+
+            />
           </ArenaRoomDialog>
         </div>
       ) : state.phase === 'unknown' ? (
@@ -1135,12 +883,15 @@ function ArenaMultiplayerPanelRuntime({
   return (
     <ArenaMultiplayerPanelView
       state={viewState}
+      getCurrentState={controller.getSnapshot}
+      subscribeState={controller.subscribe}
       authLoading={props.authLoading}
       origin={props.origin}
       actionPending={preparingCreate}
       hostConfigContent={(
         <ArenaHostConfigPanel
           controllerState={viewState}
+          controller={controller}
           reconciliation={hostReconciliation}
         />
       )}
@@ -1190,7 +941,7 @@ function ArenaMultiplayerPanelRuntime({
       onLeave={() => { void controller.leave(); }}
       onClose={() => { void controller.close(); }}
       onKick={(targetUserId) => { void controller.kickMember(targetUserId); }}
-      onCancelGeneration={() => { void controller.cancelGeneration(); }}
+      onCancelGeneration={target => { void controller.cancelGeneration(target); }}
       onReconnect={controller.reconnect}
       onRetryUnknown={() => { void controller.retryUnknownOperation(); }}
       onReset={() => {
@@ -1223,12 +974,55 @@ export function ArenaMultiplayerContextPanel(props: ArenaMultiplayerPanelProps) 
 /** Production result adapter: keeps the room report in the existing Arena result region. */
 export function ArenaMultiplayerContextResult({ onSaveImage }: ArenaMultiplayerResultProps) {
   const runtime = useArenaRoomContext();
+  const resultRef = useRef<HTMLElement | null>(null);
+  const beginResultNavigation = useGeneratedResultAutoScroll(resultRef);
+  const room = runtime?.state.session;
+  const roomKey = room ? `${room.roomId}:${room.roomEpoch}` : null;
+  const currentGeneration = runtime?.state.generation;
+  const mirror = currentGeneration?.mirror;
+  const authority = room?.snapshot.activeGeneration;
+  const generationKey = authority ? `${authority.generationId}:${authority.attempt}` : null;
+  const previewKey = mirror ? `${mirror.generationId}:${mirror.attempt}` : null;
+  const observed = useRef<{ roomKey: string | null; generationKey: string | null; format: 'markdown' | 'web' | null }>({ roomKey, generationKey, format: null });
+  const notifyPreview = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const previous = observed.current;
+    // running safe-read/delta 尚不提供 result。只在配置revision与本次
+    // generation的冻结revision一致时取格式；之后编辑下一次配置不改变它。
+    const capturedFormat = previous.roomKey === roomKey && previous.generationKey === generationKey
+      ? previous.format
+      : authority && room?.snapshot.revision === authority.configRevision
+        ? room.snapshot.sharedConfig.reportFormat
+        : null;
+    observed.current = { roomKey, generationKey, format: capturedFormat };
+    if (previous.roomKey !== roomKey) {
+      // 加入/重新恢复房间时已有战报不是本次新生成。
+      notifyPreview.current = null;
+      return;
+    }
+    if (generationKey && generationKey !== previous.generationKey) {
+      notifyPreview.current = beginResultNavigation({ roomKey, generationKey });
+    }
+    if (!currentGeneration || ['cancelled', 'failed', 'unknown', 'unavailable'].includes(currentGeneration.phase)) {
+      notifyPreview.current = null;
+      return;
+    }
+    const format = currentGeneration.result?.format === 'stream-web' ? 'web'
+      : currentGeneration.result?.format === 'stream-markdown' ? 'markdown'
+      : capturedFormat;
+    const ready = format === 'web'
+      ? currentGeneration.finalAuthoritative && currentGeneration.phase === 'completed'
+      : format === 'markdown' && Boolean(currentGeneration.markdown.trim());
+    if (ready && previewKey === generationKey) notifyPreview.current?.();
+  }, [beginResultNavigation, roomKey, generationKey, previewKey, currentGeneration, authority, room]);
+
   if (!runtime?.state.session) return null;
   const generation = runtime.state.generation;
   if (generation.phase !== 'idle' || generation.markdown) {
     return (
       <ArenaRoomGenerationResult
         state={runtime.state}
+        resultRef={resultRef}
         onSaveImage={onSaveImage}
         onRetryRecovery={() => runtime.controller.retryGenerationRecovery()}
       />

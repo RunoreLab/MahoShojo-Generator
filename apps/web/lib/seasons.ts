@@ -1,8 +1,7 @@
-import { normalizeScenarioPresetFilename } from '@/lib/scenario-presets';
+import type { SeasonBattleMode } from '@mahoshojo/domain/arena-strict-setup';
+export { deriveSeasonStrictRules, type SeasonBattleMode, type SeasonStrictRules } from '@mahoshojo/domain/arena-strict-setup';
 
 export type SeasonStatus = 'current' | 'history';
-
-export type SeasonBattleMode = 'classic' | 'kizuna' | 'daily' | 'scenario';
 
 export type SeasonSpecialRules = {
   /**
@@ -34,19 +33,11 @@ export type SeasonSpecialRules = {
   questionnaireLorePresetIds?: string[];
 };
 
-export type SeasonStrictRules = {
-  mode: SeasonBattleMode;
-  storyGuidance: string;
-  scenarioPresetFilename: string | null;
-  questionnaireLoreAllowed: boolean;
-  questionnaireLorePresetIds: string[];
-};
-
 export type SeasonMeta = {
   id: string;
   name: string;
   startsAt: string;
-  endsAt: string | null;
+  endsAt?: string | null;
   status: SeasonStatus;
   description: string;
   specialRules?: SeasonSpecialRules | null;
@@ -158,91 +149,4 @@ export type SeasonArchiveV3 = {
 
 export type SeasonArchive = SeasonArchiveV2 | SeasonArchiveV3;
 
-const normalizeSeasonBattleMode = (value: unknown): SeasonBattleMode | null => {
-  const raw = typeof value === 'string' ? value.trim() : '';
-  if (!raw) return null;
-  if (raw === 'classic' || raw === 'kizuna' || raw === 'daily' || raw === 'scenario') return raw;
-  return null;
-};
-
-const normalizeSeasonStoryGuidance = (value: unknown): string => {
-  if (typeof value !== 'string') return '';
-  const trimmed = value.trim();
-  if (!trimmed) return '';
-  return trimmed.slice(0, 200);
-};
-
-const normalizeSeasonScenarioPresetFilename = (mode: SeasonBattleMode, value: unknown): string | null => {
-  if (mode !== 'scenario') return null;
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    return normalizeScenarioPresetFilename(trimmed);
-  } catch {
-    return null;
-  }
-};
-
-const normalizeSeasonQuestionnaireLoreAllowed = (value: unknown): boolean => {
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return value !== 0;
-  if (typeof value === 'string') {
-    const normalized = value.trim().toLowerCase();
-    if (normalized === 'true' || normalized === '1' || normalized === 'yes' || normalized === 'on') return true;
-    if (normalized === 'false' || normalized === '0' || normalized === 'no' || normalized === 'off') return false;
-  }
-  return false;
-};
-
-const normalizeSeasonQuestionnaireLorePresetIds = (value: unknown): string[] => {
-  if (!Array.isArray(value)) return [];
-  const cleaned = value
-    .map((item) => (typeof item === 'string' ? item.trim() : ''))
-    .filter((item) => Boolean(item));
-  return cleaned.slice(0, 10);
-};
-
-export const deriveSeasonStrictRules = (season: SeasonMeta | null | undefined): SeasonStrictRules => {
-  const special = season?.specialRules && typeof season.specialRules === 'object' ? season.specialRules : null;
-  const mode = normalizeSeasonBattleMode(special?.mode) ?? 'classic';
-  const storyGuidance = normalizeSeasonStoryGuidance(special?.storyGuidance);
-  const scenarioPresetFilename = normalizeSeasonScenarioPresetFilename(mode, special?.scenarioPresetFilename);
-  const questionnaireLorePresetIds = normalizeSeasonQuestionnaireLorePresetIds(special?.questionnaireLorePresetIds);
-  const questionnaireLoreAllowed =
-    questionnaireLorePresetIds.length > 0 || normalizeSeasonQuestionnaireLoreAllowed(special?.questionnaireLoreAllowed);
-  return { mode, storyGuidance, scenarioPresetFilename, questionnaireLoreAllowed, questionnaireLorePresetIds };
-};
-
-export const isSafeSeasonId = (value: string): boolean => {
-  if (typeof value !== 'string') return false;
-  const id = value.trim();
-  if (!id) return false;
-  return /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(id);
-};
-
-export const getCurrentSeason = (config: SeasonsConfig | null | undefined): SeasonMeta | null => {
-  const seasons = config?.seasons;
-  if (!Array.isArray(seasons)) return null;
-  return seasons.find((s) => s.status === 'current') ?? null;
-};
-
-export const formatSeasonTitle = (season: Pick<SeasonMeta, 'id' | 'name'>): string => {
-  const name = typeof season.name === 'string' ? season.name.trim() : '';
-  const id = typeof season.id === 'string' ? season.id.trim() : '';
-  if (!name) return id;
-  if (!id) return name;
-  if (name.includes(id)) return name;
-  return `${name}（${id}）`;
-};
-
-export const formatYmdSlash = (ymd: string): string => {
-  const trimmed = typeof ymd === 'string' ? ymd.trim() : '';
-  if (!trimmed) return '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed.replace(/-/g, '/');
-  return trimmed;
-};
-
-export const seasonArchiveUrl = (seasonId: string): string => {
-  return `/data/seasons/archive_${encodeURIComponent(seasonId)}.json`;
-};
+export { isSafeSeasonId, getCurrentSeason, formatSeasonTitle, formatYmdSlash, seasonArchiveUrl } from '@mahoshojo/domain/public-ranking';

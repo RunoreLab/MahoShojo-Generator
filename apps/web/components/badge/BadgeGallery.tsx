@@ -77,8 +77,10 @@ export default function BadgeGallery({ userBadges, className = '' }: BadgeGaller
             >
               {/* 关闭按钮 */}
               <button
+                type="button"
+                aria-label="关闭徽章详情"
                 onClick={() => setSelectedBadge(null)}
-                className="absolute top-3 right-3 p-1 rounded-full bg-white bg-opacity-20 hover:bg-opacity-30 transition-colors"
+                className="absolute top-3 right-3 p-1 rounded-full bg-white/20 hover:bg-white/30 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--app-accent)"
               >
                 <X size={20} className="text-gray-900" />
               </button>

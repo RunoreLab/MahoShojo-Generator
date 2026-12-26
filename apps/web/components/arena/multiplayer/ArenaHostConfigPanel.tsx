@@ -1,10 +1,11 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { RoomConfigDiffView, RoomConfigPublishStatus } from '@mahoshojo/ui-web/arena-room';
 
 import type { ArenaRoomSharedConfig } from '@mahoshojo/contracts/arena-room';
 
-import type { ArenaRoomControllerState } from '@/lib/arena-room/controller';
+import type { ArenaRoomController, ArenaRoomControllerState } from '@/lib/arena-room/controller';
 import {
   resolveArenaRoomReferenceName,
   useArenaRoomReferenceNames,
@@ -16,33 +17,8 @@ import type { ArenaRoomHostReconciliation } from './useArenaRoomHostReconciliati
 import {
   buildArenaRoomConfigDiffEntries,
   collectArenaRoomConfigDiffReferenceRequests,
-  type ArenaConfigDiffEntry,
 } from './presentation/config-diff';
 import { arenaRoomDirtyReasonCopy } from './presentation/room-copy';
-
-const toneClass: Record<ArenaConfigDiffEntry['tone'], string> = {
-  add: 'text-emerald-700 dark:text-emerald-300',
-  remove: 'text-red-700 dark:text-red-300',
-  change: 'text-amber-800 dark:text-amber-200',
-};
-
-const toneMark: Record<ArenaConfigDiffEntry['tone'], string> = {
-  add: '＋',
-  remove: '－',
-  change: '～',
-};
-
-const CATEGORY_ORDER: readonly ArenaConfigDiffEntry['category'][] = [
-  '角色',
-  '行动引导',
-  '队伍',
-  '主情景',
-  '辅助情景',
-  '素材',
-  '模式与故事',
-  '共享历史设置',
-  '其他',
-];
 
 const ConfigDiffSection = ({
   roomConfig,
@@ -67,77 +43,42 @@ const ConfigDiffSection = ({
     ));
   }, [roomConfig, localConfig, onlineNames]);
 
-  const grouped = CATEGORY_ORDER
-    .map((category) => ({
-      category,
-      items: entries.filter((entry) => entry.category === category),
-    }))
-    .filter((group) => group.items.length > 0);
-
-  return (
-    <section aria-labelledby="arena-host-config-diff-heading" className="mt-3 rounded-xl border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-950">
-      <div className="flex items-center justify-between gap-3 border-b pb-3 dark:border-gray-800">
-        <div>
-          <h3 id="arena-host-config-diff-heading" className="font-semibold text-gray-950 dark:text-gray-100">
-            与房间当前设置相比，本地修改了
-          </h3>
-          <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">
-            仅展示可共享的设置，不包含房主本地正文。
-          </p>
-        </div>
-      </div>
-      {grouped.length === 0 ? (
-        <p className="pt-3 text-sm text-gray-600 dark:text-gray-400">
-          房间设置本身没有差异；区别来自尚未发布的本地内容（角色、情景、素材）。
-        </p>
-      ) : (
-        <div className="space-y-3 pt-3">
-          {grouped.map((group) => (
-            <div key={group.category}>
-              <p className="text-xs font-semibold text-gray-500 dark:text-gray-400">{group.category}</p>
-              <ul className="mt-1 space-y-1 text-sm">
-                {group.items.map((entry) => (
-                  <li key={entry.id} className={toneClass[entry.tone]}>
-                    <span aria-hidden="true" className="mr-1.5 font-mono">{toneMark[entry.tone]}</span>
-                    {entry.label}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      )}
-      <details className="mt-3 border-t pt-2 dark:border-gray-800">
-        <summary className="cursor-pointer select-none text-xs text-gray-600 dark:text-gray-400">技术详情</summary>
-        <div className="mt-2 grid gap-3 lg:grid-cols-2">
-          <div>
-            <h4 className="text-xs font-semibold text-gray-600 dark:text-gray-400">当前房间 · 配置版本 {revision}</h4>
-            <pre className="mt-1 overflow-auto rounded-lg bg-gray-950 p-3 text-xs text-gray-100">{JSON.stringify(roomConfig, null, 2)}</pre>
-          </div>
-          <div>
-            <h4 className="text-xs font-semibold text-gray-600 dark:text-gray-400">本地编辑草稿</h4>
-            <pre className="mt-1 overflow-auto rounded-lg bg-gray-950 p-3 text-xs text-gray-100">{localConfig ? JSON.stringify(localConfig, null, 2) : '当前本地草稿无法转换为可共享配置'}</pre>
-          </div>
-        </div>
-      </details>
-    </section>
-  );
+  return <RoomConfigDiffView roomConfig={roomConfig} localConfig={localConfig} revision={revision} entries={entries} emptyMessage="房间设置本身没有差异；区别来自尚未发布的本地内容（角色、情景、素材）。" />;
 };
 
 export function ArenaHostConfigPanel({
   controllerState,
+  controller,
   reconciliation,
 }: {
+  readonly controller?: ArenaRoomController;
   readonly controllerState: ArenaRoomControllerState;
   readonly reconciliation: ArenaRoomHostReconciliation;
 }) {
   const [diffOpen, setDiffOpen] = useState(false);
   const session = controllerState.session;
-  if (!session || session.self.role !== 'host') return null;
+  const tracking = controllerState.configTracking;
+  const trackingContent = tracking && controller ? (
+    <RoomConfigPublishStatus
+      phase={tracking.phase}
+      observation={tracking.observation}
+      trackingId={tracking.id}
+      targetConfig={tracking.target?.request.sharedConfig}
+      authoritySession={session}
+      busy={tracking.checking}
+      canEnd={!controllerState.configPublishPending}
+      onCheck={() => { void controller.checkConfigPublish(); }}
+      onEnd={() => controller.endConfigPublishTracking(tracking.id)}
+      onRead={() => { void controller.readConfigAfterEnd(tracking.id); }}
+    />
+  ) : null;
+  // Tracking describes an earlier request, not current permission to publish.
+  if (!session || session.self.role !== 'host' || session.self.membershipState !== 'active') return trackingContent;
   const status = reconciliation.state;
   const busy = status.kind === 'synchronizing'
     || controllerState.configPublishPending
-    || controllerState.configPublishResultUnknown;
+    || controllerState.configPublishResultUnknown
+    || Boolean(controllerState.configTracking);
 
   return (
     <section aria-labelledby="arena-host-config-heading" className="rounded-xl border border-fuchsia-200 bg-white/70 p-3 dark:border-fuchsia-900 dark:bg-gray-900/60">
@@ -160,7 +101,9 @@ export function ArenaHostConfigPanel({
         </button>
       </div>
 
-      {status.kind === 'synced' ? (
+      {trackingContent}
+
+      {!controllerState.configTracking && (status.kind === 'synced' ? (
         <div className="mt-3">
           <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">
             {status.message}
@@ -184,7 +127,7 @@ export function ArenaHostConfigPanel({
         >
           <p className="font-medium">{status.message}</p>
           <p className="mt-1 text-xs opacity-90">
-            本地与房间设置的同步结果不确定；请先重试同步房间设置，恢复后再继续生成或发布。
+            请先读取并同步服务器上的最新房间配置；此操作会放弃本地未发布修改。若错误涉及数据卡引用，请先修复或重新选择对应数据卡。
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button
@@ -193,17 +136,19 @@ export function ArenaHostConfigPanel({
               disabled={busy}
               onClick={() => { void reconciliation.syncRoom(); }}
             >
-              重试同步房间配置
+              读取并同步最新房间配置
             </button>
           </div>
         </div>
       ) : status.kind === 'synchronizing' && status.action !== 'publish' ? (
         <p role="status" className="mt-3 text-sm text-gray-700 dark:text-gray-300">正在同步当前房间设置…</p>
-      ) : null}
+      ) : null)}
 
-      {status.kind === 'conflicted' ? (
+      {!controllerState.configTracking && status.kind === 'conflicted' ? (
         <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
-          <p className="font-medium">房间设置已更新，而本地还有未发布的修改。</p>
+          <p className="font-medium">{controllerState.configDraftPreserved
+            ? '请比较当前房间设置与保留的本地草稿，再选择下一步。'
+            : '房间设置已更新，而本地还有未发布的修改。'}</p>
           <ul className="mt-2 list-disc pl-5 text-xs">
             {status.reasons.map((reason) => <li key={reason}>{arenaRoomDirtyReasonCopy[reason]}</li>)}
           </ul>

@@ -3,10 +3,12 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { WebPackageRefSchema } from '@mahoshojo/contracts/web-package';
+import { getCombatantCardLibrarySelectionId } from '@mahoshojo/domain/arena-file-parser';
 
 import {
   BattleStoreState,
   BattleSettings,
+  type CombatantIdentifier,
   type ArenaGenerationRepairContext,
   isCombatantLimitReached,
   MAX_COMBATANTS,
@@ -16,8 +18,14 @@ import {
   DEFAULT_BATTLE_REPORT_CARD_WIDTH_MODE,
   DEFAULT_BATTLE_REPORT_CARD_WIDTH_PX,
 } from '../utils/battleReportCardWidth';
-import type { AdjudicatorEvent } from '@/types/arena';
-import { buildAdjudicationSourceKey, filterAdjudicationEventsBySources } from '@/lib/arena/adjudication-events';
+import {
+  appendAdjudicationEventsFromSource,
+  applyAdjudicationEventSourceRemoval,
+  getCombatantAdjudicationSourceKey,
+  getScenarioAdjudicationSourceKey,
+  matchesArenaCombatantIdentifier,
+  removeAdjudicationEventsForKeys,
+} from '@/lib/arena/adjudication-events';
 import {
   ARENA_ADJUDICATION_DRAFT_VERSION,
   createArenaAdjudicationDraft,
@@ -26,8 +34,32 @@ import {
 import { canAddArenaReferenceItems } from '@/lib/arena/resource-budget';
 import { randomUUID } from '@/lib/crypto';
 import { createHydrationSafeJsonStorage } from '@/lib/zustand-persist-storage';
+import {
+  collectUsedQuestionnaireSelectionIds,
+  ensureQuestionnaireSelectionId,
+  removeQuestionnaireSelection,
+  setQuestionnaireSelectionLore,
+} from '@mahoshojo/domain/questionnaire-selection';
 
-const normalizeSourceKey = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+/** 仅供 roster 展示/操作使用；不持久化，也不覆盖原始文件名。 */
+export const getArenaRosterCombatantKey = (combatant: BattleStoreState['combatants'][number]): string => {
+  const libraryId = getCombatantCardLibrarySelectionId(combatant);
+  return JSON.stringify(libraryId
+    ? ['library', libraryId]
+    : 'id' in combatant ? ['placeholder', combatant.id]
+      : combatant.isPreset ? ['preset', combatant.filename] : ['file', combatant.filename]);
+};
+
+const matchesLegacyCombatantFilename = (item: BattleStoreState['combatants'][number], identifier: string): boolean =>
+  item.filename === identifier
+  && !('cardLibrarySelectionId' in item && item.cardLibrarySelectionId === getCombatantCardLibrarySelectionId(item));
+
+const buildCombatantIdentifierMatcher = (
+  identifier: CombatantIdentifier,
+  legacyMatch: (item: BattleStoreState['combatants'][number], value: string) => boolean = matchesArenaCombatantIdentifier,
+) => (item: BattleStoreState['combatants'][number]) => typeof identifier === 'string'
+  ? legacyMatch(item, identifier)
+  : getArenaRosterCombatantKey(item) === identifier.rosterKey;
 
 const cloneGenerationRepairContext = (
   context: ArenaGenerationRepairContext | null,
@@ -36,6 +68,7 @@ const cloneGenerationRepairContext = (
   const customProvider = context.customProvider;
   return {
     generationId: context.generationId,
+    ...(context.scenario !== undefined ? { scenario: structuredClone(context.scenario) } : {}),
     customProvider: customProvider ? {
       ...customProvider,
       ...(customProvider.generationOverrides ? {
@@ -48,57 +81,6 @@ const cloneGenerationRepairContext = (
       } : {}),
     } : null,
   };
-};
-
-const getCombatantSourceKey = (combatant: unknown): string => {
-  if (!combatant || typeof combatant !== 'object') return '';
-  const record = combatant as Record<string, unknown>;
-  return (
-    normalizeSourceKey(record.adjudicationSourceKey) ||
-    buildAdjudicationSourceKey({
-      sourceDataCardId: normalizeSourceKey(record.sourceDataCardId),
-      sourceFileName: normalizeSourceKey(record.filename),
-      sourceLabel: normalizeSourceKey(record.sourceDataCardName) || normalizeSourceKey(record.filename) || normalizeSourceKey(record.id),
-    }) ||
-    ''
-  );
-};
-
-const matchesCombatantIdentifier = (combatant: unknown, identifier: unknown): boolean => {
-  const normalizedIdentifier = normalizeSourceKey(identifier);
-  if (!normalizedIdentifier || !combatant || typeof combatant !== 'object') return false;
-
-  const record = combatant as Record<string, unknown>;
-  const directMatches = [record.id, record.filename, record.sourceDataCardId, record.adjudicationSourceKey]
-    .map(normalizeSourceKey)
-    .some((value) => value === normalizedIdentifier);
-  if (directMatches) return true;
-
-  return getCombatantSourceKey(combatant) === normalizedIdentifier;
-};
-
-const getScenarioSourceKey = (scenario: unknown): string => {
-  if (!scenario || typeof scenario !== 'object') return '';
-  const record = scenario as Record<string, unknown>;
-  return (
-    normalizeSourceKey(record.adjudicationSourceKey) ||
-    buildAdjudicationSourceKey({
-      sourceDataCardId: normalizeSourceKey(record.sourceDataCardId),
-      sourceFileName: normalizeSourceKey(record.fileName),
-      sourceLabel: normalizeSourceKey(record.sourceDataCardName) || normalizeSourceKey(record.fileName),
-    }) ||
-    ''
-  );
-};
-
-const applyAdjudicationEventSourceRemoval = (events: unknown, sourceKey: string): AdjudicatorEvent[] => {
-  if (!Array.isArray(events) || !normalizeSourceKey(sourceKey)) return Array.isArray(events) ? (events as AdjudicatorEvent[]) : [];
-  return filterAdjudicationEventsBySources(events, [sourceKey]);
-};
-
-const removeAdjudicationEventsForKeys = (events: unknown, sourceKeys: string[]): AdjudicatorEvent[] => {
-  if (!Array.isArray(events) || events.length === 0) return Array.isArray(events) ? (events as AdjudicatorEvent[]) : [];
-  return filterAdjudicationEventsBySources(events, sourceKeys);
 };
 
 const defaultScenario: ScenarioState = {
@@ -154,9 +136,11 @@ export const useBattleStore = create<BattleStoreState>()(
       reportFormat: 'markdown',
       webPackageRef: null,
       resultReportFormat: 'markdown',
+      resultContext: null,
       resultWebPackage: null,
       resultWebReady: false,
       arenaFreeRankingEnabled: false,
+      strictRandomMatchEnabled: false,
       isStreaming: false,
       streamingMarkdown: null,
       streamReporterInfo: null,
@@ -183,6 +167,7 @@ export const useBattleStore = create<BattleStoreState>()(
       error: null,
       isGenerating: false,
       arenaGenerationConnectionState: null,
+      arenaGenerationCancellationRequestId: null,
       isRedoingUpdates: false,
       isCombatantMutationPending: false,
       isMatching: null,
@@ -197,6 +182,7 @@ export const useBattleStore = create<BattleStoreState>()(
       setResultReportFormat: (resultReportFormat) => set({ resultReportFormat }),
       setResultWebReady: (resultWebReady) => set({ resultWebReady }),
       setArenaFreeRankingEnabled: (enabled) => set({ arenaFreeRankingEnabled: enabled }),
+      setStrictRandomMatchEnabled: (enabled) => set({ strictRandomMatchEnabled: enabled }),
       setIsStreaming: (stateValue) => set({ isStreaming: stateValue }),
       setStreamingMarkdown: (markdown) => set({ streamingMarkdown: markdown }),
       setStreamReporterInfo: (info) => set({ streamReporterInfo: info }),
@@ -256,10 +242,18 @@ export const useBattleStore = create<BattleStoreState>()(
 
       removeCombatant: (identifier) =>
         set((state) => {
-          const removed = state.combatants.filter((item) => matchesCombatantIdentifier(item, identifier));
-          const removedKeys = removed.map(getCombatantSourceKey).filter(Boolean);
+          const removed = state.combatants.filter(buildCombatantIdentifierMatcher(identifier));
+          const combatants = state.combatants.filter((item) => !removed.includes(item));
+          const retainedKeys = new Set(combatants.map(getCombatantAdjudicationSourceKey));
+          const removedKeys = removed.flatMap((item) => {
+            const key = getCombatantAdjudicationSourceKey(item);
+            // Typed preset removal must not claim a remaining upload's fallback file source.
+            const retainedPresetFallback = typeof identifier !== 'string' && 'data' in item && item.isPreset
+              && !item.adjudicationSourceKey?.trim() && retainedKeys.has(key);
+            return key && !retainedPresetFallback ? [key] : [];
+          });
           return {
-            combatants: state.combatants.filter((item) => !removed.includes(item)),
+            combatants,
             adjudicationEvents: removedKeys.length > 0
               ? removeAdjudicationEventsForKeys(state.adjudicationEvents, removedKeys)
               : state.adjudicationEvents,
@@ -281,7 +275,7 @@ export const useBattleStore = create<BattleStoreState>()(
         }),
       clearCombatants: () =>
         set((state) => {
-          const removedKeys = state.combatants.map(getCombatantSourceKey).filter(Boolean);
+          const removedKeys = state.combatants.map(getCombatantAdjudicationSourceKey).filter(Boolean);
           return {
             combatants: [],
             teams: [],
@@ -292,30 +286,25 @@ export const useBattleStore = create<BattleStoreState>()(
         }),
 
       updateCombatantTeam: (identifier, teamId) =>
-        set((state) => ({
-          combatants: state.combatants.map((combatant) => {
-            const isMatch = 'id' in combatant ? combatant.id === identifier || combatant.filename === identifier : combatant.filename === identifier;
-            if (isMatch) {
-              return {
-                ...combatant,
-                teamId: !teamId ? undefined : teamId,
-              };
-            }
-            return combatant;
-          }),
-        })),
+        set((state) => {
+          const matches = buildCombatantIdentifierMatcher(identifier, (item, value) =>
+            ('id' in item && item.id === value) || matchesLegacyCombatantFilename(item, value));
+          return {
+            combatants: state.combatants.map((combatant) => matches(combatant)
+              ? { ...combatant, teamId: !teamId ? undefined : teamId }
+              : combatant),
+          };
+        }),
 
-      updateCombatantCharacterGuidance: (filename, guidance) =>
-        set((state) => ({
-          combatants: state.combatants.map((combatant) => {
-            if (!('data' in combatant)) return combatant;
-            if (combatant.filename !== filename) return combatant;
-            return {
-              ...combatant,
-              characterGuidance: guidance,
-            };
-          }),
-        })),
+      updateCombatantCharacterGuidance: (identifier, guidance) =>
+        set((state) => {
+          const matches = buildCombatantIdentifierMatcher(identifier, matchesLegacyCombatantFilename);
+          return {
+            combatants: state.combatants.map((combatant) => 'data' in combatant && matches(combatant)
+              ? { ...combatant, characterGuidance: guidance }
+              : combatant),
+          };
+        }),
 
       addTeam: (name) => {
         let createdId = 1;
@@ -356,7 +345,7 @@ export const useBattleStore = create<BattleStoreState>()(
 
       setScenario: (scenario) =>
         set((state) => {
-          const previousSourceKey = getScenarioSourceKey(state.scenario);
+          const previousSourceKey = getScenarioAdjudicationSourceKey(state.scenario);
           const nextEvents = previousSourceKey
             ? applyAdjudicationEventSourceRemoval(state.adjudicationEvents, previousSourceKey)
             : state.adjudicationEvents;
@@ -367,7 +356,7 @@ export const useBattleStore = create<BattleStoreState>()(
         }),
       clearScenario: () =>
         set((state) => {
-          const previousSourceKey = getScenarioSourceKey(state.scenario);
+          const previousSourceKey = getScenarioAdjudicationSourceKey(state.scenario);
           return {
             scenario: defaultScenario,
             adjudicationEvents: previousSourceKey
@@ -387,7 +376,7 @@ export const useBattleStore = create<BattleStoreState>()(
       removeAuxScenario: (id) =>
         set((state) => {
           const removed = state.auxScenarios.filter((item) => item.id === id);
-          const removedKeys = removed.map(getScenarioSourceKey).filter(Boolean);
+          const removedKeys = removed.map(getScenarioAdjudicationSourceKey).filter(Boolean);
           return {
             auxScenarios: state.auxScenarios.filter((item) => item.id !== id),
             adjudicationEvents: removedKeys.length > 0
@@ -414,7 +403,7 @@ export const useBattleStore = create<BattleStoreState>()(
           auxScenarios: [],
           adjudicationEvents: removeAdjudicationEventsForKeys(
             state.adjudicationEvents,
-            state.auxScenarios.map(getScenarioSourceKey).filter(Boolean)
+            state.auxScenarios.map(getScenarioAdjudicationSourceKey).filter(Boolean)
           ),
         })),
       setAuxScenarios: (scenarios) =>
@@ -425,9 +414,9 @@ export const useBattleStore = create<BattleStoreState>()(
           }, scenarios.length)) {
             return state;
           }
-          const nextKeys = new Set(scenarios.map(getScenarioSourceKey).filter(Boolean));
+          const nextKeys = new Set(scenarios.map(getScenarioAdjudicationSourceKey).filter(Boolean));
           const removedKeys = state.auxScenarios
-            .map(getScenarioSourceKey)
+            .map(getScenarioAdjudicationSourceKey)
             .filter((key) => key && !nextKeys.has(key));
           return {
             auxScenarios: scenarios,
@@ -474,16 +463,8 @@ export const useBattleStore = create<BattleStoreState>()(
       setAdjudicationEvents: (events) => set({ adjudicationEvents: events }),
       appendAdjudicationEvents: (events, sourceKey) =>
         set((state) => {
-          const normalizedSourceKey = normalizeSourceKey(sourceKey);
-          const nextEvents = Array.isArray(events) ? events : [];
-          if (nextEvents.length === 0) return state;
-          const withoutSameSource = normalizedSourceKey
-            ? filterAdjudicationEventsBySources(state.adjudicationEvents, [normalizedSourceKey])
-            : state.adjudicationEvents;
-          const markedEvents = normalizedSourceKey
-            ? nextEvents.map((event) => ({ ...event, sourceKey: normalizedSourceKey }))
-            : nextEvents;
-          return { adjudicationEvents: [...withoutSameSource, ...markedEvents] };
+          const nextEvents = appendAdjudicationEventsFromSource(state.adjudicationEvents, events, sourceKey);
+          return nextEvents === state.adjudicationEvents ? state : { adjudicationEvents: nextEvents };
         }),
       removeAdjudicationEventsBySource: (sourceKey) =>
         set((state) => ({
@@ -497,7 +478,8 @@ export const useBattleStore = create<BattleStoreState>()(
 
       setError: (message) => set({ error: message }),
       setIsGenerating: (stateValue) => set({ isGenerating: stateValue }),
-      setArenaGenerationConnectionState: (state) => set({ arenaGenerationConnectionState: state }),
+      setArenaGenerationConnectionState: (state) => set({ arenaGenerationConnectionState: state,
+        ...(state === null ? { arenaGenerationCancellationRequestId: null } : {}) }),
       setIsRedoingUpdates: (stateValue) => set({ isRedoingUpdates: stateValue }),
       tryBeginCombatantMutation: () => {
         let acquired = false;
@@ -527,11 +509,7 @@ export const useBattleStore = create<BattleStoreState>()(
           if (isDuplicate) return state;
           if (!canAddArenaReferenceItems(state)) return state;
 
-          const usedSelectionIds = new Set<string>();
-          state.selectedQuestionnaires.forEach((item) => {
-            const existingId = item.selectionId || item.questionnaire.id;
-            if (existingId) usedSelectionIds.add(existingId);
-          });
+          const usedSelectionIds = collectUsedQuestionnaireSelectionIds(state.selectedQuestionnaires);
 
           const createSelectionSuffix = () => {
             try {
@@ -542,22 +520,13 @@ export const useBattleStore = create<BattleStoreState>()(
             return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
           };
 
-          const base = questionnaireId || 'questionnaire';
-          let selectionId = typeof incoming.selectionId === 'string' ? incoming.selectionId.trim() : '';
-          if (!selectionId) {
-            selectionId = usedSelectionIds.has(base) ? `${base}::${createSelectionSuffix()}` : base;
-          } else if (usedSelectionIds.has(selectionId)) {
-            selectionId = `${base}::${createSelectionSuffix()}`;
-          }
-
-          return { selectedQuestionnaires: [...state.selectedQuestionnaires, { ...incoming, selectionId }] };
+          const ensured = ensureQuestionnaireSelectionId(incoming, usedSelectionIds, createSelectionSuffix);
+          return { selectedQuestionnaires: [...state.selectedQuestionnaires, ensured] };
         }),
 
       removeQuestionnaireSelection: (selectionId) =>
         set((state) => ({
-          selectedQuestionnaires: state.selectedQuestionnaires.filter(
-            (item) => (item.selectionId ?? item.questionnaire.id) !== selectionId
-          ),
+          selectedQuestionnaires: removeQuestionnaireSelection(state.selectedQuestionnaires, selectionId),
         })),
 
       setQuestionnaireSelections: (selections) =>
@@ -569,11 +538,7 @@ export const useBattleStore = create<BattleStoreState>()(
 
       toggleQuestionnaireSelectionLore: (selectionId, enabled) =>
         set((state) => ({
-          selectedQuestionnaires: state.selectedQuestionnaires.map((item) => {
-            const id = item.selectionId ?? item.questionnaire.id;
-            if (id !== selectionId) return item;
-            return { ...item, useLore: enabled };
-          }),
+          selectedQuestionnaires: setQuestionnaireSelectionLore(state.selectedQuestionnaires, selectionId, enabled),
         })),
     }),
     {
@@ -600,6 +565,8 @@ export const useBattleStore = create<BattleStoreState>()(
           webPackageRef: persisted.reportFormat === 'web' ? WebPackageRefSchema.safeParse(persisted.webPackageRef).data ?? null : null,
           resultWebPackage: null,
           resultReportFormat: 'markdown',
+          // 草稿 hydration 不导入结果 metadata，也不丢弃进程内已有结果的上下文。
+          resultContext: currentState.resultContext,
           resultWebReady: false,
         } as BattleStoreState;
         if (persisted.settings && typeof persisted.settings === 'object') {

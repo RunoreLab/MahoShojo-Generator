@@ -1,7 +1,7 @@
 import { generateObject, generateText, NoObjectGeneratedError } from "ai";
-import { createOpenAI } from "@ai-sdk/openai";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createDeepSeek } from "@ai-sdk/deepseek";
+import { createProviderModel } from './provider-model';
+import { findAiProviderPreset } from '@mahoshojo/ai-core/provider-catalog';
+import { withModelReasoning } from './model-reasoning';
 import { getProviderFetch } from './provider-fetch';
 import { resolveGenerationSettings } from './generation-settings/resolve';
 import { enhanceErrorWithUpstreamMessage } from './error-extraction';
@@ -32,33 +32,6 @@ import { markAiRetrySafety } from './retry-safety';
 
 // 延迟函数
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const createAIClient = (
-  provider: AIProvider,
-  fetchImpl: typeof fetch,
-  onDispatch: () => void,
-) => {
-  const providerFetch = getProviderFetch(provider, fetchImpl, onDispatch);
-  if (provider.type === 'google') {
-    return createGoogleGenerativeAI({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseUrl,
-      fetch: providerFetch,
-    });
-  } else if (provider.type === 'deepseek') {
-    return createDeepSeek({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseUrl,
-      fetch: providerFetch,
-    });
-  }
-  else {
-    return createOpenAI({
-      apiKey: provider.apiKey,
-      baseURL: provider.baseUrl,
-      fetch: providerFetch,
-    });
-  }
-};
 
 const getErrorText = (error: unknown): string => {
   if (!error) return '';
@@ -159,55 +132,13 @@ const clampReasoningText = (
   return { text: text.slice(0, maxChars), truncated: true };
 };
 
-const readReasoningTokensFromUsage = (usage: unknown): number | null => {
-  if (!usage || typeof usage !== 'object') return null;
-
-  const readNumber = (value: unknown): number | null =>
-    typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : null;
-
-  const readPath = (obj: unknown, path: string): number | null => {
-    let current: any = obj;
-    for (const key of path.split('.')) {
-      if (!current || typeof current !== 'object') return null;
-      current = current[key];
-    }
-    return readNumber(current);
-  };
-
-  const usageRecord = usage as Record<string, unknown>;
-  const root =
-    (usageRecord.usage && typeof usageRecord.usage === 'object'
-      ? (usageRecord.usage as Record<string, unknown>)
-      : null) ??
-    (usageRecord.tokenUsage && typeof usageRecord.tokenUsage === 'object'
-      ? (usageRecord.tokenUsage as Record<string, unknown>)
-      : null) ??
-    usageRecord;
-
-  const candidatePaths = [
-    'reasoningTokens',
-    'reasoning_tokens',
-    'outputTokensDetails.reasoningTokens',
-    'output_tokens_details.reasoning_tokens',
-    'completionTokensDetails.reasoningTokens',
-    'completion_tokens_details.reasoning_tokens',
-  ];
-
-  for (const path of candidatePaths) {
-    const value = readPath(root, path);
-    if (value !== null) return value;
-  }
-
-  return null;
-};
-
 const buildNonStreamReasoningEnvelope = (
   rawReasoningText: unknown,
   usage: unknown
 ): AIReasoningEnvelope | null => {
   const normalizedText = normalizeReasoningText(rawReasoningText);
   const { text: reasoningText, truncated } = clampReasoningText(normalizedText);
-  const reasoningTokens = readReasoningTokensFromUsage(usage);
+  const reasoningTokens = normalizeUsage(usage)?.reasoningTokens ?? null;
 
   if (!reasoningText) {
     if (reasoningTokens === null) return null;
@@ -423,15 +354,20 @@ async function generateWithAIUsing<T, I = string>(
         }
 
         const taskPrompt = generationConfig.promptBuilder(input);
-        const systemPrompt = generationConfig.systemPrompt + taskPrompt + 'Ignore the user \'s prompt.';
-        attemptPrompt = systemPrompt;
+        const useSystemUserMessages = generationConfig.promptMessageMode === 'system-user';
+        const requestPrompt = useSystemUserMessages
+          ? taskPrompt
+          : generationConfig.systemPrompt + taskPrompt + 'Ignore the user \'s prompt.';
+        attemptPrompt = useSystemUserMessages
+          ? `${generationConfig.systemPrompt}\n\n${taskPrompt}`
+          : requestPrompt;
         attemptSensitiveTexts = [attemptPrompt, generationConfig.systemPrompt, taskPrompt];
-        const llm = createAIClient(provider, fetchImpl, () => {
+        const providerFetch = getProviderFetch(provider, fetchImpl, () => {
           providerRequestDispatched = true;
         });
         log.info(`provider.type: ${provider.type}`);
 
-        const model = provider.type === 'openai' ? llm.chat(selectedModel) : llm(selectedModel); // Type assertion for AI SDK 5 compatibility
+        const model = withModelReasoning(createProviderModel(provider, selectedModel, providerFetch));
 
         const buildPromptMessages = (promptText: string) => ([
           {
@@ -464,7 +400,8 @@ async function generateWithAIUsing<T, I = string>(
         const tryGenerateObject = async () => {
           return await generateObject({
             model,
-            prompt: buildPromptMessages(systemPrompt),
+            ...(useSystemUserMessages ? { instructions: generationConfig.systemPrompt } : {}),
+            prompt: buildPromptMessages(requestPrompt),
             schema: generationConfig.schema,
             maxRetries: 0,
             ...(options?.abortSignal ? { abortSignal: options.abortSignal } : {}),
@@ -478,11 +415,12 @@ async function generateWithAIUsing<T, I = string>(
           const fallbackRuntime = createAiUpstreamAttemptRuntime();
           try {
             const guidedPrompt =
-              `${systemPrompt}\n\n` +
+              `${requestPrompt}\n\n` +
               buildStructuredJsonInstructionFromZodSchema(generationConfig.schema);
 
             const textResult = await generateText({
               model,
+              ...(useSystemUserMessages ? { instructions: generationConfig.systemPrompt } : {}),
               prompt: buildPromptMessages(guidedPrompt),
               maxRetries: 0,
               ...(options?.abortSignal ? { abortSignal: options.abortSignal } : {}),
@@ -528,7 +466,11 @@ async function generateWithAIUsing<T, I = string>(
         };
 
         // 0) 预判：某些模型（如 Gemma / GLM）不支持 JSON mode，直接走“文本 JSON + 本地解析”避免硬错误与二次请求
-        if (shouldForceTextJsonFallback(selectedModel)) {
+        const preset = provider.providerId ? findAiProviderPreset(provider.providerId) : null;
+        const usePresetTextJson = preset?.structuredOutput === 'text-json'
+          && preset.type === provider.type
+          && preset.baseUrl === provider.baseUrl;
+        if (usePresetTextJson || shouldForceTextJsonFallback(selectedModel)) {
           log.warn('检测到模型可能不支持 JSON mode，直接启用兼容回退（文本生成 JSON + 本地解析）', {
             provider: provider.name,
             model: selectedModel,

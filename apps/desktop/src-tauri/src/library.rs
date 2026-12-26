@@ -45,15 +45,22 @@ use crate::web_package::WebPackageStore;
 /// 本地库在进程内的整体句柄。**唯一**的 Tauri `State`。
 pub struct LocalLibrary {
     gate: Arc<MaintenanceGate>,
+    #[allow(
+        dead_code,
+        reason = "internal story storage candidate has no command binding yet"
+    )]
+    stories: Arc<crate::arena_story::StoryStore>,
     /// 保留一份自有引用，让 store 之外的维护操作（审计 / GC / 备份）能在同一临界区里
     /// 跑跨表查询，而不必重新拼装连接。D2.2b 起被 `connection()` 使用。
     #[allow(dead_code, reason = "D2.2b 审计需要跨表只读查询")]
     connection: SharedConnection,
     data_root: PathBuf,
     profiles: LocalStore,
+    tea: crate::magic_tea_party::TeaStore,
     cards: LocalCardStore,
     packages: WebPackageStore,
     blobs: BlobStore,
+    images: crate::image_asset::ImageAssetStore,
 }
 
 impl LocalLibrary {
@@ -67,6 +74,7 @@ impl LocalLibrary {
     }
 
     /// 从已准备好的连接构造。供测试在内存库上构造完整形态。
+    /// 此入口不执行文件启动的升级前备份守卫；文件升级测试必须走 `open` 并持单实例锁。
     #[cfg(test)]
     pub fn open_with_connection(
         data_root: &Path,
@@ -82,12 +90,25 @@ impl LocalLibrary {
         let blob_store = crate::blob::open(BlobPaths::under(&data_root), Arc::clone(&connection))
             .map_err(|_| crate::store::StoreError::Unavailable)?;
 
+        let gate = MaintenanceGate::shared();
+        let stories = crate::arena_story::StoryStore::open(
+            &data_root,
+            Arc::clone(&connection),
+            Arc::clone(&gate),
+        )
+        .map_err(|_| crate::store::StoreError::Unavailable)?;
+        let tea =
+            crate::magic_tea_party::TeaStore::open(Arc::clone(&connection), Arc::clone(&gate))
+                .map_err(|_| crate::store::StoreError::Unavailable)?;
         Ok(Self {
-            gate: MaintenanceGate::shared(),
+            tea,
+            gate,
+            stories: Arc::new(stories),
             profiles: LocalStore::new(Arc::clone(&connection)),
             cards: LocalCardStore::new(Arc::clone(&connection)),
             packages: WebPackageStore::new(Arc::clone(&connection)),
             blobs: blob_store,
+            images: crate::image_asset::ImageAssetStore::new(Arc::clone(&connection)),
             connection,
             data_root,
         })
@@ -111,7 +132,31 @@ impl LocalLibrary {
         self.gate.enter_maintenance(label)
     }
 
+    pub fn try_enter_maintenance(
+        &self,
+        label: &'static str,
+    ) -> Result<MaintenancePermit, MaintenanceRejection> {
+        self.gate.try_enter_maintenance(label)
+    }
+
     // ---- 访问者 -----------------------------------------------------------
+
+    #[allow(
+        dead_code,
+        reason = "internal story storage candidate has no command binding yet"
+    )]
+    /// The Arena transport and storage binder share the same admission locks and database.
+    pub(crate) fn shared_stories(&self) -> Arc<crate::arena_story::StoryStore> {
+        Arc::clone(&self.stories)
+    }
+
+    pub fn stories(&self) -> &crate::arena_story::StoryStore {
+        &self.stories
+    }
+
+    pub fn tea(&self) -> &crate::magic_tea_party::TeaStore {
+        &self.tea
+    }
 
     pub fn profiles(&self) -> &LocalStore {
         &self.profiles
@@ -123,6 +168,10 @@ impl LocalLibrary {
 
     pub fn packages(&self) -> &WebPackageStore {
         &self.packages
+    }
+
+    pub fn images(&self) -> &crate::image_asset::ImageAssetStore {
+        &self.images
     }
 
     pub fn blobs(&self) -> &BlobStore {

@@ -1,0 +1,180 @@
+{
+  "cases": [
+    {
+      "input": {
+        "answers": {
+          "场景": "雨夜车站",
+          "事件": "决斗"
+        },
+        "language": "zh-CN",
+        "fieldsToKeepEmpty": [
+          "elements.roles"
+        ]
+      },
+      "temperature": 0.7,
+      "taskName": "生成情景",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "title": {
+            "type": "ZodString"
+          },
+          "scenario_type": {
+            "type": "ZodString"
+          },
+          "description": {
+            "type": "ZodString"
+          },
+          "elements": {
+            "type": "ZodObject",
+            "shape": {
+              "scene": {
+                "type": "ZodObject",
+                "shape": {
+                  "time": {
+                    "type": "ZodString",
+                    "optional": true
+                  },
+                  "place": {
+                    "type": "ZodString",
+                    "optional": true
+                  },
+                  "features": {
+                    "type": "ZodString",
+                    "optional": true
+                  }
+                }
+              },
+              "roles": {
+                "type": "ZodArray",
+                "optional": true,
+                "element": {
+                  "type": "ZodObject",
+                  "shape": {
+                    "name": {
+                      "type": "ZodString"
+                    },
+                    "description": {
+                      "type": "ZodString"
+                    }
+                  }
+                }
+              },
+              "events": {
+                "type": "ZodString"
+              },
+              "atmosphere": {
+                "type": "ZodString"
+              },
+              "development": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "input": {
+        "answers": {
+          "Scene": "clock tower"
+        },
+        "language": "en-US",
+        "fieldsToKeepEmpty": []
+      },
+      "temperature": 0.7,
+      "taskName": "生成情景",
+      "schema": {
+        "type": "ZodObject",
+        "shape": {
+          "title": {
+            "type": "ZodString"
+          },
+          "scenario_type": {
+            "type": "ZodString"
+          },
+          "description": {
+            "type": "ZodString"
+          },
+          "elements": {
+            "type": "ZodObject",
+            "shape": {
+              "scene": {
+                "type": "ZodObject",
+                "shape": {
+                  "time": {
+                    "type": "ZodString",
+                    "optional": true
+                  },
+                  "place": {
+                    "type": "ZodString",
+                    "optional": true
+                  },
+                  "features": {
+                    "type": "ZodString",
+                    "optional": true
+                  }
+                }
+              },
+              "roles": {
+                "type": "ZodArray",
+                "optional": true,
+                "element": {
+                  "type": "ZodObject",
+                  "shape": {
+                    "name": {
+                      "type": "ZodString"
+                    },
+                    "description": {
+                      "type": "ZodString"
+                    }
+                  }
+                }
+              },
+              "events": {
+                "type": "ZodString"
+              },
+              "atmosphere": {
+                "type": "ZodString"
+              },
+              "development": {
+                "type": "ZodArray",
+                "element": {
+                  "type": "ZodString"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "streamCases": [
+    {
+      "input": {
+        "answers": {
+          "场景": "雨夜车站",
+          "事件": "决斗"
+        },
+        "language": "zh-CN",
+        "fieldsToKeepEmpty": [
+          "elements.roles"
+        ],
+        "titleHint": "夜谈"
+      }
+    },
+    {
+      "input": {
+        "answers": {
+          "Scene": "clock tower"
+        },
+        "language": "en-US",
+        "fieldsToKeepEmpty": [],
+        "titleHint": ""
+      }
+    }
+  ]
+}

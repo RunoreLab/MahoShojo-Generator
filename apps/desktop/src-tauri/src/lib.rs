@@ -10,32 +10,70 @@
 //! （见 `PLAN-desktop-client-v1`）。
 
 mod ai;
+mod ai_anthropic;
 #[cfg(test)]
 mod ai_contract_tests;
 #[cfg(test)]
 mod ai_e2e_tests;
+mod ai_google;
+mod ai_responses;
+mod announcements;
+mod arena_hosted;
+mod arena_room;
+mod arena_room_generation;
+mod arena_room_http;
+mod arena_room_protocol;
+mod arena_room_socket;
+mod arena_room_state;
+mod arena_room_tauri;
+mod arena_story;
+#[cfg(test)]
+mod arena_story_command_pipe_tests;
 mod audit;
 mod backup;
 mod blob;
 mod cloud;
+mod config;
 mod export;
+mod external_link;
 mod gc;
+mod hosted_preset;
+mod image_asset;
+#[cfg(test)]
+mod image_asset_ipc_tests;
+mod ipc_stream;
+#[cfg(test)]
+mod ipc_stream_tests;
 mod library;
+mod local_ai_discovery;
+mod local_ai_launch;
+#[cfg(test)]
+mod local_ai_launch_ipc_tests;
 mod local_card;
 #[cfg(test)]
 mod local_card_contract_tests;
+mod magic_tea_party;
 mod maintenance;
 #[cfg(test)]
 mod maintenance_contract_tests;
+mod package_path;
 mod provider_profile;
+#[cfg(test)]
+mod provider_profile_ipc_contract_tests;
+mod provider_target;
+mod public_cache;
 mod restore;
 mod secret;
+mod sha256;
+mod siwc;
 mod sse;
 mod store;
 #[cfg(test)]
 mod test_fixture;
+mod updater;
 mod web_package;
 mod webpkg_instance;
+mod window_zoom;
 
 use library::LocalLibrary;
 use provider_profile::DirectProviderExecutionProfile;
@@ -70,6 +108,37 @@ fn desktop_runtime_info(app: tauri::AppHandle) -> DesktopRuntimeInfo {
     }
 }
 
+#[tauri::command]
+async fn set_main_window_zoom(
+    webview: tauri::Webview,
+    zoom_percent: u16,
+) -> Result<window_zoom::ZoomResponse, String> {
+    window_zoom::apply(&webview, zoom_percent).await
+}
+
+#[tauri::command]
+async fn check_desktop_update(
+    app: tauri::AppHandle,
+    state: State<'_, updater::UpdateState>,
+) -> Result<updater::CheckResult, updater::UpdateError> {
+    updater::check(app, state.inner().clone()).await
+}
+
+#[tauri::command]
+async fn install_desktop_update(
+    app: tauri::AppHandle,
+    state: State<'_, updater::UpdateState>,
+    version: String,
+    on_event: tauri::ipc::Channel<updater::Progress>,
+) -> Result<(), updater::UpdateError> {
+    updater::install(app, state.inner().clone(), version, on_event).await
+}
+
+#[tauri::command]
+fn cancel_desktop_update(state: State<'_, updater::UpdateState>) -> bool {
+    state.cancel()
+}
+
 /// 写入或覆盖一条持久 secret。
 ///
 /// renderer 在用户主动录入时可以持有明文，但这是最后一条把它交给 Rust 的路径：
@@ -80,7 +149,9 @@ fn set_provider_secret(
     secret_ref: String,
     value: String,
 ) -> Result<(), secret::SecretStoreError> {
-    store.set(&secret_ref, &value)
+    provider_target::validate_provider_secret_ref_scope(&secret_ref)
+        .map_err(|_| secret::SecretStoreError::invalid_ref())?;
+    secret::set_verified_provider_secret(store.inner().as_ref(), &secret_ref, &value)
 }
 
 /// 报告某条 secret 是否已存在。**永不**返回值本身。
@@ -89,6 +160,8 @@ fn has_provider_secret(
     store: State<'_, SharedSecretStore>,
     secret_ref: String,
 ) -> Result<bool, secret::SecretStoreError> {
+    provider_target::validate_provider_secret_ref_scope(&secret_ref)
+        .map_err(|_| secret::SecretStoreError::invalid_ref())?;
     store.exists(&secret_ref)
 }
 
@@ -98,6 +171,8 @@ fn delete_provider_secret(
     store: State<'_, SharedSecretStore>,
     secret_ref: String,
 ) -> Result<(), secret::SecretStoreError> {
+    provider_target::validate_provider_secret_ref_scope(&secret_ref)
+        .map_err(|_| secret::SecretStoreError::invalid_ref())?;
     store.delete(&secret_ref)
 }
 
@@ -166,6 +241,66 @@ fn validate_provider_execution_profile(
     DirectProviderExecutionProfile::parse(&document)
 }
 
+/// 显式只读本机服务发现；不接受 renderer endpoint 或凭据覆盖。
+#[tauri::command]
+async fn discover_local_ai(
+    app: tauri::AppHandle,
+    registry: State<'_, local_ai_discovery::DiscoveryRegistry>,
+    request: local_ai_discovery::DiscoveryRequest,
+) -> Result<local_ai_discovery::DiscoveryResponse, local_ai_discovery::DiscoveryError> {
+    local_ai_discovery::discover_with_plan(request, &registry, move |request| {
+        let library = app.state::<LocalLibrary>();
+        let secrets = app.state::<SharedSecretStore>();
+        local_ai_discovery::plan(request, library.profiles(), secrets.inner().as_ref())
+    })
+    .await
+}
+
+#[tauri::command]
+fn cancel_local_ai_discovery(
+    registry: State<'_, local_ai_discovery::DiscoveryRegistry>,
+    request: local_ai_discovery::DiscoveryCancelRequest,
+) -> Result<bool, local_ai_discovery::DiscoveryError> {
+    registry.cancel(&request.request_id)
+}
+
+// LOCAL-2 exposes only fixed Ollama/session identities, never native paths or commands.
+#[tauri::command]
+async fn prepare_local_ai_launch(
+    registry: State<'_, local_ai_launch::LaunchRegistry>,
+    request: local_ai_launch::RuntimeRequest,
+) -> Result<local_ai_launch::LaunchSnapshot, local_ai_launch::LaunchError> {
+    registry.prepare(request).await
+}
+#[tauri::command]
+async fn start_local_ai(
+    registry: State<'_, local_ai_launch::LaunchRegistry>,
+    request: local_ai_launch::LaunchRequest,
+) -> Result<local_ai_launch::LaunchSnapshot, local_ai_launch::LaunchError> {
+    registry.start(request).await
+}
+#[tauri::command]
+async fn get_local_ai_launch_status(
+    registry: State<'_, local_ai_launch::LaunchRegistry>,
+    request: local_ai_launch::RuntimeRequest,
+) -> Result<local_ai_launch::LaunchSnapshot, local_ai_launch::LaunchError> {
+    registry.status(request).await
+}
+#[tauri::command]
+fn cancel_local_ai_launch(
+    registry: State<'_, local_ai_launch::LaunchRegistry>,
+    request: local_ai_launch::OperationRequest,
+) -> Result<local_ai_launch::LaunchSnapshot, local_ai_launch::LaunchError> {
+    registry.cancel(request)
+}
+#[tauri::command]
+async fn stop_local_ai(
+    registry: State<'_, local_ai_launch::LaunchRegistry>,
+    request: local_ai_launch::OperationRequest,
+) -> Result<local_ai_launch::LaunchSnapshot, local_ai_launch::LaunchError> {
+    registry.stop(request).await
+}
+
 /// 对已保存的 Profile 发起一次 Direct 流式生成。
 ///
 /// 请求 DTO 只带 `profileId` 与 `AiExecutionRequest`：endpoint、header 与 secret 全部由
@@ -178,7 +313,9 @@ async fn stream_direct_ai(
     profile_id: String,
     request: ai::AiExecutionRequest,
     on_event: tauri::ipc::Channel<ai::AiStreamEvent>,
-) -> Result<(), ai::DirectAiError> {
+) -> Result<ipc_stream::StreamCompletionReceipt, ai::DirectAiError> {
+    let request_id = request.request_id.clone();
+    let on_event = ipc_stream::CountingEventSink::new(on_event);
     ai::stream_direct_ai(
         &profile_id,
         request,
@@ -187,7 +324,72 @@ async fn stream_direct_ai(
         &registry,
         &on_event,
     )
-    .await
+    .await?;
+    Ok(on_event.receipt(request_id))
+}
+
+/// Presets are resolved from the native trusted catalog; no renderer URL or Key is accepted.
+#[tauri::command]
+async fn stream_target_ai(
+    library: State<'_, LocalLibrary>,
+    secrets: State<'_, SharedSecretStore>,
+    registry: State<'_, ai::RequestRegistry>,
+    chatgpt: State<'_, siwc::State>,
+    target: provider_target::ProviderTarget,
+    request: ai::AiExecutionRequest,
+    on_event: tauri::ipc::Channel<ai::AiStreamEvent>,
+) -> Result<ipc_stream::StreamCompletionReceipt, ai::DirectAiError> {
+    let request_id = request.request_id.clone();
+    let on_event = ipc_stream::CountingEventSink::new(on_event);
+    match target {
+        provider_target::ProviderTarget::ChatgptPlan { connection_id } => {
+            ai::stream_chatgpt_plan_ai(&connection_id, request, &chatgpt, &registry, &on_event)
+                .await?;
+        }
+        target => {
+            ai::stream_target_ai(
+                target,
+                request,
+                library.profiles(),
+                secrets.inner().as_ref(),
+                &registry,
+                &on_event,
+            )
+            .await?
+        }
+    }
+    Ok(on_event.receipt(request_id))
+}
+
+#[tauri::command]
+async fn chatgpt_plan_status(chatgpt: State<'_, siwc::State>) -> Result<siwc::Status, siwc::Error> {
+    chatgpt.status().await
+}
+
+#[tauri::command]
+async fn chatgpt_plan_connect(
+    chatgpt: State<'_, siwc::State>,
+    different_account: bool,
+) -> Result<siwc::Status, siwc::Error> {
+    chatgpt.connect(different_account).await
+}
+
+#[tauri::command]
+fn chatgpt_plan_cancel_connect(chatgpt: State<'_, siwc::State>) {
+    chatgpt.cancel_connect();
+}
+
+#[tauri::command]
+async fn chatgpt_plan_models(chatgpt: State<'_, siwc::State>) -> Result<siwc::Status, siwc::Error> {
+    chatgpt.models().await
+}
+
+#[tauri::command]
+async fn chatgpt_plan_disconnect(
+    chatgpt: State<'_, siwc::State>,
+    connection_id: String,
+) -> Result<siwc::Status, siwc::Error> {
+    chatgpt.disconnect(&connection_id).await
 }
 
 /// 取消一次在途的 Direct 生成。
@@ -481,6 +683,152 @@ mod base64_bytes {
     }
 }
 
+fn image_access(
+    library: &LocalLibrary,
+    pending: &PendingRestore,
+    write: bool,
+) -> Result<Option<maintenance::WritePermit>, image_asset::ImageError> {
+    if pending
+        .0
+        .lock()
+        .map_err(|_| image_asset::ImageError::Unavailable)?
+        .is_some()
+    {
+        return Err(image_asset::ImageError::RestorePending);
+    }
+    if write {
+        Ok(Some(
+            library
+                .enter_write()
+                .map_err(|_| image_asset::ImageError::Maintenance)?,
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+async fn save_local_image_asset<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: serde_json::Value,
+) -> Result<image_asset::SaveResult, image_asset::ImageError> {
+    let request: image_asset::SaveRequest =
+        serde_json::from_value(request).map_err(|_| image_asset::ImageError::Invalid)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = app.state::<LocalLibrary>();
+        let pending = app.state::<PendingRestore>();
+        let _permit = image_access(&library, &pending, true)?;
+        library.images().save(library.blobs(), request)
+    })
+    .await
+    .map_err(|_| image_asset::ImageError::Failed)?
+}
+
+#[tauri::command]
+async fn list_local_image_assets<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: serde_json::Value,
+) -> Result<image_asset::Page, image_asset::ImageError> {
+    let request: image_asset::ListRequest =
+        serde_json::from_value(request).map_err(|_| image_asset::ImageError::Invalid)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = app.state::<LocalLibrary>();
+        let pending = app.state::<PendingRestore>();
+        let _permit = image_access(&library, &pending, false)?;
+        library.images().list(request)
+    })
+    .await
+    .map_err(|_| image_asset::ImageError::Failed)?
+}
+
+#[tauri::command]
+async fn read_local_image_asset<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: serde_json::Value,
+) -> Result<tauri::ipc::Response, image_asset::ImageError> {
+    let request: image_asset::IdRequest =
+        serde_json::from_value(request).map_err(|_| image_asset::ImageError::Invalid)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = app.state::<LocalLibrary>();
+        let pending = app.state::<PendingRestore>();
+        let _permit = image_access(&library, &pending, false)?;
+        library
+            .images()
+            .read(library.data_root(), &request.id)
+            .map(|(_, bytes)| tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|_| image_asset::ImageError::Failed)?
+}
+
+#[tauri::command]
+async fn delete_local_image_asset<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: serde_json::Value,
+) -> Result<(), image_asset::ImageError> {
+    let request: image_asset::IdRequest =
+        serde_json::from_value(request).map_err(|_| image_asset::ImageError::Invalid)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = app.state::<LocalLibrary>();
+        let pending = app.state::<PendingRestore>();
+        let _permit = image_access(&library, &pending, true)?;
+        library.images().transition(&request.id, false)
+    })
+    .await
+    .map_err(|_| image_asset::ImageError::Failed)?
+}
+
+#[tauri::command]
+async fn restore_local_image_asset<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: serde_json::Value,
+) -> Result<(), image_asset::ImageError> {
+    let request: image_asset::IdRequest =
+        serde_json::from_value(request).map_err(|_| image_asset::ImageError::Invalid)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = app.state::<LocalLibrary>();
+        let pending = app.state::<PendingRestore>();
+        let _permit = image_access(&library, &pending, true)?;
+        library.images().transition(&request.id, true)
+    })
+    .await
+    .map_err(|_| image_asset::ImageError::Failed)?
+}
+
+#[tauri::command]
+async fn purge_local_image_asset<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: serde_json::Value,
+) -> Result<(), image_asset::ImageError> {
+    let request: image_asset::IdRequest =
+        serde_json::from_value(request).map_err(|_| image_asset::ImageError::Invalid)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = app.state::<LocalLibrary>();
+        let pending = app.state::<PendingRestore>();
+        let _permit = image_access(&library, &pending, true)?;
+        library.images().purge(&request.id)
+    })
+    .await
+    .map_err(|_| image_asset::ImageError::Failed)?
+}
+
+#[tauri::command]
+async fn export_local_image_asset<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request: serde_json::Value,
+) -> Result<image_asset::ExportResult, image_asset::ImageError> {
+    let request: image_asset::IdRequest =
+        serde_json::from_value(request).map_err(|_| image_asset::ImageError::Invalid)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let library = app.state::<LocalLibrary>();
+        let pending = app.state::<PendingRestore>();
+        let _permit = image_access(&library, &pending, false)?;
+        library.images().export(library.data_root(), &request.id)
+    })
+    .await
+    .map_err(|_| image_asset::ImageError::Failed)?
+}
+
 /// 保存一条本地 Web 包及其 ZIP 字节。
 ///
 /// blob 先落盘，再在一个事务里写包记录与**真实外键**引用行（`DESK-055`）。因此崩溃最多留下
@@ -704,19 +1052,6 @@ async fn read_web_package_archive(
     .map_err(|_| web_package::SaveWebPackageError::Store(store::StoreError::Failure))?
 }
 
-/// `begin_web_package_instance` 的请求体。
-///
-/// renderer 只交**已声明的文件表**（逻辑路径 + mediaType + 字节数）：native 不读 ZIP、
-/// 不读 manifest、不接触文件系统——解包与 overlay 语义全部在 TypeScript 权威实现一侧
-/// 完成（`DESK-059`），这里的职责只有按声明接收字节并把它们钉进只读资源空间。
-#[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct BeginWebPackageInstanceRequest {
-    entry: String,
-    title: String,
-    files: Vec<webpkg_instance::DeclaredResourceFile>,
-}
-
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct OpenWebPackageInstanceRequest {
@@ -736,12 +1071,13 @@ struct OpenWebPackageInstanceRequest {
 fn begin_web_package_instance(
     app: tauri::AppHandle,
     instances: State<'_, webpkg_instance::WebPackageInstances>,
-    request: BeginWebPackageInstanceRequest,
+    request: webpkg_instance::BeginWebPackageInstanceRequest,
 ) -> Result<webpkg_instance::BeginInstanceOutcome, webpkg_instance::WebpkgError> {
     let begun = instances.begin(
         &request.entry,
         &request.title,
         request.files,
+        request.content_kind,
         std::time::Instant::now(),
     )?;
     let reaper_app = app.clone();
@@ -812,6 +1148,16 @@ async fn open_web_package_instance(
     instances.open(&app, &request.instance_id, std::time::Instant::now())
 }
 
+/// Trusted main UI controls only a registry-owned, already serving work window.
+#[tauri::command]
+async fn control_web_package_instance(
+    app: tauri::AppHandle,
+    instances: State<'_, webpkg_instance::WebPackageInstances>,
+    request: webpkg_instance::ControlInstanceRequest,
+) -> Result<webpkg_instance::ControlInstanceOutcome, webpkg_instance::WebpkgError> {
+    instances.control(&app, request)
+}
+
 /// webpkg raw 请求的 header 读取。缺失或非法一律 `webpkg-invalid`——
 /// 不猜、不回退，与 `export_id_header` 同一纪律。
 fn webpkg_header(
@@ -824,6 +1170,477 @@ fn webpkg_header(
         .and_then(|value| value.to_str().ok())
         .map(|value| value.to_string())
         .ok_or(webpkg_instance::WebpkgError::Invalid)
+}
+
+// Storage-only Hosted pending seam. These commands grant no network operation.
+#[tauri::command(async)]
+fn begin_arena_story_pending(
+    library: State<'_, LocalLibrary>,
+    manifest: arena_story::pending::PendingManifest,
+) -> Result<arena_story::BeginOutcome, arena_story::StoryError> {
+    library.stories().pending_begin(manifest)
+}
+#[tauri::command(async)]
+fn append_arena_story_pending_part(
+    request: tauri::ipc::Request,
+    library: State<'_, LocalLibrary>,
+) -> Result<arena_story::pending::PendingAppend, arena_story::StoryError> {
+    let header = |name| request.headers().get(name).and_then(|v| v.to_str().ok());
+    let token = arena_story::ipc::token(header(arena_story::ipc::TOKEN_HEADER))?;
+    let kind = arena_story::pending::PendingKind::parse(
+        header(arena_story::ipc::PART_HEADER).ok_or(arena_story::StoryError::Invalid)?,
+    )?;
+    let offset = arena_story::ipc::offset(header(arena_story::ipc::OFFSET_HEADER))?;
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
+        tauri::ipc::InvokeBody::Json(_) => return Err(arena_story::StoryError::Invalid),
+    };
+    library.stories().pending_append(token, kind, offset, bytes)
+}
+#[tauri::command(async)]
+fn query_arena_story_pending_upload(
+    library: State<'_, LocalLibrary>,
+    token: String,
+) -> Result<arena_story::pending::PendingUpload, arena_story::StoryError> {
+    library.stories().pending_upload(&token)
+}
+#[tauri::command(async)]
+fn seal_arena_story_pending(
+    library: State<'_, LocalLibrary>,
+    arena: State<'_, arena_hosted::ArenaState>,
+    token: String,
+) -> Result<arena_story::pending::PendingSnapshot, arena_story::StoryError> {
+    arena_hosted::seal_story_pending(&arena, library.stories(), &token)
+}
+#[tauri::command(async)]
+fn abort_arena_story_pending_upload(
+    library: State<'_, LocalLibrary>,
+    token: String,
+) -> Result<(), arena_story::StoryError> {
+    library.stories().pending_abort(&token)
+}
+#[tauri::command(async)]
+fn describe_arena_story_pending(
+    library: State<'_, LocalLibrary>,
+    product: arena_story::pending::Product,
+) -> Result<Option<arena_story::pending::PendingSnapshot>, arena_story::StoryError> {
+    library.stories().pending_describe(product)
+}
+#[tauri::command(async)]
+fn read_arena_story_pending_chunk(
+    library: State<'_, LocalLibrary>,
+    key: arena_story::pending::PendingKey,
+    kind: arena_story::pending::PendingKind,
+    offset: u64,
+    length: usize,
+) -> Result<tauri::ipc::Response, arena_story::StoryError> {
+    library
+        .stories()
+        .pending_read(&key, kind, offset, length)
+        .map(tauri::ipc::Response::new)
+}
+#[tauri::command(async)]
+fn prepare_arena_story_pending_save(
+    library: State<'_, LocalLibrary>,
+    key: arena_story::pending::PendingKey,
+    wire_digest: String,
+) -> Result<arena_story::pending::SavePreparation, arena_story::StoryError> {
+    library.stories().pending_prepare_save(&key, &wire_digest)
+}
+#[tauri::command(async)]
+fn save_arena_story_pending(
+    library: State<'_, LocalLibrary>,
+    key: arena_story::pending::PendingKey,
+    wire_digest: String,
+    attempt_id: String,
+) -> Result<arena_story::StoryReceipt, arena_story::StoryError> {
+    library
+        .stories()
+        .pending_save(&key, &wire_digest, &attempt_id)
+}
+
+// Explicit local-only cleanup. Identity is checked against the durable row;
+// renderer cannot select a credential reference or request global sign-out.
+#[tauri::command(async)]
+fn abandon_arena_story_pending(
+    library: State<'_, LocalLibrary>,
+    arena: State<'_, arena_hosted::ArenaState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: arena_story::pending::AbandonRequest,
+) -> Result<arena_story::pending::AbandonOutcome, arena_story::StoryError> {
+    arena_hosted::abandon_story_pending(
+        &arena,
+        library.stories(),
+        secrets.inner().as_ref(),
+        request,
+    )
+}
+#[tauri::command(async)]
+fn begin_arena_story_pending_export(
+    app: tauri::AppHandle,
+    library: State<'_, LocalLibrary>,
+    source: arena_story::markdown_export::StoryPendingExportSource,
+) -> Result<arena_story::markdown_export::StoryPendingExportBegin, arena_story::StoryError> {
+    let begun = library
+        .stories()
+        .begin_pending_export(source, std::time::Instant::now())?;
+    let token = begun.token.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let remaining = app
+                .state::<LocalLibrary>()
+                .stories()
+                .expire_markdown_export(&token, std::time::Instant::now());
+            match remaining {
+                Ok(Some(delay)) => tokio::time::sleep(delay).await,
+                _ => break,
+            }
+        }
+    });
+    Ok(begun)
+}
+#[tauri::command(async)]
+fn advance_arena_story_pending_export(
+    library: State<'_, LocalLibrary>,
+    token: String,
+    offset: u64,
+) -> Result<arena_story::markdown_export::StoryMarkdownExportAppend, arena_story::StoryError> {
+    arena_story::ipc::token(Some(&token))?;
+    library
+        .stories()
+        .advance_pending_export(&token, offset, std::time::Instant::now())
+}
+#[tauri::command(async)]
+fn end_arena_story_pending_export(
+    library: State<'_, LocalLibrary>,
+    token: String,
+) -> Result<arena_story::markdown_export::StoryPendingExportEnd, arena_story::StoryError> {
+    arena_story::ipc::token(Some(&token))?;
+    library
+        .stories()
+        .end_pending_export(&token, std::time::Instant::now())
+}
+#[tauri::command(async)]
+fn abort_arena_story_pending_export(
+    library: State<'_, LocalLibrary>,
+    token: String,
+) -> Result<(), arena_story::StoryError> {
+    arena_story::ipc::token(Some(&token))?;
+    library.stories().abort_pending_export(&token)
+}
+
+// Tea commands admit only closed operations on the same local SQLite library.
+#[tauri::command(async)]
+fn read_magic_tea_party(
+    library: State<'_, LocalLibrary>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, magic_tea_party::TeaError> {
+    library.tea().read(request)
+}
+#[tauri::command(async)]
+fn mutate_magic_tea_party(
+    library: State<'_, LocalLibrary>,
+    request: serde_json::Value,
+) -> Result<serde_json::Value, magic_tea_party::TeaError> {
+    library.tea().mutate(request)
+}
+
+// Dedicated story commands. All disk/connection waits run off the UI thread. The
+// app manifest grants these exact operations only to the main-ui webview.
+#[tauri::command(async)]
+fn begin_arena_story_commit<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    library: State<'_, LocalLibrary>,
+    manifest: arena_story::CommitManifest,
+) -> Result<arena_story::BeginOutcome, arena_story::StoryError> {
+    let begun = library
+        .stories()
+        .begin(manifest, std::time::Instant::now())?;
+    expire_arena_story_stage(app, begun.token.clone());
+    Ok(begun)
+}
+
+fn expire_arena_story_stage<R: tauri::Runtime>(app: tauri::AppHandle<R>, token: String) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(arena_story::STAGE_LIFETIME).await;
+        // Exact random token: a late timer cannot remove a newer operation.
+        let _ = app.state::<LocalLibrary>().stories().abort(&token);
+    });
+}
+
+#[tauri::command(async)]
+fn begin_arena_story_branch_commit<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    library: State<'_, LocalLibrary>,
+    manifest: arena_story::branch::BranchManifest,
+) -> Result<arena_story::BeginOutcome, arena_story::StoryError> {
+    let begun = library
+        .stories()
+        .begin_branch(manifest, std::time::Instant::now())?;
+    expire_arena_story_stage(app, begun.token.clone());
+    Ok(begun)
+}
+#[tauri::command(async)]
+fn begin_arena_story_tail_rewrite_commit<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    library: State<'_, LocalLibrary>,
+    manifest_json: String,
+) -> Result<arena_story::BeginOutcome, arena_story::StoryError> {
+    // Decode the original bounded text, before a JSON object can erase duplicate
+    // fields or raw byte-length evidence. v1/v2 retain their existing carriers.
+    let manifest = arena_story::branch::tail_rewrite::TailRewriteManifest::decode(&manifest_json)?;
+    let begun = library
+        .stories()
+        .begin_tail_rewrite(manifest, std::time::Instant::now())?;
+    expire_arena_story_stage(app, begun.token.clone());
+    Ok(begun)
+}
+#[tauri::command(async)]
+fn append_arena_story_part(
+    request: tauri::ipc::Request,
+    library: State<'_, LocalLibrary>,
+) -> Result<arena_story::AppendOutcome, arena_story::StoryError> {
+    let token = arena_story::ipc::token(
+        request
+            .headers()
+            .get(arena_story::ipc::TOKEN_HEADER)
+            .and_then(|value| value.to_str().ok()),
+    )?;
+    let kind = arena_story::ipc::part(
+        request
+            .headers()
+            .get(arena_story::ipc::PART_HEADER)
+            .and_then(|value| value.to_str().ok()),
+    )?;
+    let offset = arena_story::ipc::offset(
+        request
+            .headers()
+            .get(arena_story::ipc::OFFSET_HEADER)
+            .and_then(|value| value.to_str().ok()),
+    )?;
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
+        tauri::ipc::InvokeBody::Json(_) => return Err(arena_story::StoryError::Invalid),
+    };
+    library
+        .stories()
+        .append(token, kind, offset, bytes, std::time::Instant::now())
+}
+#[tauri::command(async)]
+fn end_arena_story_commit(
+    library: State<'_, LocalLibrary>,
+    token: String,
+) -> Result<arena_story::StoryReceipt, arena_story::StoryError> {
+    arena_story::ipc::token(Some(&token))?;
+    library.stories().end(&token, std::time::Instant::now())
+}
+#[tauri::command(async)]
+fn end_arena_story_branch_commit(
+    library: State<'_, LocalLibrary>,
+    token: String,
+) -> Result<arena_story::branch::receipt::BranchReceipt, arena_story::StoryError> {
+    arena_story::ipc::token(Some(&token))?;
+    library
+        .stories()
+        .end_branch(&token, std::time::Instant::now())
+}
+#[tauri::command(async)]
+fn end_arena_story_tail_rewrite_commit(
+    library: State<'_, LocalLibrary>,
+    token: String,
+) -> Result<String, arena_story::StoryError> {
+    arena_story::ipc::token(Some(&token))?;
+    library
+        .stories()
+        .end_tail_rewrite(&token, std::time::Instant::now())?
+        .encode()
+}
+#[tauri::command(async)]
+fn abort_arena_story_commit(
+    library: State<'_, LocalLibrary>,
+    token: String,
+) -> Result<(), arena_story::StoryError> {
+    arena_story::ipc::token(Some(&token))?;
+    library.stories().abort(&token)
+}
+#[tauri::command(async)]
+fn query_arena_story_receipt(
+    library: State<'_, LocalLibrary>,
+    session_id: String,
+    operation_id: String,
+) -> Result<Option<arena_story::StoryReceipt>, arena_story::StoryError> {
+    library.stories().receipt(&session_id, &operation_id)
+}
+#[tauri::command(async)]
+fn query_arena_story_branch_receipt(
+    library: State<'_, LocalLibrary>,
+    session_id: String,
+    operation_id: String,
+    request_digest: String,
+) -> Result<Option<arena_story::branch::receipt::BranchReceipt>, arena_story::StoryError> {
+    library
+        .stories()
+        .branch_receipt(&session_id, &operation_id, &request_digest)
+}
+#[tauri::command(async)]
+fn resolve_arena_story_branch_anchor(
+    library: State<'_, LocalLibrary>,
+    request: arena_story::read::BranchAnchorRequest,
+) -> Result<arena_story::read::BranchAnchorDescriptors, arena_story::StoryError> {
+    library.stories().resolve_branch_anchor(&request)
+}
+#[tauri::command(async)]
+fn query_arena_story_tail_rewrite_receipt(
+    library: State<'_, LocalLibrary>,
+    session_id: String,
+    operation_id: String,
+    request_digest: String,
+) -> Result<Option<String>, arena_story::StoryError> {
+    library
+        .stories()
+        .tail_rewrite_receipt(&session_id, &operation_id, &request_digest)?
+        .map(|receipt| receipt.encode())
+        .transpose()
+}
+#[tauri::command(async)]
+fn resolve_arena_story_tail_rewrite_source(
+    library: State<'_, LocalLibrary>,
+    request: arena_story::branch::tail_rewrite::TailRewriteSourceRequest,
+) -> Result<arena_story::branch::tail_rewrite::TailRewriteSourceDescriptors, arena_story::StoryError>
+{
+    library.stories().resolve_tail_rewrite_source(&request)
+}
+#[tauri::command(async)]
+fn delete_arena_story_session(
+    library: State<'_, LocalLibrary>,
+    target: arena_story::delete::SessionDeleteTarget,
+) -> Result<arena_story::delete::SessionDeleteOutcome, arena_story::StoryError> {
+    library
+        .stories()
+        .delete_session(&target, std::time::Instant::now())
+}
+#[tauri::command(async)]
+fn list_arena_story_sessions(
+    library: State<'_, LocalLibrary>,
+    cursor: Option<arena_story::read::SessionCursor>,
+    limit: Option<u32>,
+) -> Result<arena_story::read::SessionPage, arena_story::StoryError> {
+    library.stories().list_sessions(cursor, limit)
+}
+#[tauri::command(async)]
+fn list_arena_story_chapters(
+    library: State<'_, LocalLibrary>,
+    session_id: String,
+    revision: u64,
+    cursor: Option<arena_story::read::ChapterCursor>,
+    limit: Option<u32>,
+) -> Result<arena_story::read::ChapterPage, arena_story::StoryError> {
+    library
+        .stories()
+        .list_chapters(&session_id, revision, cursor, limit)
+}
+#[tauri::command(async)]
+fn describe_arena_story_record(
+    library: State<'_, LocalLibrary>,
+    session_id: String,
+    revision: u64,
+    kind: arena_story::read::RecordKind,
+    record_id: String,
+) -> Result<arena_story::read::RecordDescriptor, arena_story::StoryError> {
+    library
+        .stories()
+        .describe_record(&session_id, revision, kind, &record_id)
+}
+#[tauri::command(async)]
+fn read_arena_story_record_chunk(
+    library: State<'_, LocalLibrary>,
+    descriptor: arena_story::read::RecordDescriptor,
+    offset: u64,
+    length: usize,
+) -> Result<tauri::ipc::Response, arena_story::StoryError> {
+    library
+        .stories()
+        .read_record_chunk(&descriptor, offset, length)
+        .map(tauri::ipc::Response::new)
+}
+#[tauri::command(async)]
+fn read_arena_story_continue_state(
+    library: State<'_, LocalLibrary>,
+    session_id: String,
+    revision: u64,
+    expected_head: String,
+) -> Result<arena_story::read::ContinueDescriptors, arena_story::StoryError> {
+    library
+        .stories()
+        .continue_descriptors(&session_id, revision, &expected_head)
+}
+#[tauri::command(async)]
+fn begin_arena_story_markdown_export(
+    app: tauri::AppHandle,
+    library: State<'_, LocalLibrary>,
+    manifest: arena_story::markdown_export::StoryMarkdownExportManifest,
+) -> Result<arena_story::markdown_export::StoryMarkdownExportBegin, arena_story::StoryError> {
+    let begun = library
+        .stories()
+        .begin_markdown_export(manifest, std::time::Instant::now())?;
+    let token = begun.token.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let remaining = app
+                .state::<LocalLibrary>()
+                .stories()
+                .expire_markdown_export(&token, std::time::Instant::now());
+            match remaining {
+                Ok(Some(delay)) => tokio::time::sleep(delay).await,
+                _ => break,
+            }
+        }
+    });
+    Ok(begun)
+}
+#[tauri::command(async)]
+fn append_arena_story_markdown_export(
+    request: tauri::ipc::Request,
+    library: State<'_, LocalLibrary>,
+) -> Result<arena_story::markdown_export::StoryMarkdownExportAppend, arena_story::StoryError> {
+    let token = arena_story::ipc::token(
+        request
+            .headers()
+            .get(arena_story::ipc::TOKEN_HEADER)
+            .and_then(|value| value.to_str().ok()),
+    )?;
+    let offset = arena_story::ipc::offset(
+        request
+            .headers()
+            .get(arena_story::ipc::OFFSET_HEADER)
+            .and_then(|value| value.to_str().ok()),
+    )?;
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes,
+        tauri::ipc::InvokeBody::Json(_) => return Err(arena_story::StoryError::Invalid),
+    };
+    library
+        .stories()
+        .append_markdown_export(token, offset, bytes, std::time::Instant::now())
+}
+#[tauri::command(async)]
+fn end_arena_story_markdown_export(
+    library: State<'_, LocalLibrary>,
+    token: String,
+    expected_digest: String,
+) -> Result<arena_story::markdown_export::StoryMarkdownExportEnd, arena_story::StoryError> {
+    arena_story::ipc::token(Some(&token))?;
+    library
+        .stories()
+        .end_markdown_export(&token, &expected_digest, std::time::Instant::now())
+}
+#[tauri::command(async)]
+fn abort_arena_story_markdown_export(
+    library: State<'_, LocalLibrary>,
+    token: String,
+) -> Result<(), arena_story::StoryError> {
+    arena_story::ipc::token(Some(&token))?;
+    library.stories().abort_markdown_export(&token)
 }
 
 /// 开启一次导出归档。
@@ -967,6 +1784,84 @@ fn cloud_login_cancel(cloud: State<'_, cloud::CloudState>, flow_id: String) -> b
     cloud::cloud_login_cancel(&cloud, &flow_id)
 }
 
+/// 本机凭据存储的账号摘要（未经服务端确认）：cached-first 启动身份。
+/// 零网络——`None` 即本机没有已保存账号。
+#[tauri::command]
+fn cloud_cached_account(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+) -> Result<Option<cloud::CloudCachedAccount>, cloud::CloudError> {
+    cloud::cloud_cached_account(&cloud, secrets.inner().as_ref())
+}
+
+/// 固定服务器战报历史只读通道，不接受任意 URL、HTTP 方法或凭据。
+#[tauri::command]
+async fn cloud_battle_reports_read(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: cloud::battle_reports::BattleReportRequest,
+) -> Result<cloud::battle_reports::BattleReportResponse, cloud::CloudError> {
+    cloud::battle_reports::read_battle_reports(&cloud, secrets.inner().as_ref(), request).await
+}
+
+/// 严格排位只读预检：固定 Next 路由、封闭字段与账号世代围栏。
+#[tauri::command]
+async fn cloud_arena_strict_preflight(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: cloud::strict_preflight::StrictPreflightRequest,
+) -> Result<cloud::strict_preflight::StrictPreflightResponse, cloud::CloudError> {
+    cloud::strict_preflight::read_strict_preflight(&cloud, secrets.inner().as_ref(), request).await
+}
+
+/// 匿名排行榜只读通道：固定公开路由，无凭据或账号存储依赖。
+#[tauri::command]
+async fn cloud_public_ranking_read(
+    cloud: State<'_, cloud::CloudState>,
+    request: cloud::public_ranking::PublicRankingRequest,
+) -> Result<cloud::public_ranking::PublicRankingResponse, cloud::CloudError> {
+    cloud::public_ranking::read_public_ranking(&cloud, request).await
+}
+
+/// 当前会话账号的资料投影（`/api/me/profile` 固定路由）：顶栏头像与资料
+/// 刷新共用。native 注入会话 cookie，renderer 拿不到 URL 或凭据。
+#[tauri::command]
+async fn cloud_me_profile(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+) -> Result<cloud::CloudMeProfile, cloud::CloudError> {
+    cloud::cloud_me_profile(&cloud, secrets.inner().as_ref()).await
+}
+
+/// 显式保存当前账号个性签名：固定路由、会话匹配、有界业务字段。
+#[tauri::command]
+async fn cloud_save_me_profile_signature(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: cloud::CloudSaveSignatureRequest,
+) -> Result<cloud::CloudSaveSignatureResult, cloud::CloudError> {
+    cloud::cloud_save_me_profile_signature(&cloud, secrets.inner().as_ref(), request).await
+}
+
+/// 显式上传/清除当前账号头像：只允许压缩后的图片字段与期望账号。
+#[tauri::command]
+async fn cloud_save_me_profile_avatar(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: cloud::CloudSaveAvatarRequest,
+) -> Result<cloud::CloudAvatarResult, cloud::CloudError> {
+    cloud::cloud_save_me_profile_avatar(&cloud, secrets.inner().as_ref(), request).await
+}
+
+#[tauri::command]
+async fn cloud_clear_me_profile_avatar(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: cloud::CloudClearAvatarRequest,
+) -> Result<cloud::CloudAvatarResult, cloud::CloudError> {
+    cloud::cloud_clear_me_profile_avatar(&cloud, secrets.inner().as_ref(), request).await
+}
+
 /// 查询账号会话状态：signed-out / active / expired / unreachable。
 /// `expired` 表示服务端明确拒绝会话（本地凭据随之清除）；`unreachable` 只是
 /// 服务暂时联系不上，凭据保留。
@@ -978,7 +1873,7 @@ async fn cloud_auth_status(
     cloud::cloud_auth_status(&cloud, secrets.inner().as_ref()).await
 }
 
-/// 登出：本地凭据无条件删除；`revoked` 反映服务端会话是否同步作废。
+/// 登出：仅清理本次退出捕获且仍当前的本地凭据；`revoked` 反映服务端会话是否同步作废。
 #[tauri::command]
 async fn cloud_sign_out(
     cloud: State<'_, cloud::CloudState>,
@@ -994,7 +1889,7 @@ async fn cloud_online_status(
     cloud: State<'_, cloud::CloudState>,
     secrets: State<'_, SharedSecretStore>,
 ) -> Result<cloud::CloudOnlineStatus, cloud::CloudError> {
-    cloud::cloud_online_status(&cloud, secrets.inner().as_ref()).await
+    Ok(cloud::cloud_online_status(&cloud, secrets.inner().as_ref()).await)
 }
 
 /// hosted 生成流：固定 origin + 路由白名单的项目生成通路，当前只开放系统默认
@@ -1021,10 +1916,326 @@ async fn stream_hosted_ai(
     .await
 }
 
+/// Native owns Room credentials, fixed HTTP/WSS and bounded delivery.
+#[tauri::command]
+async fn arena_room_attach(
+    webview: tauri::Webview,
+    request: serde_json::Value,
+    on_event: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<tauri::ipc::Response, arena_room_protocol::RoomError> {
+    arena_room_tauri::attach(webview, request, on_event).await
+}
+
+#[tauri::command]
+async fn arena_room_request(
+    webview: tauri::Webview,
+    request: serde_json::Value,
+) -> Result<tauri::ipc::Response, arena_room_protocol::RoomError> {
+    arena_room_tauri::request(webview, request)
+}
+
+#[tauri::command]
+async fn arena_room_subscribe(
+    webview: tauri::Webview,
+    request: serde_json::Value,
+) -> Result<tauri::ipc::Response, arena_room_protocol::RoomError> {
+    arena_room_tauri::subscribe(webview, request)
+}
+
+#[tauri::command]
+fn arena_room_detach(
+    webview: tauri::Webview,
+    request: serde_json::Value,
+) -> Result<tauri::ipc::Response, arena_room_protocol::RoomError> {
+    arena_room_tauri::detach(webview, request)
+}
+
+/// Arena fixed-primary, actor-fenced streaming. Package windows have no permission.
+#[tauri::command]
+async fn arena_hosted_stream(
+    arena: State<'_, arena_hosted::ArenaState>,
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: arena_hosted::ArenaRequest,
+    on_event: tauri::ipc::Channel<arena_hosted::ChannelEvent>,
+) -> Result<ipc_stream::StreamCompletionReceipt, arena_hosted::ArenaError> {
+    let request_id = request.request_id().to_string();
+    let on_event = ipc_stream::CountingEventSink::new(on_event);
+    arena_hosted::stream(&arena, &cloud, secrets.inner().as_ref(), request, &on_event).await?;
+    Ok(on_event.receipt(request_id))
+}
+
+#[tauri::command]
+async fn arena_hosted_control(
+    arena: State<'_, arena_hosted::ArenaState>,
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: arena_hosted::ArenaRequest,
+) -> Result<arena_hosted::ControlResponse, arena_hosted::ArenaError> {
+    arena_hosted::control(&arena, &cloud, secrets.inner().as_ref(), request).await
+}
+
+#[tauri::command]
+fn arena_hosted_detach(
+    arena: State<'_, arena_hosted::ArenaState>,
+    request: arena_hosted::DetachRequest,
+) -> Result<bool, arena_hosted::ArenaError> {
+    arena_hosted::detach(&arena, request)
+}
+
+/// Only the fixed product's public recovery identity; no secret disclosure or mutation.
+#[tauri::command]
+fn arena_hosted_recovery_hint(
+    arena: State<'_, arena_hosted::ArenaState>,
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: arena_hosted::RecoveryHintRequest,
+) -> arena_hosted::RecoveryHint {
+    arena_hosted::recovery_hint(&arena, &cloud, secrets.inner().as_ref(), request)
+}
+
+/// hosted 非流式 JSON 生成：与 `stream_hosted_ai` 同一套窄边界的请求/响应形态
+/// （D5.1a，`/details` 双执行的服务器非流式通路）。native 返回「HTTP 状态 +
+/// JSON 正文」透传；`{data, aiMeta}` 解包与错误诊断在 renderer 适配层完成。
+/// 取消复用 `cancel_hosted_ai`（同一 RequestRegistry）。
+#[tauri::command]
+async fn hosted_ai_request(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    registry: State<'_, ai::RequestRegistry>,
+    request: cloud::CloudHostedGenerateRequest,
+) -> Result<cloud::CloudHostedJsonResponse, cloud::CloudError> {
+    cloud::hosted_ai_request(&cloud, secrets.inner().as_ref(), &registry, request).await
+}
+
 /// 取消一次在途 hosted 生成。
 #[tauri::command]
 fn cancel_hosted_ai(registry: State<'_, ai::RequestRegistry>, request_id: String) -> bool {
     registry.cancel(&request_id)
+}
+
+/// 数据卡库云端请求：固定路由表驱动的窄通道（D5.0e，`DESK-ONLINE-010`）。
+/// renderer 只能给 `routeId` + `query` + `body`；method/path/cookie 由 native
+/// 路由表注入，`deny_unknown_fields` 拒绝凭据与 URL 字段。无会话访问
+/// Required 路由直接 `not-authenticated`，不产生网络请求。
+///
+/// `cache` 是 K1 公开持久缓存：只有 `public-data-cards.query` 的响应会被
+/// 观察（白名单投影 + 并发守卫）；缓存失败只体现为响应上的
+/// `cache.outcome`，不改变在线业务语义。
+#[tauri::command]
+async fn cloud_card_library_request(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    cache: State<'_, public_cache::PublicReadCache>,
+    request: cloud::CloudRouteRequest,
+) -> Result<cloud::CloudRouteResponse, cloud::CloudError> {
+    cloud::cloud_card_library_request(&cloud, secrets.inner().as_ref(), &cache, request).await
+}
+
+/// 消息中心云端请求：与卡库同一套固定路由窄边界（D5.1d-1）。`summary`/
+/// `read`/`read-all` 是 Required 路由——无本地凭据不产生请求；`list`
+/// 匿名可读全站消息。业务响应经 renderer 适配层按消息 DTO schema 校验。
+#[tauri::command]
+async fn cloud_messages_request(
+    cloud: State<'_, cloud::CloudState>,
+    secrets: State<'_, SharedSecretStore>,
+    request: cloud::CloudRouteRequest,
+) -> Result<cloud::CloudRouteResponse, cloud::CloudError> {
+    cloud::cloud_messages_request(&cloud, secrets.inner().as_ref(), request).await
+}
+
+/// 受控外链打开（DESK-PARITY-003 / DESK-ONLINE-014）。只接受 http/https、
+/// 不带凭据的合法 URL；scheme 之外的任何「链接形态」都不是这个命令能表达的。
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), external_link::ExternalLinkError> {
+    let validated = external_link::validate_external_url(&url)?;
+    external_link::open_validated_url(&validated)
+}
+
+/// 账号敏感流程在系统浏览器继续；不传递 Desktop 会话，也不启动登录或回跳。
+#[tauri::command]
+fn open_cloud_account_page(
+    cloud: State<'_, cloud::CloudState>,
+    request: external_link::OpenCloudAccountPageRequest,
+) -> Result<(), external_link::ExternalLinkError> {
+    let url = external_link::cloud_account_page_url(cloud.origin(), request.page)?;
+    external_link::open_validated_url(&url)
+}
+
+/// 固定消息流程在当前项目的系统浏览器页面继续，不传 Desktop 凭据。
+#[tauri::command]
+fn open_cloud_message_page(
+    cloud: State<'_, cloud::CloudState>,
+    request: external_link::OpenCloudMessagePageRequest,
+) -> Result<(), external_link::ExternalLinkError> {
+    let url = external_link::cloud_message_page_url(cloud.origin(), &request)?;
+    external_link::open_validated_url(&url)
+}
+
+/// 公告快照：上次成功刷新的落盘结果；没有或损坏返回 `None`，
+/// renderer 据此回退内置快照。
+#[tauri::command]
+fn announcements_get_cached(app: tauri::AppHandle) -> Option<announcements::AnnouncementsSnapshot> {
+    announcements::get_cached(&app)
+}
+
+/// 公告受控刷新：固定 origin + 条件请求；成功才原子替换本地快照。
+#[tauri::command]
+async fn announcements_refresh(
+    app: tauri::AppHandle,
+    state: State<'_, announcements::AnnouncementsState>,
+) -> Result<announcements::AnnouncementsRefreshResult, announcements::AnnouncementsError> {
+    announcements::refresh(&app, &state).await
+}
+
+/// 人工配置读（DESK-SET-004/005）：固定 `config.json` 的有界读取 +
+/// 内容级 revision；字段域语义由 renderer 的 contracts/desktop-config 判定。
+///
+/// `async fn` + `spawn_blocking`：读含整文件流式 SHA-256（含超大文件的
+/// 扫描），同步 command 会把这段时间算在主线程上。
+#[tauri::command]
+async fn desktop_config_read(
+    app: tauri::AppHandle,
+) -> Result<config::ConfigReadResult, config::ConfigError> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(config::ConfigError::storage_dir_resolution_failure)?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<config::ConfigState>();
+        config::read_config(&dir, &state)
+    })
+    .await
+    .map_err(|_| {
+        config::ConfigError::new(config::ConfigErrorCode::InternalError, "配置读取任务失败")
+    })?
+}
+
+/// 人工配置写：携带读取时的内容 revision，native 串行复核后原子替换；
+/// 外部改动返回 `config-conflict`，不静默覆盖（DESK-SET-005）。
+/// `async fn` + `spawn_blocking`：写含 sync/rename 等磁盘操作，移出主线程。
+#[tauri::command]
+async fn desktop_config_write(
+    app: tauri::AppHandle,
+    request: config::ConfigWriteRequest,
+) -> Result<config::ConfigWriteResult, config::ConfigError> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(config::ConfigError::storage_dir_resolution_failure)?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = handle.state::<config::ConfigState>();
+        config::write_config(&dir, &state, request)
+    })
+    .await
+    .map_err(|_| {
+        config::ConfigError::new(config::ConfigErrorCode::InternalError, "配置写入任务失败")
+    })?
+}
+
+/* ── D5.1-K1/K2 公开资料持久只读缓存 ─────────────────────────────────────
+ *
+ * `public-read-cache.sqlite` 是与正式本地库物理隔离的派生缓存：renderer
+ * 能推送策略、查统计、清库，并经 `public_read_cache_query` /
+ * `public_read_cache_card` 读取抓取时的受控投影（K2 开放）。scope 一律
+ * 由 native 从当前云 origin 推导，renderer 不提供；读取不接收任意
+ * SQL/路径/排序表达式。所有命令一律 `spawn_blocking`：缓存 I/O 不得落
+ * 在 WebView 主线程上。
+ */
+
+/// 推送公开缓存策略。renderer 已把 config.json 的归一结果折叠成
+/// `{captureEnabled, maxBytes, whenFull}`——native 不再做域判定，只做
+/// `deny_unknown_fields` + 预算合法性复核。
+#[tauri::command]
+async fn public_read_cache_apply_policy(
+    app: tauri::AppHandle,
+    policy: public_cache::PublicCachePolicyDto,
+) -> Result<(), public_cache::PublicCacheError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<public_cache::PublicReadCache>()
+            .apply_policy(policy)
+    })
+    .await
+    .map_err(|_| public_cache::PublicCacheError::internal("缓存策略应用任务失败"))?
+}
+
+/// 公开缓存统计：用量、条目计数与真实状态（empty/ready/unavailable/
+/// unsupported-schema）。如实报告——缓存损坏只表现为状态，不伪装为空库。
+#[tauri::command]
+async fn public_read_cache_stats(
+    app: tauri::AppHandle,
+) -> Result<public_cache::PublicCacheStats, public_cache::PublicCacheError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<public_cache::PublicReadCache>().stats()
+    })
+    .await
+    .map_err(|_| public_cache::PublicCacheError::internal("缓存统计任务失败"))?
+}
+
+/// 清空公开缓存。推进 `write_epoch`：在途响应一律按 stale 丢弃，不会在
+/// 清理后回填。幂等——空库返回 `{removedEntries: 0, freedBytes: 0}`。
+#[tauri::command]
+async fn public_read_cache_clear(
+    app: tauri::AppHandle,
+) -> Result<public_cache::PublicCacheClearResult, public_cache::PublicCacheError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<public_cache::PublicReadCache>().clear()
+    })
+    .await
+    .map_err(|_| public_cache::PublicCacheError::internal("缓存清理任务失败"))?
+}
+
+/// 在本机已捕获集合上做离线搜索/筛选/排序/分页（`DESK-CACHE-004`）。
+/// 参数面与公开 summary 查询对齐但作用域是本机缓存：`total`/`bodyCount`
+/// 是匹配缓存数，不是线上范围。非 ready 的缓存状态如实回显。
+#[tauri::command]
+async fn public_read_cache_query(
+    app: tauri::AppHandle,
+    request: public_cache::PublicCacheQueryDto,
+) -> Result<public_cache::PublicCacheQueryResult, public_cache::PublicCacheError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let scope = app.state::<cloud::CloudState>().origin().to_string();
+        app.state::<public_cache::PublicReadCache>()
+            .query(&scope, &request)
+    })
+    .await
+    .map_err(|_| public_cache::PublicCacheError::internal("缓存查询任务失败"))?
+}
+
+/// 按 card_id 取缓存完整正文。只有 `availability='full'` 时 `entry.card`
+/// 才携带抓取时的公开完整投影；`summary-only`/`absent`/`withdrawn` 都
+/// 如实回显而不是伪装成「卡不存在」。
+#[tauri::command]
+async fn public_read_cache_card(
+    app: tauri::AppHandle,
+    request: public_cache::PublicCacheCardRequestDto,
+) -> Result<public_cache::PublicCacheCardResult, public_cache::PublicCacheError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let scope = app.state::<cloud::CloudState>().origin().to_string();
+        app.state::<public_cache::PublicReadCache>()
+            .card(&scope, &request)
+    })
+    .await
+    .map_err(|_| public_cache::PublicCacheError::internal("缓存单卡读取任务失败"))?
+}
+
+/// 打开固定的配置目录（设置页「显示路径」的配套入口）；不开放任意路径。
+#[tauri::command]
+async fn desktop_config_open_directory(app: tauri::AppHandle) -> Result<(), config::ConfigError> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(config::ConfigError::storage_dir_resolution_failure)?;
+    tauri::async_runtime::spawn_blocking(move || config::open_directory(&dir))
+        .await
+        .map_err(|_| {
+            config::ConfigError::new(
+                config::ConfigErrorCode::InternalError,
+                "打开配置目录任务失败",
+            )
+        })?
 }
 
 /// 仅在 native 已写恢复 intent 后允许退出，不向 renderer 开放通用进程控制。
@@ -1044,9 +2255,42 @@ fn exit_after_local_restore(app: tauri::AppHandle) -> Result<(), restore::Restor
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 启动时间观测（D5.2）：`MAHOSHOJO_BOOT_TIMING=1` 时把 setup 各阶段打到
+    // stderr（`mahoshojo-boot <阶段> +<ms>`），与 renderer 侧
+    // `performance.mark`（src/platform/boot-timing.ts）拼出完整启动时间线。
+    // 纯观测——不设 env 时零成本，绝不改变任何初始化顺序或语义。
+    let boot_clock = std::time::Instant::now();
+    let boot_timing = std::env::var_os("MAHOSHOJO_BOOT_TIMING").is_some();
+    let boot_mark = move |label: &str| {
+        if boot_timing {
+            eprintln!(
+                "mahoshojo-boot {label} +{}ms",
+                boot_clock.elapsed().as_millis()
+            );
+        }
+    };
+    boot_mark("process-start");
+
+    let secrets = default_secret_store();
+    let rooms = match arena_room::RoomState::new(secrets.clone()) {
+        Ok(rooms) => std::sync::Arc::new(rooms),
+        Err(_) => {
+            eprintln!("mahoshojo: 无法初始化多人房间通路");
+            return;
+        }
+    };
     tauri::Builder::default()
-        .manage(default_secret_store())
+        // Official updater is Native-only; none of its plugin commands are granted.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdateState::default())
+        .manage(rooms)
+        .append_invoke_initialization_script(arena_room_tauri::DOCUMENT_SCRIPT)
+        .on_page_load(|webview, payload| arena_room_tauri::page_load(webview, payload.event()))
+        .manage(secrets)
         .manage(ai::RequestRegistry::default())
+        .manage(local_ai_discovery::DiscoveryRegistry::default())
+        .manage(local_ai_launch::LaunchRegistry::default())
+        .manage(config::ConfigState::default())
         .manage(PendingRestore::default())
         .manage(webpkg_instance::WebPackageInstances::default())
         // D4b / DESK-013：受限 Web Package 的只读资源空间。resolver 按"请求方
@@ -1067,7 +2311,8 @@ pub fn run() {
                 &request,
             )
         })
-        .setup(|app| {
+        .setup(move |app| {
+            boot_mark("setup-begin");
             // 应用数据目录只能在 Builder 内部解析，因此本地库在 setup 阶段打开。
             // 路径完全由 native 侧产生：renderer 既不能指定目录，也不能指定文件名或 SQL。
             let data_root = app.path().app_data_dir().map_err(|error| {
@@ -1086,6 +2331,7 @@ pub fn run() {
                     rejection.message()
                 )
             })?;
+            boot_mark("instance-lock-acquired");
 
             restore::recover_pending(&data_root).map_err(|error| {
                 format!(
@@ -1093,8 +2339,10 @@ pub fn run() {
                     error.code(), error.message()
                 )
             })?;
+            boot_mark("recovery-done");
             let library = LocalLibrary::open(&data_root)
                 .map_err(|error| format!("cannot open the local store: {}", error.message()))?;
+            boot_mark("local-library-opened");
 
             let archive_export =
                 export::ArchiveExport::open(export::ExportPaths::under(&data_root)).map_err(
@@ -1102,6 +2350,7 @@ pub fn run() {
                         format!("cannot prepare the export directory: {error}")
                     },
                 )?;
+            boot_mark("archive-export-opened");
             // 清理上一次进程留下的未完成 temp。顺序在 `InstanceGuard` 之后，与"先抢锁再动磁盘"
             // 一致。
             //
@@ -1125,14 +2374,32 @@ pub fn run() {
                 cloud::CloudState::new()
                     .map_err(|error| format!("cannot initialize the cloud client: {}", error.message))?,
             );
+            app.manage(
+                announcements::AnnouncementsState::new()
+                    .map_err(|error| format!("cannot initialize the announcements client: {}", error.message))?,
+            );
+
+            // D5.1-K1：公开持久缓存与正式本地库共用同一数据目录，但独立
+            // SQLite 文件、独立连接、独立 schema 版本——损坏/未知版本只让
+            // 缓存停用，绝不拖垮启动。惰性打开：首个公开读取才建文件。
+            let arena = arena_hosted::ArenaState::new(library.shared_stories())
+                .map_err(|error| std::io::Error::other(error.message))?;
+            app.manage(arena);
+            app.manage(public_cache::PublicReadCache::at(&data_root));
+            app.manage(siwc::State::new(&data_root));
 
             app.manage(instance);
             app.manage(library);
             app.manage(archive_export);
+            boot_mark("setup-done");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             desktop_runtime_info,
+            set_main_window_zoom,
+            check_desktop_update,
+            install_desktop_update,
+            cancel_desktop_update,
             set_provider_secret,
             has_provider_secret,
             delete_provider_secret,
@@ -1141,7 +2408,20 @@ pub fn run() {
             get_provider_profile,
             delete_provider_profile,
             validate_provider_execution_profile,
+            discover_local_ai,
+            cancel_local_ai_discovery,
+            prepare_local_ai_launch,
+            start_local_ai,
+            get_local_ai_launch_status,
+            cancel_local_ai_launch,
+            stop_local_ai,
             stream_direct_ai,
+            stream_target_ai,
+            chatgpt_plan_status,
+            chatgpt_plan_connect,
+            chatgpt_plan_cancel_connect,
+            chatgpt_plan_models,
+            chatgpt_plan_disconnect,
             cancel_direct_ai,
             save_local_card,
             get_local_card,
@@ -1149,6 +2429,13 @@ pub fn run() {
             delete_local_card,
             restore_local_card,
             purge_local_card,
+            save_local_image_asset,
+            list_local_image_assets,
+            read_local_image_asset,
+            delete_local_image_asset,
+            restore_local_image_asset,
+            purge_local_image_asset,
+            export_local_image_asset,
             save_web_package,
             get_web_package,
             list_web_packages,
@@ -1159,6 +2446,46 @@ pub fn run() {
             begin_web_package_instance,
             append_web_package_resource,
             open_web_package_instance,
+            control_web_package_instance,
+            begin_arena_story_pending,
+            append_arena_story_pending_part,
+            query_arena_story_pending_upload,
+            seal_arena_story_pending,
+            abort_arena_story_pending_upload,
+            describe_arena_story_pending,
+            read_arena_story_pending_chunk,
+            prepare_arena_story_pending_save,
+            save_arena_story_pending,
+            abandon_arena_story_pending,
+            begin_arena_story_pending_export,
+            advance_arena_story_pending_export,
+            end_arena_story_pending_export,
+            abort_arena_story_pending_export,
+            begin_arena_story_commit,
+            begin_arena_story_branch_commit,
+            begin_arena_story_tail_rewrite_commit,
+            append_arena_story_part,
+            end_arena_story_commit,
+            end_arena_story_branch_commit,
+            end_arena_story_tail_rewrite_commit,
+            abort_arena_story_commit,
+            query_arena_story_receipt,
+            query_arena_story_branch_receipt,
+            query_arena_story_tail_rewrite_receipt,
+            resolve_arena_story_branch_anchor,
+            resolve_arena_story_tail_rewrite_source,
+            read_magic_tea_party,
+            mutate_magic_tea_party,
+            list_arena_story_sessions,
+            delete_arena_story_session,
+            list_arena_story_chapters,
+            describe_arena_story_record,
+            read_arena_story_record_chunk,
+            read_arena_story_continue_state,
+            begin_arena_story_markdown_export,
+            append_arena_story_markdown_export,
+            end_arena_story_markdown_export,
+            abort_arena_story_markdown_export,
             begin_local_archive_export,
             append_local_archive_export_chunk,
             audit_local_library,
@@ -1170,14 +2497,56 @@ pub fn run() {
             cloud_login_begin,
             cloud_login_await,
             cloud_login_cancel,
+            cloud_cached_account,
+            cloud_me_profile,
+            cloud_battle_reports_read,
+            cloud_arena_strict_preflight,
+            cloud_public_ranking_read,
+            cloud_save_me_profile_signature,
+            cloud_save_me_profile_avatar,
+            cloud_clear_me_profile_avatar,
             cloud_auth_status,
             cloud_sign_out,
             cloud_online_status,
             stream_hosted_ai,
-            cancel_hosted_ai
+            arena_hosted_stream,
+            arena_hosted_control,
+            arena_hosted_detach,
+            arena_hosted_recovery_hint,
+            arena_room_attach,
+            arena_room_request,
+            arena_room_subscribe,
+            arena_room_detach,
+            hosted_ai_request,
+            cloud_card_library_request,
+            cloud_messages_request,
+            cancel_hosted_ai,
+            open_external_url,
+            open_cloud_account_page,
+            open_cloud_message_page,
+            announcements_get_cached,
+            announcements_refresh,
+            desktop_config_read,
+            desktop_config_write,
+            desktop_config_open_directory,
+            public_read_cache_apply_policy,
+            public_read_cache_stats,
+            public_read_cache_clear,
+            public_read_cache_query,
+            public_read_cache_card
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MahoShojo Generator desktop app");
+        .build(tauri::generate_context!())
+        .expect("error while building MahoShojo Generator desktop app")
+        .run(|app, event| {
+            // CloseRequested can still be rejected by useLeaveGuard. Only actual
+            // destruction of main-ui (even with content windows left) or final Exit
+            // ends the owned session. No automatic restart on the next app run.
+            if matches!(&event, tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } if label == "main-ui")
+                || matches!(event, tauri::RunEvent::Exit)
+            {
+                app.state::<local_ai_launch::LaunchRegistry>().shutdown();
+            }
+        });
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@
 //!    "请求方 label 去掉前缀后等于 URL 里的 instance id"时才服务——foreign instance、
 //!    main-ui、任何别的 webview 一律 404。这让同一 `maho-webpkg` origin 下的多个包窗口
 //!    也拿不到彼此的字节。
-//! 3. **失败一律 404。** 非法路径、未知 instance、未 Open 的 instance、未声明的文件——对外
+//! 3. **失败一律 404。** 非规范 scheme/authority、非法路径、未知 instance、未 Open 的 instance、未声明的文件——对外
 //!    只有一种结果。不区分"不存在"与"不许看"，否则状态差异本身就是一份可探测的侧信道。
 //! 4. **字节只活在内存里。** staging 不落盘：包字节归 blob store，临时镜像归本注册表；
 //!    窗口 Destroyed 时 instance 连同字节一并释放。本模块**不产生任何文件路径**。
@@ -32,8 +32,10 @@
 //! 而为取消维护一份幂等语义，成本高于让 TTL 自然到期。
 
 use std::collections::{HashMap, HashSet};
+#[cfg(any(windows, test))]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
@@ -87,9 +89,74 @@ pub const MAX_TITLE_LENGTH: usize = 128;
 /// Collecting 会话的存活时间。超时后下一次访问按 `webpkg-instance-stale` 失败并回收。
 pub const COLLECT_TTL: Duration = Duration::from_secs(300);
 
-/// `sandbox allow-scripts`：与 iframe restricted mode 同一语义的 HTTP 头形态。
-/// 只对 `text/html` 响应下发——对非文档资源加 CSP 没有意义，反而会干扰 Worker/媒体加载。
+/// Native 硬追加且不可由内容类型移除。其余 CSP 来自共享 owner 生成的固定清单。
 const HTML_SANDBOX_CSP: &str = "sandbox allow-scripts";
+const POLICY_MANIFEST: &str = include_str!("generated/web-execution-policies.json");
+
+/// 仅可信主 UI 在 begin 选择并冻结；旧调用缺省为包，包 manifest / open 不可改变它。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WebContentKind {
+    FreeHtml,
+    #[default]
+    WebPackage,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PolicyManifest {
+    version: u32,
+    resource_origins: Vec<String>,
+    policies: GeneratedPolicies,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GeneratedPolicies {
+    #[serde(rename = "free-html")]
+    free_html: String,
+    #[serde(rename = "web-package")]
+    web_package: String,
+}
+
+fn parse_policy_manifest(json: &str) -> Option<GeneratedPolicies> {
+    let manifest: PolicyManifest = serde_json::from_str(json).ok()?;
+    if manifest.version != 1
+        || manifest.resource_origins
+            != [
+                format!("{URI_SCHEME}://{RESOURCE_HOST}"),
+                format!("http://{WINDOWS_RESOURCE_HOST}"),
+            ]
+    {
+        return None;
+    }
+    let mut policies = manifest.policies;
+    for policy in [&mut policies.free_html, &mut policies.web_package] {
+        // Generated authority still fails closed if damaged; renderer never supplies this text.
+        if policy.is_empty()
+            || policy
+                .split(';')
+                .any(|part| part.split_whitespace().next() == Some("sandbox"))
+            || http::HeaderValue::from_str(policy).is_err()
+        {
+            return None;
+        }
+        *policy = format!("{HTML_SANDBOX_CSP}; {policy}");
+    }
+    Some(policies)
+}
+
+/// 只返回编译进二进制的两种政策；清单无法解析时 begin / HTML resolver 均 fail closed。
+fn html_policy(kind: WebContentKind) -> Option<&'static str> {
+    static POLICIES: OnceLock<Option<GeneratedPolicies>> = OnceLock::new();
+    let policies = POLICIES
+        .get_or_init(|| parse_policy_manifest(POLICY_MANIFEST))
+        .as_ref()?;
+    Some(match kind {
+        WebContentKind::FreeHtml => &policies.free_html,
+        WebContentKind::WebPackage => &policies.web_package,
+    })
+}
 
 /// `encodeURIComponent` 留下的字符集：unreserved（A-Z a-z 0-9 - _ . ! ~ * ' ( )）。
 /// 与 `resource-space.ts` 的 `buildWebPackageInstanceUrl` 逐段编码同一规则——两侧对同一条
@@ -122,43 +189,7 @@ const PATH_SEGMENT_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
 /// 对同一条路径给出同一结论。JS 的 `.length` 数 UTF-16 code unit，BMP 外字符（emoji
 /// 等）占 2；Rust 的 `chars().count()` 数 scalar 只占 1——用 `encode_utf16().count()`
 /// 对齐，否则一条 513-code-unit 的路径会被 TS 拒、被 Rust 收，边界不一致本身就是缺陷。
-pub fn is_valid_package_path(path: &str) -> bool {
-    let length = path.encode_utf16().count();
-    if length == 0 || length > 512 || path.starts_with('/') {
-        return false;
-    }
-    if path.chars().any(|c| {
-        matches!(
-            c,
-            '\u{0}'..='\u{1f}' | '\u{7f}' | '<' | '>' | ':' | '"' | '|' | '?' | '*' | '%' | '\\'
-        )
-    }) {
-        return false;
-    }
-    for segment in path.split('/') {
-        if segment.is_empty()
-            || segment == "."
-            || segment == ".."
-            || segment.ends_with('.')
-            || segment.ends_with(' ')
-            || is_reserved_file_stem(segment)
-        {
-            return false;
-        }
-    }
-    true
-}
-
-/// `con|prn|aux|nul|com[1-9]|lpt[1-9]`（可带扩展名），大小写不敏感。
-fn is_reserved_file_stem(segment: &str) -> bool {
-    let stem = segment.split('.').next().unwrap_or_default();
-    let lower = stem.to_ascii_lowercase();
-    matches!(lower.as_str(), "con" | "prn" | "aux" | "nul")
-        || (lower.len() == 4
-            && (lower.starts_with("com") || lower.starts_with("lpt"))
-            && lower.as_bytes()[3].is_ascii_digit()
-            && lower.as_bytes()[3] != b'0')
-}
+pub use crate::package_path::is_valid_package_path;
 
 /// media type 形状（`MediaTypeSchema` 的 Rust 镜像）：`token/token`，小写字符集。
 ///
@@ -238,6 +269,8 @@ fn is_allowed_navigation_origin(url: &url::Url) -> bool {
 /// 路径——即声明为 `text/html` 的资源。foreign instance、外链、about:/data:/
 /// javascript: 与一切非 HTML 目标一律拒；非 HTML 资源作为 subresource 由 resolver
 /// 正常服务，不受本判定影响。
+/// 此处只约束宿主实际交给导航回调的 URL。浏览器原地求值的 `javascript:` 不一定
+/// 触发该回调，不能把本白名单当作脚本禁用策略；其 Document/CSP 继承另行实机验证。
 ///
 /// 为什么必须判资源类型而不只看 URL：CSP `sandbox` 是**当次响应**的 policy，不粘在
 /// browsing context 上——受限 HTML（`sandbox allow-scripts` → opaque origin）一旦
@@ -368,6 +401,17 @@ pub struct DeclaredResourceFile {
     pub byte_length: u64,
 }
 
+/// begin 的真实 IPC DTO。未知字段和显式 null / 非法 kind 均拒绝；省略 kind 兼容旧包调用。
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BeginWebPackageInstanceRequest {
+    pub entry: String,
+    pub title: String,
+    pub files: Vec<DeclaredResourceFile>,
+    #[serde(default)]
+    pub content_kind: WebContentKind,
+}
+
 #[derive(Debug)]
 struct StagedFile {
     media_type: String,
@@ -387,6 +431,7 @@ enum OpenPhase {
 #[derive(Debug)]
 enum InstanceState {
     Collecting {
+        content_kind: WebContentKind,
         title: String,
         entry: String,
         declared: HashMap<String, DeclaredResourceFile>,
@@ -394,6 +439,7 @@ enum InstanceState {
         deadline: Instant,
     },
     Open {
+        content_kind: WebContentKind,
         files: HashMap<String, StagedFile>,
         label: String,
         phase: OpenPhase,
@@ -438,6 +484,58 @@ pub struct OpenInstanceOutcome {
     pub label: String,
 }
 
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum ControlInstanceRequest {
+    Status {
+        #[serde(rename = "instanceId")]
+        instance_id: String,
+    },
+    Focus {
+        #[serde(rename = "instanceId")]
+        instance_id: String,
+    },
+    Reload {
+        #[serde(rename = "instanceId")]
+        instance_id: String,
+    },
+    Close {
+        #[serde(rename = "instanceId")]
+        instance_id: String,
+    },
+    SetFullscreen {
+        #[serde(rename = "instanceId")]
+        instance_id: String,
+        fullscreen: bool,
+    },
+}
+
+impl ControlInstanceRequest {
+    fn instance_id(&self) -> &str {
+        match self {
+            Self::Status { instance_id }
+            | Self::Focus { instance_id }
+            | Self::Reload { instance_id }
+            | Self::Close { instance_id }
+            | Self::SetFullscreen { instance_id, .. } => instance_id,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum ControlInstanceOutcome {
+    Open {
+        #[serde(rename = "instanceId")]
+        instance_id: String,
+        fullscreen: bool,
+    },
+    Closed {
+        #[serde(rename = "instanceId")]
+        instance_id: String,
+    },
+}
+
 impl Default for WebPackageInstances {
     fn default() -> Self {
         Self {
@@ -449,6 +547,70 @@ impl Default for WebPackageInstances {
 }
 
 impl WebPackageInstances {
+    /// Only Serving windows are addressable. The caller never supplies a label or URL.
+    fn control_label(&self, instance_id: &str) -> Result<Option<String>, WebpkgError> {
+        if !is_valid_instance_id(instance_id) {
+            return Err(WebpkgError::Invalid);
+        }
+        let inner = self.inner.lock().map_err(|_| WebpkgError::Failure)?;
+        match inner.instances.get(instance_id) {
+            Some(InstanceState::Open {
+                label,
+                phase: OpenPhase::Serving,
+                ..
+            }) => Ok(Some(label.clone())),
+            Some(_) => Err(WebpkgError::InstanceIncomplete),
+            None => Ok(None),
+        }
+    }
+
+    pub fn control(
+        &self,
+        app: &AppHandle,
+        request: ControlInstanceRequest,
+    ) -> Result<ControlInstanceOutcome, WebpkgError> {
+        let instance_id = request.instance_id().to_string();
+        // The lock is released before every window API; Destroyed re-enters this registry.
+        let window = self
+            .control_label(&instance_id)?
+            .and_then(|label| app.get_webview_window(&label));
+        let Some(window) = window else {
+            self.remove_by_label(&label_for_instance(&instance_id));
+            return match request {
+                ControlInstanceRequest::Status { .. } | ControlInstanceRequest::Close { .. } => {
+                    Ok(ControlInstanceOutcome::Closed { instance_id })
+                }
+                _ => Err(WebpkgError::InstanceMissing),
+            };
+        };
+        match request {
+            ControlInstanceRequest::Status { .. } => {}
+            ControlInstanceRequest::Focus { .. } => window
+                .set_focus()
+                .map_err(|_| WebpkgError::WindowUnavailable)?,
+            ControlInstanceRequest::Reload { .. } => window
+                .reload()
+                .map_err(|_| WebpkgError::WindowUnavailable)?,
+            ControlInstanceRequest::SetFullscreen { fullscreen, .. } => window
+                .set_fullscreen(fullscreen)
+                .map_err(|_| WebpkgError::WindowUnavailable)?,
+            ControlInstanceRequest::Close { .. } => {
+                window
+                    .destroy()
+                    .map_err(|_| WebpkgError::WindowUnavailable)?;
+                self.remove_by_label(window.label());
+                return Ok(ControlInstanceOutcome::Closed { instance_id });
+            }
+        }
+        let fullscreen = window
+            .is_fullscreen()
+            .map_err(|_| WebpkgError::WindowUnavailable)?;
+        Ok(ControlInstanceOutcome::Open {
+            instance_id,
+            fullscreen,
+        })
+    }
+
     /// 目标会话本身已过期时给出 `webpkg-instance-stale` 并当场回收。
     ///
     /// 这个分支存在于 `evict_expired` 之前：`stale` 与 `missing` 对调用方是两种
@@ -512,8 +674,12 @@ impl WebPackageInstances {
         entry: &str,
         title: &str,
         files: Vec<DeclaredResourceFile>,
+        content_kind: WebContentKind,
         now: Instant,
     ) -> Result<BeginInstanceOutcome, WebpkgError> {
+        if html_policy(content_kind).is_none() {
+            return Err(WebpkgError::Failure);
+        }
         if files.is_empty() {
             return Err(WebpkgError::Invalid);
         }
@@ -567,6 +733,7 @@ impl WebPackageInstances {
         inner.instances.insert(
             id.clone(),
             InstanceState::Collecting {
+                content_kind,
                 title: title.to_string(),
                 entry: entry.to_string(),
                 declared,
@@ -667,10 +834,10 @@ impl WebPackageInstances {
         enum OpenStep {
             Focus(String),
             Wait,
-            Take(String, String, HashMap<String, StagedFile>),
+            Take(String, String, HashMap<String, StagedFile>, WebContentKind),
             Missing,
         }
-        let (title, entry, files) = loop {
+        let (title, entry, files, content_kind) = loop {
             let step = match inner.instances.get_mut(instance_id) {
                 Some(InstanceState::Open {
                     label,
@@ -682,6 +849,7 @@ impl WebPackageInstances {
                     ..
                 }) => OpenStep::Wait,
                 Some(InstanceState::Collecting {
+                    content_kind,
                     title,
                     entry,
                     declared,
@@ -699,7 +867,12 @@ impl WebPackageInstances {
                     if !complete {
                         return Err(WebpkgError::InstanceIncomplete);
                     }
-                    OpenStep::Take(title.clone(), entry.clone(), std::mem::take(received))
+                    OpenStep::Take(
+                        title.clone(),
+                        entry.clone(),
+                        std::mem::take(received),
+                        *content_kind,
+                    )
                 }
                 None => OpenStep::Missing,
             };
@@ -726,8 +899,8 @@ impl WebPackageInstances {
                         .wait(inner)
                         .map_err(|_| WebpkgError::Failure)?;
                 }
-                OpenStep::Take(taken_title, taken_entry, taken_files) => {
-                    break (taken_title, taken_entry, taken_files);
+                OpenStep::Take(taken_title, taken_entry, taken_files, taken_kind) => {
+                    break (taken_title, taken_entry, taken_files, taken_kind);
                 }
                 OpenStep::Missing => {
                     drop(inner);
@@ -750,6 +923,7 @@ impl WebPackageInstances {
         // resolver 此刻起也已经能服务资源（初始页面请求可能先于 .build() 返回）。
         if let Some(state) = inner.instances.get_mut(instance_id) {
             *state = InstanceState::Open {
+                content_kind,
                 files,
                 label: label.clone(),
                 phase: OpenPhase::Opening,
@@ -838,7 +1012,12 @@ impl WebPackageInstances {
         let Ok(inner) = self.inner.lock() else {
             return ResolveOutcome::NotFound;
         };
-        let Some(InstanceState::Open { files, label, .. }) = inner.instances.get(instance_id)
+        let Some(InstanceState::Open {
+            files,
+            label,
+            content_kind,
+            ..
+        }) = inner.instances.get(instance_id)
         else {
             return ResolveOutcome::NotFound;
         };
@@ -867,6 +1046,7 @@ impl WebPackageInstances {
                     .min(range.start + MAX_RESPONSE_BYTES - 1)
                     .min(total - 1);
                 ResolveOutcome::Found(StagedFileRef {
+                    content_kind: *content_kind,
                     media_type: file.media_type.clone(),
                     total,
                     start: range.start,
@@ -874,6 +1054,7 @@ impl WebPackageInstances {
                 })
             }
             None => ResolveOutcome::Found(StagedFileRef {
+                content_kind: *content_kind,
                 media_type: file.media_type.clone(),
                 total,
                 start: 0,
@@ -898,6 +1079,7 @@ enum ResolveOutcome {
 /// 持有（resolver 在 Tauri 协议线程上同步返回，借用会把锁变成请求级临界区）。Range
 /// 服务时 `bytes` 只是区间内的一段切片，`total`/`start` 供 `Content-Range` 拼接。
 struct StagedFileRef {
+    content_kind: WebContentKind,
     media_type: String,
     total: u64,
     start: u64,
@@ -906,6 +1088,128 @@ struct StagedFileRef {
 
 /// 创建受限 webview。所有 hardening 接线都聚在这一个函数里——结构门禁据此断言
 /// 源码形状，而不是靠人记得"这个 webview 是不是忘了什么"。
+fn menu_operation(instance_id: &str, menu_id: &str) -> Option<&'static str> {
+    ["fullscreen", "exit-fullscreen", "reload", "close"]
+        .into_iter()
+        .find(|action| menu_id == format!("webpkg-{instance_id}-{action}"))
+}
+
+// Windows starts with an inert Native-owned document, so an inline window.close()
+// cannot run before the top-level close callback has been installed. This exception
+// is exact, one-shot, and permanently revoked before the first work navigation.
+#[cfg(any(windows, test))]
+fn take_native_bootstrap_navigation(url: &url::Url, allowed: &AtomicBool) -> bool {
+    url.as_str() == "about:blank" && allowed.swap(false, Ordering::SeqCst)
+}
+
+#[cfg(any(windows, test))]
+fn finish_native_bootstrap(
+    allowed: &AtomicBool,
+    installed: Result<(), WebpkgError>,
+    navigate: impl FnOnce() -> Result<(), WebpkgError>,
+    show: impl FnOnce() -> Result<(), WebpkgError>,
+    destroy: impl FnOnce(),
+) -> Result<(), WebpkgError> {
+    // Revoke even when the initial blank navigation was never delivered. Neither a
+    // late bootstrap navigation nor a work-authored about:blank gets this exception.
+    allowed.store(false, Ordering::SeqCst);
+    let ready = installed.and_then(|()| navigate()).and_then(|()| show());
+    if ready.is_err() {
+        destroy();
+    }
+    ready
+}
+
+#[cfg(windows)]
+fn install_windows_window_handlers(window: &tauri::WebviewWindow) -> Result<(), WebpkgError> {
+    use webview2_com::{
+        AcceleratorKeyPressedEventHandler,
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS,
+        },
+        WindowCloseRequestedEventHandler,
+    };
+
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let close_owner = window.clone();
+    let keyboard_owner = window.clone();
+    window
+        .with_webview(move |webview| {
+            // Wry's handler destroys only its child HWND. Keep this callback bound
+            // to the Native top-level window, not to an untrusted URL or DOM value.
+            let installed = unsafe {
+                let controller = webview.controller();
+                controller.CoreWebView2().and_then(|core| {
+                    let handler =
+                        WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                            // WebviewWindow::destroy dispatches to the top-level Window even
+                            // after Wry has destroyed its child HWND. No UI-thread wait.
+                            let _ = close_owner.destroy();
+                            Ok(())
+                        }));
+                    let mut token = 0;
+                    core.add_WindowCloseRequested(&handler, &mut token)?;
+                    let keys =
+                        AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                            let Some(args) = args else { return Ok(()) };
+                            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+                            let mut key = 0;
+                            let mut physical = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+                            args.KeyEventKind(&mut kind)?;
+                            args.VirtualKey(&mut key)?;
+                            args.PhysicalKeyStatus(&mut physical)?;
+                            let Some(toggle) = native_fullscreen_key(
+                                key,
+                                kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN,
+                                physical.WasKeyDown.as_bool(),
+                            ) else {
+                                return Ok(());
+                            };
+                            // Consume repeats too; the host menu has no competing Windows
+                            // accelerator for these keys. Work DOM never owns fullscreen exit.
+                            args.SetHandled(true)?;
+                            if let Some(toggle) = toggle {
+                                let owner = keyboard_owner.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let fullscreen = if toggle {
+                                        let Ok(current) = owner.is_fullscreen() else {
+                                            return;
+                                        };
+                                        !current
+                                    } else {
+                                        false
+                                    };
+                                    let _ = owner.set_fullscreen(fullscreen);
+                                });
+                            }
+                            Ok(())
+                        }));
+                    controller.add_AcceleratorKeyPressed(&keys, &mut token)
+                    // The CoreWebView/controller own handlers until destruction. The
+                    // captured Tauri handles contain dispatchers, never a COM reference.
+                })
+            };
+            let _ = sender.send(installed.is_ok());
+        })
+        .map_err(|_| WebpkgError::WindowUnavailable)?;
+    // open_web_package_instance is async: only its worker waits here. Never pump or
+    // block the UI thread. Timeout/disconnect leaves the work unloaded and fails closed.
+    match receiver.recv_timeout(Duration::from_secs(10)) {
+        Ok(true) => Ok(()),
+        _ => Err(WebpkgError::WindowUnavailable),
+    }
+}
+
+// Outer None: unrelated event. Inner None: consume a repeat without another toggle.
+// Some(true/false): toggle / exit. Pure policy is shared with the regression tests.
+#[cfg(any(windows, test))]
+fn native_fullscreen_key(key: u32, key_down: bool, repeat: bool) -> Option<Option<bool>> {
+    if !key_down || !matches!(key, 0x7A | 0x1B) {
+        return None;
+    }
+    Some(if repeat { None } else { Some(key == 0x7A) })
+}
+
 fn build_webpkg_window(
     app: &AppHandle,
     instance_id: &str,
@@ -914,12 +1218,111 @@ fn build_webpkg_window(
     url: &str,
     navigable_documents: HashSet<String>,
 ) -> Result<(), WebpkgError> {
+    use tauri::menu::{Menu, MenuItem, Submenu};
+    // Native chrome remains available even when the work DOM captures keys or obscures its own UI.
+    let fullscreen = MenuItem::with_id(
+        app,
+        format!("webpkg-{instance_id}-fullscreen"),
+        "切换全屏",
+        true,
+        if cfg!(windows) { None } else { Some("F11") },
+    )
+    .map_err(|_| WebpkgError::WindowUnavailable)?;
+    let exit_fullscreen = MenuItem::with_id(
+        app,
+        format!("webpkg-{instance_id}-exit-fullscreen"),
+        "退出全屏",
+        true,
+        if cfg!(windows) { None } else { Some("Escape") },
+    )
+    .map_err(|_| WebpkgError::WindowUnavailable)?;
+    let reload = MenuItem::with_id(
+        app,
+        format!("webpkg-{instance_id}-reload"),
+        "重新加载（重置交互进度）",
+        true,
+        Some("CmdOrCtrl+R"),
+    )
+    .map_err(|_| WebpkgError::WindowUnavailable)?;
+    let close = MenuItem::with_id(
+        app,
+        format!("webpkg-{instance_id}-close"),
+        "关闭作品",
+        true,
+        Some("CmdOrCtrl+W"),
+    )
+    .map_err(|_| WebpkgError::WindowUnavailable)?;
+    let submenu = Submenu::with_items(
+        app,
+        "作品",
+        true,
+        &[&fullscreen, &exit_fullscreen, &reload, &close],
+    )
+    .map_err(|_| WebpkgError::WindowUnavailable)?;
+    let menu = Menu::with_items(app, &[&submenu]).map_err(|_| WebpkgError::WindowUnavailable)?;
+    let menu_instance = instance_id.to_string();
+    let menu_label = label.to_string();
     let parsed = url::Url::parse(url).map_err(|_| WebpkgError::WindowUnavailable)?;
+    // Wry rewrites custom schemes only during build, not load_url/navigate.
+    // Derived only from the Native-generated, frozen entry URL, before creating
+    // any window so even URL preparation failure cannot leave an orphan.
+    #[cfg(windows)]
+    let mapped = url::Url::parse(&format!("http://{WINDOWS_RESOURCE_HOST}{}", parsed.path()))
+        .map_err(|_| WebpkgError::WindowUnavailable)?;
     let nav_instance = instance_id.to_string();
-    // `External` 的 API 契约是 http/https；自定义 scheme 必须走 `CustomProtocol`——
-    // 虽然当前实现在内部兼容透传，依赖"恰好能跑"会让一次上游收紧变成无提示回归。
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::CustomProtocol(parsed))
+    #[cfg(windows)]
+    let bootstrap_allowed = std::sync::Arc::new(AtomicBool::new(true));
+    #[cfg(windows)]
+    let nav_bootstrap_allowed = bootstrap_allowed.clone();
+    #[cfg(windows)]
+    let initial_url = WebviewUrl::External(
+        url::Url::parse("about:blank").map_err(|_| WebpkgError::WindowUnavailable)?,
+    );
+    #[cfg(not(windows))]
+    let initial_url = WebviewUrl::CustomProtocol(parsed);
+    // Windows initially loads only Native-owned inert about:blank; the work URL
+    // remains unloaded until both native handlers are installed and acknowledged.
+    let window = WebviewWindowBuilder::new(app, label, initial_url)
+        .menu(menu)
+        .on_menu_event(move |window, event| {
+            // Tauri broadcasts events with each listener's own window, not the source window.
+            // Only the instance-specific menu ID identifies the intended target.
+            if window.label() != menu_label {
+                return;
+            }
+            let Some(action) = menu_operation(&menu_instance, event.id().as_ref()) else {
+                return;
+            };
+            let instance_id = menu_instance.clone();
+            let app = window.app_handle().clone();
+            let label = menu_label.clone();
+            tauri::async_runtime::spawn(async move {
+                let request = match action {
+                    "fullscreen" => {
+                        let Some(window) = app.get_webview_window(&label) else {
+                            return;
+                        };
+                        let Ok(current) = window.is_fullscreen() else {
+                            return;
+                        };
+                        ControlInstanceRequest::SetFullscreen {
+                            instance_id,
+                            fullscreen: !current,
+                        }
+                    }
+                    "exit-fullscreen" => ControlInstanceRequest::SetFullscreen {
+                        instance_id,
+                        fullscreen: false,
+                    },
+                    "reload" => ControlInstanceRequest::Reload { instance_id },
+                    "close" => ControlInstanceRequest::Close { instance_id },
+                    _ => return,
+                };
+                let _ = app.state::<WebPackageInstances>().control(&app, request);
+            });
+        })
         .title(title)
+        .visible(!cfg!(windows))
         .inner_size(1024.0, 720.0)
         .resizable(true)
         // 受限渲染面的持久化边界：不与别的会话共享 profile，关闭即清。
@@ -928,7 +1331,13 @@ fn build_webpkg_window(
         // 包内顶层导航也只放行 declared `text/html`——`sandbox` 是响应级 policy，
         // 不带它的可执行 Document（SVG/XML 等）一旦成为新顶层 Document，受限页面的
         // opaque origin 就丢了。
-        .on_navigation(move |url| is_allowed_navigation(url, &nav_instance, &navigable_documents))
+        .on_navigation(move |url| {
+            #[cfg(windows)]
+            if take_native_bootstrap_navigation(url, &nav_bootstrap_allowed) {
+                return true;
+            }
+            is_allowed_navigation(url, &nav_instance, &navigable_documents)
+        })
         // 包不得弹出新窗口——弹窗会是一个没有 capability、但仍携带包内容的新渲染面，
         // DESK-013 的"独立 webview"只有一个。
         .on_new_window(|_url, _features| tauri::webview::NewWindowResponse::Deny)
@@ -951,10 +1360,33 @@ fn build_webpkg_window(
                 .remove_by_label(&cleanup_label);
         }
     });
+    #[cfg(windows)]
+    {
+        let installed = install_windows_window_handlers(&window);
+        finish_native_bootstrap(
+            &bootstrap_allowed,
+            installed,
+            || {
+                window
+                    .navigate(mapped)
+                    .map_err(|_| WebpkgError::WindowUnavailable)
+            },
+            || window.show().map_err(|_| WebpkgError::WindowUnavailable),
+            || {
+                let _ = window.destroy();
+            },
+        )?;
+    }
     Ok(())
 }
 
 /// `maho-webpkg` 协议响应。返回类型与 `register_uri_scheme_protocol` 的 `T: Into<Cow>` 匹配。
+///
+/// Wry 0.57.0 在 Windows 上先把 `http://maho-webpkg.<authority>/…` 还原成
+/// `maho-webpkg://<authority>/…`，Tauri 2.12.0 原样传入本 handler。因此只接受
+/// 规范 scheme + **完整** authority `localhost`，不把浏览器映射 URL 加进白名单，
+/// 也不用只取 host 或 URL 规范化的办法吞掉 userinfo、显式端口或尾点。
+/// 上游通配匹配会把非 localhost 后缀也送到这里；它不代表来源已经授权。
 ///
 /// 读完整 `Request` 而不是只读 URI：`Range` 头决定返回 200 全量还是 206 区间
 /// （镜像 Tauri 官方 streaming 示例的 Range → 206 → 单帧截断语义）。所有授权类失败
@@ -965,6 +1397,15 @@ pub fn resolve_webpkg_request(
     webview_label: &str,
     request: &http::Request<Vec<u8>>,
 ) -> http::Response<std::borrow::Cow<'static, [u8]>> {
+    if request.uri().scheme_str() != Some(URI_SCHEME)
+        || request
+            .uri()
+            .authority()
+            .map(|authority| authority.as_str())
+            != Some(RESOURCE_HOST)
+    {
+        return not_found_response();
+    }
     let uri_path = request.uri().path();
     let range_header = request
         .headers()
@@ -993,7 +1434,10 @@ pub fn resolve_webpkg_request(
                 builder = builder.status(http::StatusCode::OK);
             }
             if file.media_type == "text/html" {
-                builder = builder.header("Content-Security-Policy", HTML_SANDBOX_CSP);
+                let Some(policy) = html_policy(file.content_kind) else {
+                    return not_found_response();
+                };
+                builder = builder.header("Content-Security-Policy", policy);
             }
             builder
                 .body(std::borrow::Cow::Owned(file.bytes))
@@ -1045,6 +1489,183 @@ fn not_found_response() -> http::Response<std::borrow::Cow<'static, [u8]>> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn bootstrap_only_allows_one_exact_native_blank_and_never_changes_work_navigation() {
+        let allowed = AtomicBool::new(true);
+        for candidate in [
+            "about:blank#work",
+            "about:blank?work",
+            "about:srcdoc",
+            "data:text/html,test",
+        ] {
+            assert!(!take_native_bootstrap_navigation(
+                &url::Url::parse(candidate).unwrap(),
+                &allowed
+            ));
+        }
+        let blank = url::Url::parse("about:blank").unwrap();
+        assert!(take_native_bootstrap_navigation(&blank, &allowed));
+        assert!(!take_native_bootstrap_navigation(&blank, &allowed));
+        assert!(!is_allowed_navigation(&blank, "wpk-1", &HashSet::new()));
+
+        // Racing callbacks cannot both consume the initial Native navigation allowance.
+        let allowed = std::sync::Arc::new(AtomicBool::new(true));
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let allowed = allowed.clone();
+                let barrier = barrier.clone();
+                let blank = blank.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    take_native_bootstrap_navigation(&blank, &allowed)
+                })
+            })
+            .collect();
+        let accepted = threads
+            .into_iter()
+            .map(|thread| usize::from(thread.join().unwrap()))
+            .sum::<usize>();
+        assert_eq!(accepted, 1);
+    }
+
+    #[test]
+    fn native_fullscreen_keys_ignore_keyup_and_consume_repeats_once() {
+        assert_eq!(native_fullscreen_key(0x7A, true, false), Some(Some(true)));
+        assert_eq!(native_fullscreen_key(0x1B, true, false), Some(Some(false)));
+        for key in [0x7A, 0x1B] {
+            assert_eq!(native_fullscreen_key(key, false, false), None);
+            assert_eq!(native_fullscreen_key(key, true, true), Some(None));
+        }
+        assert_eq!(native_fullscreen_key(0x52, true, false), None);
+        assert_eq!(native_fullscreen_key(0x57, true, false), None);
+    }
+
+    #[test]
+    fn bootstrap_revokes_blank_before_work_and_destroys_on_each_setup_failure() {
+        use std::cell::RefCell;
+        for failure in [None, Some("install"), Some("navigate"), Some("show")] {
+            let allowed = AtomicBool::new(true);
+            let calls = RefCell::new(Vec::new());
+            let result = finish_native_bootstrap(
+                &allowed,
+                if failure == Some("install") {
+                    Err(WebpkgError::WindowUnavailable)
+                } else {
+                    Ok(())
+                },
+                || {
+                    assert!(!take_native_bootstrap_navigation(
+                        &url::Url::parse("about:blank").unwrap(),
+                        &allowed
+                    ));
+                    calls.borrow_mut().push("navigate");
+                    if failure == Some("navigate") {
+                        Err(WebpkgError::WindowUnavailable)
+                    } else {
+                        Ok(())
+                    }
+                },
+                || {
+                    calls.borrow_mut().push("show");
+                    if failure == Some("show") {
+                        Err(WebpkgError::WindowUnavailable)
+                    } else {
+                        Ok(())
+                    }
+                },
+                || calls.borrow_mut().push("destroy"),
+            );
+            assert!(!allowed.load(Ordering::SeqCst));
+            assert_eq!(result.is_err(), failure.is_some());
+            let expected = match failure {
+                Some("install") => vec!["destroy"],
+                Some("navigate") => vec!["navigate", "destroy"],
+                Some("show") => vec!["navigate", "show", "destroy"],
+                _ => vec!["navigate", "show"],
+            };
+            assert_eq!(*calls.borrow(), expected);
+        }
+    }
+
+    #[test]
+    fn broadcast_menu_events_only_control_their_own_instance() {
+        for action in ["fullscreen", "exit-fullscreen", "reload", "close"] {
+            let event_id = format!("webpkg-wpk-1-{action}");
+            assert_eq!(menu_operation("wpk-1", &event_id), Some(action));
+            assert_eq!(menu_operation("wpk-2", &event_id), None);
+            assert_eq!(menu_operation("wpk-1", &format!("webpkg-{action}")), None);
+        }
+    }
+
+    #[test]
+    fn control_dto_rejects_window_labels_urls_scripts_and_ambiguous_fullscreen() {
+        for action in ["status", "focus", "reload", "close"] {
+            let value = serde_json::json!({"instanceId": "wpk-7", "action": action});
+            assert!(serde_json::from_value::<ControlInstanceRequest>(value.clone()).is_ok());
+            for field in ["label", "url", "script", "fullscreen"] {
+                let mut extra = value.clone();
+                extra[field] = serde_json::json!("main-ui");
+                assert!(serde_json::from_value::<ControlInstanceRequest>(extra).is_err());
+            }
+        }
+        for fullscreen in [true, false] {
+            assert!(serde_json::from_value::<ControlInstanceRequest>(serde_json::json!({"instanceId": "wpk-7", "action": "set-fullscreen", "fullscreen": fullscreen})).is_ok());
+        }
+        for value in [
+            serde_json::json!({"instanceId": "wpk-7", "action": "navigate"}),
+            serde_json::json!({"instanceId": "wpk-7", "action": "set-fullscreen"}),
+            serde_json::json!({"instanceId": "wpk-7", "action": "set-fullscreen", "fullscreen": "true"}),
+        ] {
+            assert!(serde_json::from_value::<ControlInstanceRequest>(value).is_err());
+        }
+        assert_eq!(
+            serde_json::to_value(ControlInstanceOutcome::Closed {
+                instance_id: "wpk-7".into()
+            })
+            .unwrap(),
+            serde_json::json!({"instanceId": "wpk-7", "status": "closed"})
+        );
+    }
+
+    #[test]
+    fn control_only_resolves_serving_instances_and_releases_its_lock() {
+        let registry = WebPackageInstances::default();
+        assert!(matches!(
+            registry.control_label("main-ui"),
+            Err(WebpkgError::Invalid)
+        ));
+        assert_eq!(registry.control_label("wpk-999").unwrap(), None);
+        let id = begin(
+            &registry,
+            "index.html",
+            vec![declared("index.html", "text/html", 0)],
+        )
+        .unwrap()
+        .instance_id;
+        assert!(matches!(
+            registry.control_label(&id),
+            Err(WebpkgError::InstanceIncomplete)
+        ));
+        promote_to_open(&registry, &id, OpenPhase::Opening);
+        assert!(matches!(
+            registry.control_label(&id),
+            Err(WebpkgError::InstanceIncomplete)
+        ));
+        {
+            let mut inner = registry.inner.lock().unwrap();
+            let Some(InstanceState::Open { phase, .. }) = inner.instances.get_mut(&id) else {
+                panic!("open instance");
+            };
+            *phase = OpenPhase::Serving;
+        }
+        let label = registry.control_label(&id).unwrap().unwrap();
+        assert_eq!(label, label_for_instance(&id));
+        assert!(registry.inner.try_lock().is_ok());
+        registry.remove_by_label(&label);
+        assert_eq!(registry.control_label(&id).unwrap(), None);
+    }
+
     const FIXTURE: &str =
         include_str!("../../../../packages/contracts/fixtures/desktop-web-package-instance.json");
 
@@ -1065,14 +1686,22 @@ mod tests {
         entry: &str,
         files: Vec<DeclaredResourceFile>,
     ) -> Result<BeginInstanceOutcome, WebpkgError> {
-        registry.begin(entry, "示例包", files, Instant::now())
+        registry.begin(
+            entry,
+            "示例包",
+            files,
+            WebContentKind::WebPackage,
+            Instant::now(),
+        )
     }
 
-    /// resolver 测试的 Request 构造：`uri()` 只有 path 段参与判定，host 任意取
-    /// scheme 的正则形态即可。
+    /// resolver 测试默认构造 Wry 已还原的规范 URI。
     fn request(path: &str, range: Option<&str>) -> http::Request<Vec<u8>> {
-        let mut builder =
-            http::Request::builder().uri(format!("{URI_SCHEME}://{RESOURCE_HOST}{path}"));
+        request_uri(&format!("{URI_SCHEME}://{RESOURCE_HOST}{path}"), range)
+    }
+
+    fn request_uri(uri: &str, range: Option<&str>) -> http::Request<Vec<u8>> {
+        let mut builder = http::Request::builder().uri(uri);
         if let Some(range) = range {
             builder = builder.header(http::header::RANGE, range);
         }
@@ -1083,18 +1712,204 @@ mod tests {
     /// resolver 语义与窗口创建解耦单测。
     fn promote_to_open(registry: &WebPackageInstances, instance_id: &str, phase: OpenPhase) {
         let mut inner = registry.inner.lock().unwrap();
-        if let Some(InstanceState::Collecting { received, .. }) =
-            inner.instances.get_mut(instance_id)
+        if let Some(InstanceState::Collecting {
+            received,
+            content_kind,
+            ..
+        }) = inner.instances.get_mut(instance_id)
         {
             let files = std::mem::take(received);
+            let content_kind = *content_kind;
             inner.instances.insert(
                 instance_id.to_string(),
                 InstanceState::Open {
+                    content_kind,
                     files,
                     label: label_for_instance(instance_id),
                     phase,
                 },
             );
+        }
+    }
+
+    #[test]
+    fn 真实_begin_dto_兼容旧包请求且只接受固定内容类型() {
+        let fixture = fixture();
+        let example = fixture["beginRequestExample"].clone();
+        let old: BeginWebPackageInstanceRequest = serde_json::from_value(example.clone()).unwrap();
+        assert_eq!(old.content_kind, WebContentKind::WebPackage);
+        assert_eq!(fixture["defaultContentKind"], "web-package");
+        assert_eq!(
+            fixture["contentKinds"],
+            serde_json::json!(["free-html", "web-package"])
+        );
+        for (value, kind) in [
+            ("free-html", WebContentKind::FreeHtml),
+            ("web-package", WebContentKind::WebPackage),
+        ] {
+            let mut request = example.clone();
+            request["contentKind"] = serde_json::json!(value);
+            let parsed: BeginWebPackageInstanceRequest = serde_json::from_value(request).unwrap();
+            assert_eq!(parsed.content_kind, kind);
+        }
+        for value in [
+            serde_json::Value::Null,
+            serde_json::json!("same-origin"),
+            serde_json::json!("WEB-PACKAGE"),
+            serde_json::json!(true),
+            serde_json::json!({}),
+        ] {
+            let mut request = example.clone();
+            request["contentKind"] = value;
+            assert!(serde_json::from_value::<BeginWebPackageInstanceRequest>(request).is_err());
+        }
+        for name in ["csp", "url", "network", "allowSameOrigin"] {
+            let mut request = example.clone();
+            request[name] = serde_json::json!("untrusted");
+            assert!(serde_json::from_value::<BeginWebPackageInstanceRequest>(request).is_err());
+        }
+    }
+
+    #[test]
+    fn 生成政策清单固定来源且_native_始终硬追加_sandbox() {
+        let manifest: serde_json::Value = serde_json::from_str(POLICY_MANIFEST).unwrap();
+        assert_eq!(
+            HTML_SANDBOX_CSP,
+            fixture()["responseHeaders"]["htmlSandboxDirective"]
+                .as_str()
+                .unwrap()
+        );
+        for (name, kind) in [
+            ("free-html", WebContentKind::FreeHtml),
+            ("web-package", WebContentKind::WebPackage),
+        ] {
+            let policy = html_policy(kind).unwrap();
+            assert_eq!(
+                policy,
+                format!(
+                    "{HTML_SANDBOX_CSP}; {}",
+                    manifest["policies"][name].as_str().unwrap()
+                )
+            );
+            assert!(!policy.contains("allow-same-origin"));
+            assert!(policy.contains("upgrade-insecure-requests"));
+        }
+        for change in [
+            "version", "origin", "missing", "extra", "sandbox", "newline", "empty",
+        ] {
+            let mut changed = manifest.clone();
+            match change {
+                "version" => changed["version"] = serde_json::json!(2),
+                "origin" => {
+                    changed["resourceOrigins"][1] =
+                        serde_json::json!("http://maho-webpkg.localhost:80")
+                }
+                "missing" => {
+                    changed["policies"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("free-html");
+                }
+                "extra" => changed["policies"]["same-origin"] = serde_json::json!("default-src *"),
+                "sandbox" => {
+                    changed["policies"]["web-package"] =
+                        serde_json::json!("sandbox allow-same-origin")
+                }
+                "newline" => {
+                    changed["policies"]["web-package"] =
+                        serde_json::json!("default-src 'none'\r\nX-Evil: yes")
+                }
+                "empty" => changed["policies"]["free-html"] = serde_json::json!(""),
+                _ => unreachable!(),
+            }
+            assert!(
+                parse_policy_manifest(&changed.to_string()).is_none(),
+                "{change}"
+            );
+        }
+    }
+
+    #[test]
+    fn begin_类型冻结至全部_html_含_range_响应且非文档无_policy() {
+        for kind in [WebContentKind::FreeHtml, WebContentKind::WebPackage] {
+            for phase in [OpenPhase::Opening, OpenPhase::Serving] {
+                let registry = WebPackageInstances::default();
+                let begun = registry
+                    .begin(
+                        "index.html",
+                        "合成政策夹具",
+                        vec![
+                            declared("index.html", "text/html", 5),
+                            declared("next.html", "text/html", 5),
+                            declared("app.js", "application/javascript", 5),
+                        ],
+                        kind,
+                        Instant::now(),
+                    )
+                    .unwrap();
+                let label = label_for_instance(&begun.instance_id);
+                let path = format!("{INSTANCE_URL_PREFIX}{}/index.html", begun.instance_id);
+                assert_eq!(
+                    resolve_webpkg_request(&registry, &label, &request(&path, None)).status(),
+                    http::StatusCode::NOT_FOUND
+                );
+                for path in ["index.html", "next.html", "app.js"] {
+                    registry
+                        .append(&begun.instance_id, path, 0, b"hello", Instant::now())
+                        .unwrap();
+                }
+                {
+                    let inner = registry.inner.lock().unwrap();
+                    assert!(
+                        matches!(inner.instances.get(&begun.instance_id), Some(InstanceState::Collecting { content_kind, .. }) if *content_kind == kind)
+                    );
+                }
+                promote_to_open(&registry, &begun.instance_id, phase);
+                for path in ["index.html", "next.html"] {
+                    let path = format!("{INSTANCE_URL_PREFIX}{}/{path}", begun.instance_id);
+                    for range in [None, Some("bytes=1-3")] {
+                        let response =
+                            resolve_webpkg_request(&registry, &label, &request(&path, range));
+                        assert_eq!(
+                            response.status(),
+                            if range.is_some() {
+                                http::StatusCode::PARTIAL_CONTENT
+                            } else {
+                                http::StatusCode::OK
+                            }
+                        );
+                        assert_eq!(
+                            response.headers()["content-security-policy"],
+                            html_policy(kind).unwrap()
+                        );
+                        assert_eq!(
+                            response.body().as_ref(),
+                            if range.is_some() {
+                                b"ell".as_slice()
+                            } else {
+                                b"hello".as_slice()
+                            }
+                        );
+                    }
+                }
+                let js = format!("{INSTANCE_URL_PREFIX}{}/app.js", begun.instance_id);
+                assert!(
+                    resolve_webpkg_request(&registry, &label, &request(&js, None))
+                        .headers()
+                        .get("content-security-policy")
+                        .is_none()
+                );
+                assert_eq!(
+                    registry.append(
+                        &begun.instance_id,
+                        "index.html",
+                        0,
+                        b"other",
+                        Instant::now()
+                    ),
+                    Err(WebpkgError::InstanceMissing)
+                );
+            }
         }
     }
 
@@ -1228,6 +2043,7 @@ mod tests {
                 "index.html",
                 &format!("{}😀", "t".repeat(126)),
                 files(),
+                WebContentKind::WebPackage,
                 Instant::now(),
             )
             .expect("128 code-unit title must pass");
@@ -1237,6 +2053,7 @@ mod tests {
                     "index.html",
                     &format!("{}😀", "t".repeat(127)),
                     files(),
+                    WebContentKind::WebPackage,
                     Instant::now()
                 )
                 .unwrap_err(),
@@ -1612,6 +2429,7 @@ mod tests {
                 "index.html",
                 "t",
                 vec![declared("index.html", "text/html", 1)],
+                WebContentKind::WebPackage,
                 t0,
             )
             .expect("begin");
@@ -1644,6 +2462,7 @@ mod tests {
                     declared("index.html", "text/html", 1),
                     declared("app.js", "application/javascript", 1),
                 ],
+                WebContentKind::WebPackage,
                 t0,
             )
             .expect("begin");
@@ -1666,6 +2485,7 @@ mod tests {
                 "index.html",
                 "t",
                 vec![declared("index.html", "text/html", 1)],
+                WebContentKind::WebPackage,
                 t0,
             )
             .expect("begin 2");
@@ -1724,7 +2544,7 @@ mod tests {
         assert_eq!(response.status(), http::StatusCode::OK);
         assert_eq!(
             response.headers().get("content-security-policy").unwrap(),
-            HTML_SANDBOX_CSP
+            html_policy(WebContentKind::WebPackage).unwrap()
         );
         assert_eq!(
             response
@@ -1745,6 +2565,93 @@ mod tests {
             js.headers().get("content-type").unwrap(),
             "application/javascript; charset=utf-8"
         );
+    }
+
+    #[test]
+    fn resolver_仅服务规范_native_scheme_和完整_authority() {
+        let registry = WebPackageInstances::default();
+        let begun = begin(
+            &registry,
+            "index.html",
+            vec![declared("index.html", "text/html", 5)],
+        )
+        .expect("begin");
+        registry
+            .append(
+                &begun.instance_id,
+                "index.html",
+                0,
+                b"hello",
+                Instant::now(),
+            )
+            .expect("append");
+        promote_to_open(&registry, &begun.instance_id, OpenPhase::Serving);
+        let label = label_for_instance(&begun.instance_id);
+        let path = format!("{INSTANCE_URL_PREFIX}{}/index.html", begun.instance_id);
+
+        // Query 不改变资源身份；正规的完整 URI 仍经原 label↔instance/path/Range 边界。
+        let canonical = format!("{URI_SCHEME}://{RESOURCE_HOST}{path}?revision=1");
+        let full = resolve_webpkg_request(&registry, &label, &request_uri(&canonical, None));
+        assert_eq!(full.status(), http::StatusCode::OK);
+        assert_eq!(full.body().as_ref(), b"hello");
+        let ranged = resolve_webpkg_request(
+            &registry,
+            &label,
+            &request_uri(&canonical, Some("bytes=1-2")),
+        );
+        assert_eq!(ranged.status(), http::StatusCode::PARTIAL_CONTENT);
+        assert_eq!(ranged.body().as_ref(), b"el");
+
+        // 以下都是 handler 的 http::Uri 输入，不是声称浏览器会逐字保留原始 URL。
+        // Windows 正规 http://maho-webpkg.localhost 已由 Wry 还原；evil.example、
+        // localhost.evil.example 等后缀也会被还原，却绝不能因此获得资源。
+        let mut rejected: Vec<String> = [
+            "maho-webpkg://evil.example",
+            "maho-webpkg://localhost.evil.example",
+            "maho-webpkg://localhost.localhost",
+            "maho-webpkg://localhost.",
+            "maho-webpkg://LOCALHOST",
+            "maho-webpkg://localhost:80",
+            "maho-webpkg://localhost:443",
+            "maho-webpkg://localhost:12345",
+            "maho-webpkg://localhost:",
+            "maho-webpkg://user@localhost",
+            "maho-webpkg://user:password@localhost",
+            "maho-webpkg://localhost@evil.example",
+            "maho-webpkg://127.0.0.1",
+            "maho-webpkg://[::1]",
+            "maho-webpkg://maho-webpkg.localhost",
+            "http://maho-webpkg.localhost",
+            "https://maho-webpkg.localhost",
+            "http://localhost",
+            "https://localhost",
+            "ipc://localhost",
+            "file://localhost",
+        ]
+        .iter()
+        .map(|origin| format!("{origin}{path}"))
+        .collect();
+        rejected.extend([path, "localhost".to_string(), "*".to_string()]);
+        let missing = not_found_response();
+        for uri in rejected {
+            // 即便 Range 不可满足，也必须先拒绝 origin，不能泄漏文件长度或存在性。
+            for range in [None, Some("bytes=0-1"), Some("bytes=999-")] {
+                let response = resolve_webpkg_request(&registry, &label, &request_uri(&uri, range));
+                assert_eq!(response.status(), missing.status(), "{uri} {range:?}");
+                assert_eq!(response.headers(), missing.headers(), "{uri} {range:?}");
+                assert_eq!(response.body(), missing.body(), "{uri} {range:?}");
+            }
+        }
+        for forbidden_label in ["main-ui", "webpkg-wpk-999"] {
+            let response = resolve_webpkg_request(
+                &registry,
+                forbidden_label,
+                &request_uri(&canonical, Some("bytes=999-")),
+            );
+            assert_eq!(response.status(), missing.status());
+            assert_eq!(response.headers(), missing.headers());
+            assert_eq!(response.body(), missing.body());
+        }
     }
 
     #[test]

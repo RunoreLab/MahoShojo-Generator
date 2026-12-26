@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./token-usage": "./src/token-usage.ts",
+    "./image-generation": "./src/image-generation.ts",
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts",
@@ -14,6 +15,11 @@
       "types": "./src/structured-json.ts",
       "import": "./src/structured-json.ts",
       "default": "./src/structured-json.ts"
+    },
+    "./stream-timeout": {
+      "types": "./src/stream-timeout.ts",
+      "import": "./src/stream-timeout.ts",
+      "default": "./src/stream-timeout.ts"
     },
     "./stream-events": {
       "types": "./src/stream-events.ts",
@@ -25,6 +31,7 @@
       "import": "./src/game-card-generation.ts",
       "default": "./src/game-card-generation.ts"
     },
+    "./arena-combatant-repair": "./src/arena-combatant-repair.ts",
     "./arena-repair-meta": {
       "types": "./src/arena-repair-meta.ts",
       "import": "./src/arena-repair-meta.ts",
@@ -49,6 +56,51 @@
       "types": "./src/magical-girl-details-generation.ts",
       "import": "./src/magical-girl-details-generation.ts",
       "default": "./src/magical-girl-details-generation.ts"
+    },
+    "./canshou-generation": {
+      "types": "./src/canshou-generation.ts",
+      "import": "./src/canshou-generation.ts",
+      "default": "./src/canshou-generation.ts"
+    },
+    "./creator-generation": {
+      "types": "./src/creator-generation.ts",
+      "import": "./src/creator-generation.ts",
+      "default": "./src/creator-generation.ts"
+    },
+    "./reference-attachments": {
+      "types": "./src/reference-attachments.ts",
+      "import": "./src/reference-attachments.ts",
+      "default": "./src/reference-attachments.ts"
+    },
+    "./free-generation": {
+      "types": "./src/free-generation.ts",
+      "import": "./src/free-generation.ts",
+      "default": "./src/free-generation.ts"
+    },
+    "./scenario-generation": {
+      "types": "./src/scenario-generation.ts",
+      "import": "./src/scenario-generation.ts",
+      "default": "./src/scenario-generation.ts"
+    },
+    "./sublimation-generation": {
+      "types": "./src/sublimation-generation.ts",
+      "import": "./src/sublimation-generation.ts",
+      "default": "./src/sublimation-generation.ts"
+    },
+    "./arena-generation": "./src/arena-generation/index.ts",
+    "./magic-tea-party": "./src/magic-tea-party/index.ts",
+    "./repair-pipeline": "./src/repair-pipeline.ts",
+    "./name-generation": "./src/name-generation.ts",
+    "./tavern-generation": "./src/tavern-generation.ts",
+    "./modelscope": {
+      "types": "./src/modelscope.ts",
+      "import": "./src/modelscope.ts",
+      "default": "./src/modelscope.ts"
+    },
+    "./novelai": {
+      "types": "./src/novelai.ts",
+      "import": "./src/novelai.ts",
+      "default": "./src/novelai.ts"
     }
   },
   "scripts": {
@@ -58,16 +110,16 @@
   },
   "dependencies": {
     "@mahoshojo/contracts": "workspace:*",
-    "jsonrepair": "^3.13.1",
-    "zod": "^4.1.13",
+    "jsonrepair": "^3.15.0",
+    "zod": "4.6.7",
     "@mahoshojo/domain": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "^20",
-    "@typescript-eslint/parser": "^8.50.0",
-    "esbuild": "^0.28.1",
-    "eslint": "^9",
+    "@types/node": "^26.6.12",
+    "@typescript-eslint/parser": "^8.77.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
     "typescript": "^5",
-    "vitest": "^4.1.7"
+    "vitest": "^5.1.2"
   }
 }

@@ -1,8 +1,19 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import Link from 'next/link';
+import {
+  DEFAULT_MODELSCOPE_MODEL,
+  DEFAULT_MODELSCOPE_SIZE,
+  isModelScopePresetSize,
+  type ModelScopePresetSize,
+} from '@mahoshojo/ai-core/modelscope';
+import { CardForgeThemeEditor, CardForgePageView, CardForgeWorkspace, CardForgeSourceFields } from '@mahoshojo/ui-web/card-forge';
+import { ImageGenerationFeedback, ModelScopeSettingsFields } from '@mahoshojo/ui-web/image-generation';
+import { generateTachieWithProgress, type TachieGenerationRequest, type TachieGenerationResult } from '@/lib/tachie/manager';
+import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
 import { useSearchParams } from 'next/navigation';
+import { GameCardFaceDataSchema } from '@mahoshojo/contracts/game-card';
 import {
   type GameCardFaceData,
   type GameCardImageAspectRatio,
@@ -94,30 +105,8 @@ const SAMPLE_CARD_JSON = JSON.stringify(
   2,
 );
 
-const PRESET_COLORS = [
-  '#ff6b9d', '#ef4444', '#f59e0b', '#10b981',
-  '#3b82f6', '#8b5cf6', '#ec4899', '#06b6d4',
-];
-
-const MODELSCOPE_SIZE_OPTIONS = [
-  { value: '928x1664', label: '16:9 竖屏（928×1664）' },
-  { value: '1664x928', label: '16:9 横屏（1664×928）' },
-  { value: '1328x1328', label: '正方形（1328×1328）' },
-  { value: '1104x1472', label: '4:3 竖屏（1104×1472）' },
-  { value: '1472x1104', label: '4:3 横屏（1472×1104）' },
-] as const;
-
-type ModelScopePresetSize = (typeof MODELSCOPE_SIZE_OPTIONS)[number]['value'];
-
-const DEFAULT_MODELSCOPE_SIZE: ModelScopePresetSize = '1328x1328';
-
-const isModelScopePresetSize = (value: unknown): value is ModelScopePresetSize =>
-  typeof value === 'string' && MODELSCOPE_SIZE_OPTIONS.some((option) => option.value === value);
-
 const TACHIE_CREDENTIALS_KEY = 'card-forge-tachie-credentials';
 const TACHIE_REMEMBER_KEY = 'card-forge-tachie-remember';
-
-const DEFAULT_MODELSCOPE_MODEL = 'Stonego/XiabanmostyleV3';
 
 interface TachieCredentials {
   modelscopeToken: string;
@@ -178,10 +167,14 @@ export function CardForgePage() {
   const [imageTab, setImageTab] = useState<'upload' | 'tachie'>('upload');
   const [tachiePrompt, setTachiePrompt] = useState('');
   const [tachieStatus, setTachieStatus] = useState<'idle' | 'generating' | 'success' | 'error'>('idle');
-  const [tachieError, setTachieError] = useState<string | null>(null);
+  const [tachieResult, setTachieResult] = useState<TachieGenerationResult | null>(null);
+  const [tachieProgress, setTachieProgress] = useState(0);
+  const [tachieProgressStatus, setTachieProgressStatus] = useState('');
+  const pendingTachieRequest = useRef<TachieGenerationRequest | null>(null);
 
   const [userProviderConfig, setUserProviderConfig] = useState<UserAIProviderConfig | null>(null);
 
+  const tachieFieldsId = useId();
   const [modelscopeToken, setModelscopeToken] = useState('');
   const [modelscopeModel, setModelscopeModel] = useState(DEFAULT_MODELSCOPE_MODEL);
   const [modelscopeSize, setModelscopeSize] = useState<ModelScopePresetSize>(DEFAULT_MODELSCOPE_SIZE);
@@ -194,8 +187,17 @@ export function CardForgePage() {
   const [isExportingJson, setIsExportingJson] = useState(false);
   const [cardForgeFileError, setCardForgeFileError] = useState<string | null>(null);
   const [imageSizeWarning, setImageSizeWarning] = useState<string | null>(null);
+  const resultRef = useRef<HTMLElement>(null);
+  const beginResultNavigation = useGeneratedResultAutoScroll(resultRef);
   const genAbortRef = useRef<AbortController | null>(null);
   const tachieAbortRef = useRef<AbortController | null>(null);
+
+  const invalidateTachie = useCallback(() => {
+    tachieAbortRef.current?.abort(); tachieAbortRef.current = null;
+    pendingTachieRequest.current = null;
+    setTachieStatus('idle'); setTachieResult(null);
+  }, []);
+  useEffect(() => { invalidateTachie(); }, [sourceCardJson, invalidateTachie]);
 
   useEffect(() => {
     const saved = loadTachieCredentials();
@@ -237,7 +239,7 @@ export function CardForgePage() {
   useEffect(() => {
     return () => {
       genAbortRef.current?.abort();
-      tachieAbortRef.current?.abort();
+      tachieAbortRef.current?.abort(); tachieAbortRef.current = null;
     };
   }, []);
 
@@ -272,6 +274,7 @@ export function CardForgePage() {
     genAbortRef.current?.abort();
     genAbortRef.current = abortController;
 
+    let revealGeneratedResult: ReturnType<typeof beginResultNavigation> | null = null;
     let errorStatus: number | null = null;
     try {
       const authHeader = await authStorage.getAuthHeader();
@@ -290,6 +293,7 @@ export function CardForgePage() {
 
       const generationIntent = generationApiIntentLatch.tryAcquire();
       if (!generationIntent) return;
+      revealGeneratedResult = beginResultNavigation(generationIntent, abortController.signal);
       const resp = await generationIntent.dispatch('/api/generate-game-card', {
         method: 'POST',
         headers,
@@ -309,11 +313,19 @@ export function CardForgePage() {
         throw new Error(errorMessage);
       }
 
-      setFaceData(applyShieldWordsToGameCardFaceData(json.faceData).faceData);
+      const parsedFace = GameCardFaceDataSchema.safeParse(json.faceData);
+      if (!parsedFace.success) {
+        throw new Error('卡面生成结果校验失败，请重试。');
+      }
+
+      invalidateTachie();
+      setFaceData(applyShieldWordsToGameCardFaceData(parsedFace.data).faceData);
       setSourceCardKind(json.sourceCardKind ?? null);
       setThemeColorOverride(null);
       setGenStatus('success');
+      revealGeneratedResult();
     } catch (err) {
+      revealGeneratedResult?.cancel();
       if (isAbortErrorLike(err) || abortController.signal.aborted) {
         setGenStatus('idle');
         return;
@@ -322,7 +334,7 @@ export function CardForgePage() {
       setGenErrorStatus(errorStatus);
       setGenStatus('error');
     }
-  }, [generationApiIntentLatch, sourceCardJson, customInstructions, userProviderConfig]);
+  }, [beginResultNavigation, generationApiIntentLatch, sourceCardJson, customInstructions, userProviderConfig, invalidateTachie]);
 
   const handleStopGeneration = useCallback(() => {
     genAbortRef.current?.abort(STREAM_ABORT_REASON_USER);
@@ -357,9 +369,11 @@ export function CardForgePage() {
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    invalidateTachie();
     setImageSizeWarning(getImageSizeWarning(file.size));
     const reader = new FileReader();
     reader.onload = () => {
+      invalidateTachie();
       setImageUrl(String(reader.result ?? ''));
       setImageSource('uploaded');
       setImageTransform(DEFAULT_IMAGE_TRANSFORM);
@@ -370,98 +384,47 @@ export function CardForgePage() {
 
   const normalizedModelscopeToken = normalizeModelScopeToken(modelscopeToken);
 
-  const handleTachieGenerate = useCallback(async () => {
-    if (!tachiePrompt.trim()) {
-      setTachieError('请输入提示词');
-      setTachieStatus('error');
-      return;
+  const handleTachieGenerate = useCallback(async (resume = false) => {
+    if (tachieAbortRef.current) return;
+    const frozen = resume ? pendingTachieRequest.current : {
+      source: 'modelscope', modelscopeToken: normalizedModelscopeToken,
+      modelscopeModel, modelscopeSize, prompt: `${tachiePrompt.trim()}, 二次元, 精致立绘`,
+    } satisfies TachieGenerationRequest;
+    if (!frozen || (resume && !tachieResult?.generateUuid)) return;
+    if (!resume && (!tachiePrompt.trim() || !normalizedModelscopeToken)) {
+      setTachieResult({ success: false, error: !tachiePrompt.trim() ? '请输入提示词' : '请填写 ModelScope API 令牌' });
+      setTachieStatus('error'); return;
     }
-    if (!normalizedModelscopeToken) {
-      setTachieError('请填写 ModelScope API 令牌');
-      setTachieStatus('error');
-      return;
-    }
-    setTachieStatus('generating');
-    setTachieError(null);
-
-    const abortController = new AbortController();
-    tachieAbortRef.current?.abort();
-    tachieAbortRef.current = abortController;
-
-    if (rememberTachieCreds) {
-      saveTachieCredentials({
-        modelscopeToken: normalizedModelscopeToken,
-        modelscopeModel: modelscopeModel.trim() || DEFAULT_MODELSCOPE_MODEL,
-        modelscopeSize,
-      });
-    }
-
+    const controller = new AbortController();
+    tachieAbortRef.current = controller;
+    pendingTachieRequest.current = frozen;
+    const resumeTaskId = resume ? tachieResult?.generateUuid : undefined;
+    setTachieStatus('generating'); setTachieResult(null); setTachieProgress(0);
+    setTachieProgressStatus(resume ? '正在查询原任务…' : '正在提交生成任务…');
     try {
-      const authHeader = await authStorage.getAuthHeader();
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (authHeader) headers['Authorization'] = authHeader;
-
-      const resp = await fetch('/api/tachie/generate', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          source: 'modelscope',
-          modelscopeToken: normalizedModelscopeToken,
-          prompt: `${tachiePrompt.trim()}, 二次元, 精致立绘`,
-          modelscopeModel: modelscopeModel.trim() || DEFAULT_MODELSCOPE_MODEL,
-          modelscopeSize,
-        }),
-        signal: abortController.signal,
+      if (!resume && rememberTachieCreds) saveTachieCredentials({
+        modelscopeToken: normalizedModelscopeToken, modelscopeModel: modelscopeModel.trim() || DEFAULT_MODELSCOPE_MODEL, modelscopeSize,
       });
-
-      const { payload } = await readJsonOrTextFromResponse(resp);
-      const json = payload as { error?: string; message?: string; details?: string; generateUuid?: string; taskId?: string };
-
-      if (!resp.ok) {
-        const errorMessage = resolveApiErrorMessage({
-          payload,
-          fallback: `立绘生成请求失败 (${resp.status})`,
-        });
-        throw new Error(errorMessage);
-      }
-
-      const generateUuid = json.generateUuid ?? json.taskId;
-      if (!generateUuid) {
-        throw new Error('未获取到生成任务 ID');
-      }
-
-      const statusResp = await fetch(
-        `/api/tachie/status?uuid=${encodeURIComponent(generateUuid)}&source=modelscope`,
-        {
-          headers: authHeader ? { Authorization: authHeader } : {},
-          signal: abortController.signal,
-        },
-      );
-      const statusJson = await statusResp.json();
-
-      if (statusJson.imageUrl) {
-        setImageUrl(statusJson.imageUrl);
-        setImageSource('generated');
-        setImageTransform(DEFAULT_IMAGE_TRANSFORM);
-        setImageAspectRatio(DEFAULT_GAME_CARD_IMAGE_ASPECT_RATIO);
+      const result = await generateTachieWithProgress({ ...frozen, signal: controller.signal, resumeTaskId }, (progress, status) => {
+        if (tachieAbortRef.current !== controller) return;
+        setTachieProgress(progress); setTachieProgressStatus(status);
+      });
+      if (tachieAbortRef.current !== controller) return;
+      setTachieResult(result);
+      if (result.success && result.imageUrl) {
+        setImageUrl(result.imageUrl); setImageSource('generated');
+        setImageTransform(DEFAULT_IMAGE_TRANSFORM); setImageAspectRatio(DEFAULT_GAME_CARD_IMAGE_ASPECT_RATIO);
         setTachieStatus('success');
-      } else {
-        setTachieError('立绘生成中，请稍后在此页面刷新或使用上传方式');
-        setTachieStatus('error');
-      }
-    } catch (err) {
-      if (isAbortErrorLike(err) || abortController.signal.aborted) {
-        setTachieStatus('idle');
-        return;
-      }
-      setTachieError(err instanceof Error ? err.message : String(err));
+      } else setTachieStatus('error');
+      if (result.outcome !== 'stopped' && result.outcome !== 'unresolved') pendingTachieRequest.current = null;
+    } catch (error) {
+      if (tachieAbortRef.current !== controller) return;
+      setTachieResult({ success: false, error: error instanceof Error ? error.message : '生成失败' });
       setTachieStatus('error');
+    } finally {
+      if (tachieAbortRef.current === controller) tachieAbortRef.current = null;
     }
-  }, [tachiePrompt, normalizedModelscopeToken, modelscopeModel, modelscopeSize, rememberTachieCreds]);
-
-  const handleStopTachie = useCallback(() => {
-    tachieAbortRef.current?.abort(STREAM_ABORT_REASON_USER);
-  }, []);
+  }, [tachiePrompt, normalizedModelscopeToken, modelscopeModel, modelscopeSize, rememberTachieCreds, tachieResult]);
 
   const handleExportJson = useCallback(async () => {
     if (!effectiveFaceData || isExportingJson) return;
@@ -497,6 +460,7 @@ export function CardForgePage() {
   }, [effectiveFaceData, imageAspectRatio, imageSource, imageTransform, imageUrl, isExportingJson]);
 
   const handleImportJson = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    invalidateTachie();
     const input = event.currentTarget;
     const file = input.files?.[0];
     input.value = '';
@@ -508,6 +472,8 @@ export function CardForgePage() {
       if (importedSafety.hasSensitiveWords) {
         throw new Error('导入的卡面含敏感词，已拒绝载入。');
       }
+      // Import may have awaited file I/O/safety while a new image task started.
+      invalidateTachie();
       setFaceData(applyShieldWordsToGameCardFaceData(imported.faceData).faceData);
       setImageUrl(imported.imageUrl);
       setImageSource(imported.imageSource);
@@ -538,19 +504,26 @@ export function CardForgePage() {
   };
 
   return (
-    <div className="card-forge-shell magic-background-white min-h-[100dvh] pb-12">
-      <div className="mx-auto px-4 max-w-7xl">
-        {/* 标题 */}
-        <div className="pt-8 pb-6 text-center">
-          <h1 className="text-3xl md:text-4xl font-bold mb-2 card-forge-title">
-            卡牌工坊
-          </h1>
-          <p className="text-sm text-[var(--app-text-muted)]">
-            将角色卡 / 情景卡数据转化为卡牌游戏风格的精美卡面
-          </p>
-        </div>
+    <CardForgePageView homeLink={<Link href="/" className="text-sm text-[var(--app-accent-strong)] hover:underline">返回首页</Link>} overlays={<>
+      <BattleDataModal
+        isOpen={isDataCardModalOpen}
+        onClose={() => setIsDataCardModalOpen(false)}
+        onSelectCard={handleSelectOnlineDataCard}
+        selectedType="all"
+        allowedTypes={[...ONLINE_DATA_CARD_TYPES]}
+        visibleTabs={['my', 'public', 'favorites']}
+        initialTab="public"
+        selectionMode="single"
+        titleOverride="选择数据卡"
+      />
 
-        <div className="grid grid-cols-1 lg:grid-cols-[1fr_minmax(380px,420px)] gap-6 items-start">
+      <ImagePreviewModal
+        isOpen={previewImageUrl !== null}
+        imageUrl={previewImageUrl}
+        onClose={() => setPreviewImageUrl(null)}
+      />
+    </>}>
+      <CardForgeWorkspace>
           {/* 左侧：输入区 */}
           <div className="space-y-4 min-w-0">
             {/* 数据卡输入 */}
@@ -583,26 +556,8 @@ export function CardForgePage() {
                   </button>
                 </div>
               </div>
-              <textarea
-                value={sourceCardJson}
-                onChange={(e) => setSourceCardJson(e.target.value)}
-                placeholder="可直接粘贴角色卡 / 情景卡 JSON，也可从本地文件或线上数据卡填入"
-                className="input-field w-full font-mono text-xs"
-                rows={10}
-                style={{ resize: 'vertical', minHeight: '200px' }}
-              />
-
-              <div>
-                <label className="input-label text-xs">附加要求（可选）</label>
-                <textarea
-                  value={customInstructions}
-                  onChange={(e) => setCustomInstructions(e.target.value)}
-                  placeholder="例如：希望这张卡偏向控制型、稀有度至少为史诗…"
-                  className="input-field w-full text-sm"
-                  rows={2}
-                  style={{ resize: 'vertical' }}
-                />
-              </div>
+              <CardForgeSourceFields sourceCardJson={sourceCardJson} customInstructions={customInstructions}
+                onSourceCardJsonChange={setSourceCardJson} onCustomInstructionsChange={setCustomInstructions} />
 
               <TokenIndicator
                 text={tokenEstimateText}
@@ -694,6 +649,7 @@ export function CardForgePage() {
                     <button
                       type="button"
                       onClick={() => {
+                        invalidateTachie();
                         setImageUrl(null);
                         setImageSource(null);
                         setImageSizeWarning(null);
@@ -715,7 +671,7 @@ export function CardForgePage() {
                 <div className="space-y-3">
                   {/* ModelScope 配置 */}
                   <div className="space-y-2">
-                    <label className="input-label text-xs">
+                    <label htmlFor={`${tachieFieldsId}-token`} className="input-label text-xs">
                       ModelScope API 令牌
                       <a
                         href="https://modelscope.cn/my/myaccesstoken"
@@ -727,6 +683,7 @@ export function CardForgePage() {
                       </a>
                     </label>
                     <input
+                      id={`${tachieFieldsId}-token`}
                       type="password"
                       value={modelscopeToken}
                       onChange={(e) => setModelscopeToken(e.target.value)}
@@ -736,32 +693,8 @@ export function CardForgePage() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-2">
-                      <label className="input-label text-xs">图片尺寸</label>
-                      <select
-                        value={modelscopeSize}
-                        onChange={(e) => setModelscopeSize(e.target.value as ModelScopePresetSize)}
-                        className="input-field w-full text-sm"
-                      >
-                        {MODELSCOPE_SIZE_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="space-y-2">
-                      <label className="input-label text-xs">模型（可选）</label>
-                      <input
-                        type="text"
-                        value={modelscopeModel}
-                        onChange={(e) => setModelscopeModel(e.target.value)}
-                        placeholder={DEFAULT_MODELSCOPE_MODEL}
-                        className="input-field w-full text-sm font-mono"
-                      />
-                    </div>
-                  </div>
+                  <ModelScopeSettingsFields compact size={modelscopeSize} onSizeChange={setModelscopeSize}
+                    model={{ value: modelscopeModel, onChange: setModelscopeModel }} />
 
                   <div className="flex items-center gap-3">
                     <label className="flex items-center gap-1.5 text-xs text-[var(--app-text-muted)] cursor-pointer">
@@ -787,8 +720,9 @@ export function CardForgePage() {
                   </div>
 
                   <div>
-                    <label className="input-label text-xs">提示词</label>
+                    <label htmlFor={`${tachieFieldsId}-prompt`} className="input-label text-xs">提示词</label>
                     <textarea
+                      id={`${tachieFieldsId}-prompt`}
                       value={tachiePrompt}
                       onChange={(e) => setTachiePrompt(e.target.value)}
                       placeholder="输入角色外观描述，用于生成立绘插图"
@@ -797,29 +731,18 @@ export function CardForgePage() {
                       style={{ resize: 'vertical' }}
                     />
                   </div>
-                  {tachieStatus === 'generating' ? (
-                    <StreamStopButton onClick={handleStopTachie} label="停止生成" className="w-full text-sm" />
-                  ) : (
-                    <button
-                      onClick={handleTachieGenerate}
-                      disabled={!normalizedModelscopeToken}
-                      className="generate-button w-full text-sm"
-                    >
-                      生成立绘
-                    </button>
-                  )}
-                  {tachieStatus === 'error' && tachieError && (
-                    <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
-                      {tachieError}
-                    </div>
-                  )}
-                  {tachieStatus === 'success' && (
-                    <div className="rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-xs text-green-700 dark:border-green-800 dark:bg-green-950/40 dark:text-green-300">
-                      立绘生成成功！
-                    </div>
-                  )}
-                  <p className="text-xs text-gray-400 dark:text-gray-500">
-                    注：立绘生成通过 ModelScope 异步执行，可能需要等待一段时间。如生成未立即完成，可稍后重试或使用上传方式。
+                  <button type="button" onClick={() => void handleTachieGenerate()}
+                    disabled={tachieStatus === 'generating' || !normalizedModelscopeToken}
+                    className="generate-button w-full text-sm">生成立绘</button>
+                  <ImageGenerationFeedback busy={tachieStatus === 'generating'} progress={tachieProgress}
+                    statusText={tachieProgressStatus} error={tachieResult?.error} taskId={tachieResult?.generateUuid}
+                    outcome={tachieResult?.outcome} onStop={() => tachieAbortRef.current?.abort()}
+                    onResume={tachieStatus !== 'generating' && tachieResult?.generateUuid && pendingTachieRequest.current
+                      && (tachieResult.outcome === 'stopped' || tachieResult.outcome === 'unresolved')
+                      ? () => void handleTachieGenerate(true) : undefined} />
+                  {tachieStatus === 'success' && <p role="status" className="text-sm text-(--app-text)">立绘生成成功！</p>}
+                  <p className="text-xs text-(--app-text-muted)">
+                    ModelScope 异步生成；停止等待不会取消远端任务。查询失败可继续查询原任务，无需再次生图。
                   </p>
                 </div>
               )}
@@ -840,41 +763,7 @@ export function CardForgePage() {
 
             {/* 主题色 */}
             {effectiveFaceData && (
-              <section className="card-forge-panel rounded-2xl p-5 space-y-4">
-                <h2 className="text-lg font-semibold text-[var(--app-text)]">主题色</h2>
-                <div className="flex flex-wrap gap-2">
-                  {PRESET_COLORS.map((color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      onClick={() => setThemeColorOverride(color)}
-                      className="w-8 h-8 rounded-full border-2 transition-transform hover:scale-110"
-                      style={{
-                        backgroundColor: color,
-                        borderColor:
-                          (themeColorOverride ?? effectiveFaceData.themeColor) === color
-                            ? '#fff'
-                            : 'transparent',
-                        boxShadow:
-                          (themeColorOverride ?? effectiveFaceData.themeColor) === color
-                            ? `0 0 0 2px ${color}`
-                            : 'none',
-                      }}
-                    />
-                  ))}
-                  <label className="w-8 h-8 rounded-full border-2 border-gray-300 dark:border-gray-600 cursor-pointer flex items-center justify-center overflow-hidden relative">
-                    <input
-                      type="color"
-                      value={themeColorOverride ?? effectiveFaceData.themeColor}
-                      onChange={(e) => setThemeColorOverride(e.target.value)}
-                      className="opacity-0 absolute w-8 h-8"
-                      aria-label="自定义主题色"
-                    />
-                    <span className="text-xs">+</span>
-                  </label>
-                </div>
-
-              </section>
+              <CardForgeThemeEditor color={themeColorOverride ?? effectiveFaceData.themeColor} onChange={setThemeColorOverride} />
             )}
 
             {/* 卡面存档 */}
@@ -914,7 +803,7 @@ export function CardForgePage() {
 
           {/* 右侧：预览区 */}
           <div className="lg:sticky lg:top-4 lg:self-start">
-            <section className="card-forge-panel rounded-2xl p-5">
+            <section ref={resultRef} className="card-forge-panel rounded-2xl p-5">
               <h2 className="text-lg font-semibold text-[var(--app-text)] mb-4 text-center">卡面预览</h2>
               {effectiveFaceData ? (
                 <div className="flex flex-col items-center">
@@ -970,32 +859,7 @@ export function CardForgePage() {
               )}
             </section>
           </div>
-        </div>
-
-        <div className="mt-8 text-center">
-          <Link href="/" className="text-sm text-[var(--app-accent-strong)] hover:underline">
-            返回首页
-          </Link>
-        </div>
-      </div>
-
-      <BattleDataModal
-        isOpen={isDataCardModalOpen}
-        onClose={() => setIsDataCardModalOpen(false)}
-        onSelectCard={handleSelectOnlineDataCard}
-        selectedType="all"
-        allowedTypes={[...ONLINE_DATA_CARD_TYPES]}
-        visibleTabs={['my', 'public', 'favorites']}
-        initialTab="public"
-        selectionMode="single"
-        titleOverride="选择数据卡"
-      />
-
-      <ImagePreviewModal
-        isOpen={previewImageUrl !== null}
-        imageUrl={previewImageUrl}
-        onClose={() => setPreviewImageUrl(null)}
-      />
-    </div>
+      </CardForgeWorkspace>
+    </CardForgePageView>
   );
 }

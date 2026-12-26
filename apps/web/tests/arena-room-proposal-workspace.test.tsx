@@ -117,6 +117,27 @@ afterEach(async () => {
 });
 
 describe('Arena room Proposal workspace', () => {
+  it('Android Edge 取消预设角色保存后可再打开，提案配置保持原值', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 10; K) EdgA/151.0.0.0');
+    const showSaveFilePicker = vi.fn().mockRejectedValue(new DOMException('Picker closed', 'AbortError'));
+    vi.stubGlobal('showSaveFilePicker', showSaveFilePicker);
+    const editor = createRoomProposalArenaEditorSession({
+      roomId: 'room-1', roomEpoch: 'epoch-1', revision: 7, sharedConfig,
+    });
+    const original = editor.memberModel.exportSharedConfig();
+    const controller = { submitProposal: vi.fn(), withdrawProposal: vi.fn(), endProposalTracking: vi.fn(), reconnect: vi.fn() };
+
+    await act(async () => root.render(<ArenaRoomProposalWorkspaceView editor={editor} state={state} controller={controller} />));
+    const link = container.querySelector<HTMLAnchorElement>('a[aria-label="下载预设：翠雀"]')!;
+    const clickDownload = () => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    await act(async () => { expect(clickDownload()).toBe(false); });
+    await act(async () => { expect(clickDownload()).toBe(false); });
+    expect(showSaveFilePicker).toHaveBeenCalledTimes(2);
+    expect(showSaveFilePicker).toHaveBeenNthCalledWith(1, { suggestedName: 'M01_centaurea.json' });
+    expect(showSaveFilePicker).toHaveBeenLastCalledWith({ suggestedName: 'M01_centaurea.json' });
+    expect(editor.memberModel.exportSharedConfig()).toEqual(original);
+  });
+
   it('复用 Arena 编辑控件产生完整 typed diff，且公开数据卡不携带正文', async () => {
     const editor = createRoomProposalArenaEditorSession({
       roomId: 'room-1',
@@ -127,7 +148,7 @@ describe('Arena room Proposal workspace', () => {
     const controller = {
       submitProposal: vi.fn(async () => undefined),
       withdrawProposal: vi.fn(async () => undefined),
-      reconnect: vi.fn(),
+      endProposalTracking: vi.fn(), reconnect: vi.fn(),
     } satisfies Pick<ArenaRoomController, 'reconnect' | 'submitProposal' | 'withdrawProposal'>;
 
     await act(async () => root.render(
@@ -146,7 +167,8 @@ describe('Arena room Proposal workspace', () => {
 
     await act(async () => button('浏览在线角色库').click());
     const modal = container.querySelector('[data-testid="battle-data-modal"]');
-    expect(modal?.getAttribute('data-visible-tabs')).toBe('public,recommended');
+    // 管理员推荐现在作为公开库高级筛选，不再是独立页签。
+    expect(modal?.getAttribute('data-visible-tabs')).toBe('public');
     expect(modal?.getAttribute('data-allow-deck-import')).toBe('false');
     expect(modal?.getAttribute('data-allow-card-details')).toBe('false');
     expect(container.textContent).not.toContain('上传');
@@ -325,7 +347,7 @@ describe('Arena room Proposal workspace', () => {
     const controller = {
       submitProposal: vi.fn(async () => undefined),
       withdrawProposal: vi.fn(async () => undefined),
-      reconnect: vi.fn(),
+      endProposalTracking: vi.fn(), reconnect: vi.fn(),
     } satisfies Pick<ArenaRoomController, 'reconnect' | 'submitProposal' | 'withdrawProposal'>;
 
     await act(async () => root.render(
@@ -403,7 +425,7 @@ describe('Arena room Proposal workspace', () => {
     const controller = {
       submitProposal: vi.fn(async () => undefined),
       withdrawProposal: vi.fn(async () => undefined),
-      reconnect: vi.fn(),
+      endProposalTracking: vi.fn(), reconnect: vi.fn(),
     } satisfies Pick<ArenaRoomController, 'reconnect' | 'submitProposal' | 'withdrawProposal'>;
 
     await act(async () => root.render(
@@ -454,7 +476,7 @@ describe('Arena room Proposal workspace', () => {
     const controller = {
       submitProposal: vi.fn(async () => undefined),
       withdrawProposal: vi.fn(async () => undefined),
-      reconnect: vi.fn(),
+      endProposalTracking: vi.fn(), reconnect: vi.fn(),
     } satisfies Pick<ArenaRoomController, 'reconnect' | 'submitProposal' | 'withdrawProposal'>;
 
     await act(async () => root.render(
@@ -500,7 +522,7 @@ describe('Arena room Proposal workspace', () => {
     const controller = {
       submitProposal: vi.fn(async () => undefined),
       withdrawProposal: vi.fn(async () => undefined),
-      reconnect: vi.fn(),
+      endProposalTracking: vi.fn(), reconnect: vi.fn(),
     } satisfies Pick<ArenaRoomController, 'reconnect' | 'submitProposal' | 'withdrawProposal'>;
 
     await act(async () => root.render(
@@ -558,7 +580,7 @@ describe('Arena room Proposal workspace', () => {
     const controller = {
       submitProposal: vi.fn(async () => undefined),
       withdrawProposal: vi.fn(async () => undefined),
-      reconnect: vi.fn(),
+      endProposalTracking: vi.fn(), reconnect: vi.fn(),
     } satisfies Pick<ArenaRoomController, 'reconnect' | 'submitProposal' | 'withdrawProposal'>;
     let releaseMatch!: (value: unknown) => void;
     const pendingMatch = new Promise((resolve) => { releaseMatch = resolve; });
@@ -627,7 +649,7 @@ describe('Arena room Proposal workspace', () => {
     const controller = {
       submitProposal: vi.fn(async () => undefined),
       withdrawProposal: vi.fn(async () => undefined),
-      reconnect: vi.fn(),
+      endProposalTracking: vi.fn(), reconnect: vi.fn(),
     } satisfies Pick<ArenaRoomController, 'reconnect' | 'submitProposal' | 'withdrawProposal'>;
 
     await act(async () => root.render(
@@ -670,7 +692,7 @@ describe('旧基准草稿提交策略', () => {
       revision: 8, sharedConfig: { ...sharedConfig, userGuidance: '房主已改C' },
     } } };
     editor.sync(latest.session.snapshot);
-    const controller = { submitProposal: vi.fn(async () => undefined), withdrawProposal: vi.fn(async () => undefined), reconnect: vi.fn() };
+    const controller = { submitProposal: vi.fn(async () => undefined), withdrawProposal: vi.fn(async () => undefined), endProposalTracking: vi.fn(), reconnect: vi.fn() };
     await act(async () => root.render(<ArenaRoomProposalWorkspaceView editor={editor} state={latest} controller={controller} />));
     expect(container.textContent).toContain('草稿仍可提交，冲突项将由房主审阅决定');
     expect(editor.store.getState()).toMatchObject({ baselineRevision: 7, stale: true, dirty: true });
@@ -684,7 +706,7 @@ describe('旧基准草稿提交策略', () => {
     const editor = createRoomProposalArenaEditorSession(state.session!.snapshot);
     editor.update((draft) => ({ ...draft, userGuidance: 'B' }));
     editor.sync({ ...state.session!.snapshot, roomEpoch: 'epoch-2' });
-    const controller = { submitProposal: vi.fn(async () => undefined), withdrawProposal: vi.fn(async () => undefined), reconnect: vi.fn() };
+    const controller = { submitProposal: vi.fn(async () => undefined), withdrawProposal: vi.fn(async () => undefined), endProposalTracking: vi.fn(), reconnect: vi.fn() };
     await act(async () => root.render(<ArenaRoomProposalWorkspaceView editor={editor} state={state} controller={controller} />));
     expect(container.textContent).toContain('房间实例已变化，请重新同步');
     expect(button('预览提案').disabled).toBe(true);

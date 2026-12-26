@@ -112,8 +112,17 @@ CREATE TABLE IF NOT EXISTS data_cards (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   deleted_at DATETIME,                   -- 软删除标记，存在值则表示位于回收站
+  recycle_generation TEXT,               -- 每次进入回收站的新代际；恢复时保留
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+CREATE TRIGGER data_cards_recycle_generation
+AFTER UPDATE OF deleted_at ON data_cards
+WHEN OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL
+  AND (NEW.recycle_generation IS NULL OR NEW.recycle_generation IS OLD.recycle_generation)
+BEGIN
+  UPDATE data_cards SET recycle_generation = lower(hex(randomblob(16))) WHERE id = NEW.id;
+END;
 
 CREATE INDEX idx_data_cards_user_id ON data_cards(user_id);
 CREATE INDEX idx_data_cards_type ON data_cards(type);
@@ -126,6 +135,33 @@ CREATE INDEX idx_data_cards_deleted_at ON data_cards(deleted_at);
 CREATE INDEX idx_data_cards_is_recommended ON data_cards(is_recommended);
 CREATE INDEX IF NOT EXISTS idx_data_cards_public_approved_type_created_at
   ON data_cards(type, is_public, review_status, deleted_at, created_at DESC);
+
+-- 公开摘要保留 NULL 回退与 id 并列顺序；只索引可公开展示的行。
+-- is_public/review_status 前缀让绑定参数查询在尚无统计信息时也能选择索引。
+CREATE INDEX IF NOT EXISTS idx_data_cards_public_summary_created
+  ON data_cards(is_public, review_status,
+    COALESCE(created_at, updated_at) DESC, COALESCE(updated_at, created_at) DESC,
+    id DESC, type, user_id)
+  WHERE is_public = 1 AND review_status = 'approved' AND deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_data_cards_public_summary_likes
+  ON data_cards(is_public, review_status,
+    COALESCE(like_count, 0) DESC, COALESCE(updated_at, created_at) DESC,
+    id DESC, type, user_id)
+  WHERE is_public = 1 AND review_status = 'approved' AND deleted_at IS NULL;
+
+-- 单类型入口使用 type 等值前缀；避免统计信息促使优化器退回原始时间索引并排序。
+CREATE INDEX IF NOT EXISTS idx_data_cards_public_summary_type_created
+  ON data_cards(is_public, review_status, type,
+    COALESCE(created_at, updated_at) DESC, COALESCE(updated_at, created_at) DESC,
+    id DESC, user_id)
+  WHERE is_public = 1 AND review_status = 'approved' AND deleted_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_data_cards_public_summary_type_likes
+  ON data_cards(is_public, review_status, type,
+    COALESCE(like_count, 0) DESC, COALESCE(updated_at, created_at) DESC,
+    id DESC, user_id)
+  WHERE is_public = 1 AND review_status = 'approved' AND deleted_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS data_card_interactions (
   id TEXT PRIMARY KEY NOT NULL,
@@ -444,6 +480,7 @@ CREATE TABLE IF NOT EXISTS crowd_review_assignments (
   decision_note TEXT,
   post_vote_summary_json TEXT NOT NULL DEFAULT '{}',
   post_vote_summary_seen_at TEXT,
+  detail_viewed_at TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (crowd_review_round_id) REFERENCES crowd_review_rounds(id) ON DELETE CASCADE,
@@ -1128,3 +1165,33 @@ CREATE TABLE IF NOT EXISTS user_message_state (
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+-- 自动审查裁决审计：记录每次模型裁决的证据，不存卡面原文（仅存内容哈希）；
+-- data_card_id 不加外键——卡片删除后审计行仍须保留。
+CREATE TABLE IF NOT EXISTS auto_review_decisions (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id INTEGER NOT NULL,
+  target_kind TEXT NOT NULL CHECK(target_kind IN ('card', 'update')),  -- 审核对象：卡本体 / 待审更新
+  data_card_id TEXT NOT NULL,
+  update_id TEXT,                          -- target_kind='update' 时的待审更新行 id
+  content_hash TEXT NOT NULL,              -- 审核时观测的 (name,description,data,type) SHA-256
+  reviewed_updated_at TEXT,                -- 审核时观测的行 updated_at
+  backend_id TEXT NOT NULL,                -- 配置条目 id
+  backend_kind TEXT NOT NULL,              -- jev-decisions / omni-moderation / nemotron / llm
+  model TEXT,
+  verdict TEXT NOT NULL CHECK(verdict IN ('approve', 'reject', 'uncertain')),
+  action TEXT NOT NULL CHECK(action IN ('approve', 'reject', 'pending')),  -- 策略落地动作
+  applied BOOLEAN NOT NULL DEFAULT 0,      -- DB 写入是否实际生效（快照守卫未命中=0）
+  score REAL,
+  category TEXT,
+  reason TEXT,
+  input_truncated BOOLEAN NOT NULL DEFAULT 0,
+  input_parse_error BOOLEAN NOT NULL DEFAULT 0,
+  latency_ms INTEGER,
+  attempted_backends TEXT,                 -- JSON 数组：依次尝试过的后端 id
+  details_json TEXT,                       -- 截断后的后端原生明细
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_auto_review_decisions_card ON auto_review_decisions(data_card_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_auto_review_decisions_user ON auto_review_decisions(user_id, created_at);

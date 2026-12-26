@@ -3,6 +3,7 @@ import { ArenaMultiplayerParticipationSchema } from '@mahoshojo/contracts/arena-
 
 import {
   generationCancelCode,
+  isRoomGenerationAdmission,
   isArenaGenerationPersistenceWarning,
   isArenaPreparationSeed,
   isArenaPreparationVersion,
@@ -17,6 +18,7 @@ import type {
   GenerationTerminal,
   GenerationStatus,
 } from '@mahoshojo/hosted-api/arena-generation/service';
+import { createArenaRoomRedisKeyspace } from '../arena-room/redis-room-keyspace';
 import { isSafePublicAiErrorProjection } from '@mahoshojo/hosted-api/regular-generation';
 
 const DEFAULT_ACTIVE_TTL_SECONDS = 3_600;
@@ -26,6 +28,7 @@ const MAX_READ_EVENTS = 256;
 const MIN_BLOCKING_READ_MS = 1;
 const MAX_BLOCKING_READ_MS = 1_000;
 const KEY_PREFIX = 'mahoshojo:gen:v1';
+const PRE_CANCELLED_PAYLOAD_HASH = '__PRE_CANCELLED__';
 
 const normalizeBlockingReadMs = (blockMs: number): number => {
   if (!Number.isFinite(blockMs)) {
@@ -65,18 +68,105 @@ export type RedisGenerationReplayStoreOptions = {
   activeTtlSeconds?: number;
   terminalTtlSeconds?: number;
   maxEvents?: number;
+  /** Phase B opt-in for new reservations only; existing layouts are never migrated. */
+  enableSnapshotSidecar?: boolean;
 };
 
 type StoredGenerationState = Omit<GenerationReplayStoreState, 'actorKey'> & {
+  strictRandomMatch?: boolean;
+  identityCheckPending?: boolean;
   actorHash: string;
   reservationKey: string;
+  storageVersion?: 1 | 2;
+  snapshotMeta?: SnapshotMetadata | null;
 };
+
+type SnapshotMetadata = Pick<GenerationSnapshot, 'status' | 'lastEventId' | 'updatedAt'> & { digest: string };
+
+// All mutation scripts use [state, events, reservation, snapshot]. Identity
+// discovery is only a hint: validate against the current state before any write.
+const STATE_HELPERS = `
+local function validateState(state)
+  if state.storageVersion ~= nil and state.storageVersion ~= 1 and state.storageVersion ~= 2 then
+    error('REDIS_GENERATION_STORAGE_VERSION_INVALID')
+  end
+  if state.strictRandomMatch ~= nil and type(state.strictRandomMatch) ~= 'boolean' then
+    error('REDIS_GENERATION_STATE_INVALID')
+  end
+  if state.identityCheckPending ~= nil and type(state.identityCheckPending) ~= 'boolean' then
+    error('REDIS_GENERATION_STATE_INVALID')
+  end
+  if state.reservationKey ~= KEYS[3] then error('REDIS_GENERATION_IDENTITY_CHANGED') end
+  local reservation = redis.call('GET', KEYS[3])
+  if reservation and cjson.decode(reservation).generationId ~= state.generationId then
+    error('REDIS_GENERATION_IDENTITY_CHANGED')
+  end
+end
+local function retain(state, ttl)
+  redis.call('PEXPIRE', KEYS[3], ttl)
+  if state.storageVersion == 2 then
+    redis.call('PEXPIRE', KEYS[2], ttl)
+    redis.call('PEXPIRE', KEYS[4], ttl)
+  end
+end
+`;
+
+const SNAPSHOT_HELPERS = `
+local function saveSnapshot(state, snapshot, encoded, ttl)
+  if state.storageVersion == 2 then
+    state.snapshot = cjson.null
+    state.snapshotMeta = {
+      status = snapshot.status, lastEventId = snapshot.lastEventId,
+      updatedAt = snapshot.updatedAt, digest = redis.sha1hex(encoded)
+    }
+    redis.call('SET', KEYS[4], encoded, 'PX', ttl)
+  else
+    state.snapshot = snapshot
+  end
+end
+`;
+
+const DISCOVER_IDENTITY_SCRIPT = `
+-- GEN_DISCOVER_IDENTITY
+local raw = redis.call('GET', KEYS[1])
+if not raw then return '' end
+local state = cjson.decode(raw)
+if state.storageVersion ~= nil and state.storageVersion ~= 1 and state.storageVersion ~= 2 then
+  return redis.error_reply('REDIS_GENERATION_STORAGE_VERSION_INVALID')
+end
+return state.reservationKey
+`;
+
+// Return raw strings without decoding/re-encoding either body in Redis.
+const READ_STATE_SCRIPT = `
+-- GEN_READ_STATE
+return { redis.call('GET', KEYS[1]) or '', redis.call('GET', KEYS[2]) or '' }
+`;
 
 const RESERVATION_SCRIPT = `
 -- GEN_RESERVE_V1
 local existing = redis.call('GET', KEYS[1])
 if existing then
   local reservation = cjson.decode(existing)
+  if reservation.preCancelled == true and reservation.payloadHash == '__PRE_CANCELLED__' then
+    local rawState = redis.call('GET', KEYS[2])
+    if not rawState then return { 'pre-cancel-pending', '', '', '' } end
+    local state = cjson.decode(rawState)
+    if state.identityCheckPending == true then return { 'pre-cancel-pending', '', '', '' } end
+    if (state.identityCheckPending ~= nil and type(state.identityCheckPending) ~= 'boolean')
+      or state.generationId ~= reservation.generationId or state.payloadHash ~= '__PRE_CANCELLED__'
+      or state.status ~= 'cancelled' or type(state.terminal) ~= 'table' or state.terminal.status ~= 'cancelled' then
+      return { 'conflict', '', '', '' }
+    end
+    reservation.payloadHash = ARGV[1]
+    reservation.preCancelled = nil
+    local reqTtl = redis.call('PTTL', KEYS[1])
+    redis.call('SET', KEYS[1], cjson.encode(reservation), 'PX', reqTtl > 0 and reqTtl or ARGV[3])
+    state.payloadHash = ARGV[1]
+    local stateTtl = redis.call('PTTL', KEYS[2])
+    redis.call('SET', KEYS[2], cjson.encode(state), 'PX', stateTtl > 0 and stateTtl or ARGV[3])
+    return { 'reused', reservation.generationId, '', '' }
+  end
   if reservation.payloadHash == ARGV[1] then
     local seed = reservation.preparationSeed
     local version = reservation.preparationVersion
@@ -89,43 +179,198 @@ end
 if redis.call('EXISTS', KEYS[2]) == 1 then
   return redis.error_reply('GENERATION_ID_CONFLICT')
 end
+redis.call('DEL', KEYS[3])
 redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
 redis.call('SET', KEYS[2], ARGV[4], 'PX', ARGV[3])
 return { 'created', ARGV[5], ARGV[6], ARGV[7] }
 `;
 
-const MARK_RUNNING_SCRIPT = `
+// The same producer that created the reservation can clear the admission
+// marker only while its reserved lease is still valid. Preserve the existing
+// Redis TTL; this operation neither extends the lease nor starts a provider.
+const CONFIRM_IDENTITY_SCRIPT = `${STATE_HELPERS}
+-- GEN_CONFIRM_IDENTITY_V1
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local state = cjson.decode(raw)
+validateState(state)
+if state.status ~= 'reserved' or state.producerToken ~= ARGV[1] or state.identityCheckPending ~= true
+  or state.payloadHash == '__PRE_CANCELLED__' then return 0 end
+if state.terminal ~= nil and state.terminal ~= cjson.null then return 0 end
+if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[2] then return 0 end
+state.identityCheckPending = nil
+redis.call('SET', KEYS[1], cjson.encode(state), 'KEEPTTL')
+return 1
+`;
+
+// A pre-cancel admission marker may become a cancelled tombstone only under
+// its original token, actor and still-live lease. This is a single transition:
+// no producer can enter between identity verification and terminal creation.
+const CONFIRM_PRE_CANCEL_SCRIPT = `${STATE_HELPERS}
+-- GEN_CONFIRM_PRE_CANCEL_V1
+local raw = redis.call('GET', KEYS[1])
+if not raw then return { 0, '' } end
+local state = cjson.decode(raw)
+validateState(state)
+if state.actorHash ~= ARGV[1] or state.producerToken ~= ARGV[2] or state.generationId ~= ARGV[4]
+  or state.status ~= 'reserved' or state.identityCheckPending ~= true
+  or state.payloadHash ~= '__PRE_CANCELLED__' or state.cancelRequested ~= true then return { 0, '' } end
+if state.terminal ~= nil and state.terminal ~= cjson.null then return { 0, '' } end
+if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[3] then return { 0, '' } end
+if state.cancelReason ~= 'user' and state.cancelReason ~= 'content_policy' then return { 0, '' } end
+local request = redis.call('GET', KEYS[3])
+if not request then return { 0, '' } end
+local ok, identity = pcall(cjson.decode, request)
+if not ok or type(identity) ~= 'table' or identity.generationId ~= state.generationId
+  or identity.preCancelled ~= true or identity.payloadHash ~= '__PRE_CANCELLED__' then return { 0, '' } end
+local code = state.cancelReason == 'content_policy' and 'CONTENT_POLICY_CANCELLED' or 'USER_CANCELLED'
+local eventId = redis.call('XADD', KEYS[2], '*', 'type', 'done', 'data',
+  cjson.encode({ ok = false, status = 'cancelled', code = code }))
+state.identityCheckPending = nil
+state.status = 'cancelled'
+state.lastEventId = eventId
+state.updatedAt = ARGV[3]
+state.leaseExpiresAt = cjson.null
+state.terminal = { status = 'cancelled', code = code }
+redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[5])
+redis.call('PEXPIRE', KEYS[2], ARGV[5])
+retain(state, ARGV[5])
+return { 1, state.cancelReason }
+`;
+
+// Only the gated path uses Redis wall time. Noncanonical timestamps deny
+// admission rather than turning a stale caller timestamp into a lease grant.
+const ROOM_ADMISSION_HELPERS = `
+local function canonicalMillis(value)
+  if type(value) ~= 'string' then return nil end
+  local y, m, d, h, n, s, ms = string.match(value, '^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)%.(%d%d%d)Z$')
+  y, m, d, h, n, s, ms = tonumber(y), tonumber(m), tonumber(d), tonumber(h), tonumber(n), tonumber(s), tonumber(ms)
+  if not y or y < 1970 or not m or m < 1 or m > 12 or not d or d < 1 or d > 31
+    or not h or h > 23 or not n or n > 59 or not s or s > 59 then return nil end
+  local leap = (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0
+  local months = {31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+  if d > months[m] then return nil end
+  local days = (y - 1970) * 365 + math.floor((y - 1) / 4) - math.floor(1969 / 4)
+    - math.floor((y - 1) / 100) + math.floor(1969 / 100)
+    + math.floor((y - 1) / 400) - math.floor(1969 / 400) + d - 1
+  for index = 1, m - 1 do days = days + months[index] end
+  return (((days * 24 + h) * 60 + n) * 60 + s) * 1000 + ms
+end
+local admissionFields = {'version', 'roomId', 'roomEpoch', 'hostUserId', 'hostAccountUserId',
+  'generationId', 'generationRequestId', 'attempt', 'configRevision', 'snapshotDigest',
+  'generationPayloadDigest', 'mode', 'startedAt'}
+local function sameAdmission(left, right)
+  if type(left) ~= 'table' or type(right) ~= 'table' then return false end
+  for _, field in ipairs(admissionFields) do if left[field] ~= right[field] then return false end end
+  return true
+end
+local function admitRoom(state, encoded, nextLease)
+  if encoded == '' then return state.roomAdmission == nil or state.roomAdmission == cjson.null end
+  local ok, admission = pcall(cjson.decode, encoded)
+  if not ok or not sameAdmission(state.roomAdmission, admission)
+    or state.generationId ~= admission.generationId or state.generationRequestId ~= admission.generationRequestId then return false end
+  local raw = redis.call('GET', KEYS[5])
+  if not raw then return false end
+  local decoded, room = pcall(cjson.decode, raw)
+  if not decoded or type(room) ~= 'table' or room.checkpointVersion ~= 1 or room.expiryFence ~= nil
+    or room.roomId ~= admission.roomId or room.roomEpoch ~= admission.roomEpoch
+    or type(room.state) ~= 'table' then return false end
+  local authority = room.state
+  local snapshot = authority.snapshot
+  if (authority.authorityStateVersion ~= 2 and authority.authorityStateVersion ~= 3)
+    or type(authority.lifecycle) ~= 'table' or authority.lifecycle.status ~= 'open'
+    or type(snapshot) ~= 'table' or snapshot.roomId ~= admission.roomId or snapshot.roomEpoch ~= admission.roomEpoch
+    or type(snapshot.activeGeneration) ~= 'table' or snapshot.activeGeneration.generationId ~= admission.generationId
+    or type(authority.generationLedger) ~= 'table' or #authority.generationLedger > 64
+    or type(authority.memberAuthority) ~= 'table' then return false end
+  local hosts = 0
+  for _, member in ipairs(authority.memberAuthority) do
+    if type(member.member) == 'table' and member.member.role == 'host' and member.member.membershipState == 'active' then
+      if member.accountUserId ~= admission.hostAccountUserId or member.member.userId ~= admission.hostUserId then return false end
+      hosts = hosts + 1
+    end
+  end
+  if hosts ~= 1 then return false end
+  local record = nil
+  for _, candidate in ipairs(authority.generationLedger) do
+    if type(candidate.mirror) == 'table' and candidate.mirror.generationId == admission.generationId then
+      if record then return false end
+      record = candidate
+    end
+  end
+  if not record then return false end
+  local mirror = record.mirror
+  if mirror.state ~= 'starting' or mirror.generationRequestId ~= admission.generationRequestId
+    or mirror.attempt ~= admission.attempt or mirror.configRevision ~= admission.configRevision
+    or mirror.snapshotDigest ~= admission.snapshotDigest or mirror.startedAt ~= admission.startedAt
+    or mirror.hostAccountUserId ~= admission.hostAccountUserId
+    or (record.generationPayloadDigest or cjson.null) ~= admission.generationPayloadDigest then return false end
+  if admission.version == 'room-generation-legacy-start-v1' then
+    return record.startGate == nil
+  end
+  local gate = record.startGate
+  if admission.version ~= 'room-generation-start-gate-v1' or authority.authorityStateVersion ~= 3
+    or type(gate) ~= 'table' or gate.version ~= admission.version
+    or gate.roomEpoch ~= admission.roomEpoch or gate.hostUserId ~= admission.hostUserId or gate.mode ~= admission.mode
+    or type(gate.producerTokenDigest) ~= 'string' or gate.producerTokenDigest ~= state.producerTokenDigest
+    or gate.cancellationRequested ~= false or type(authority.deadlines) ~= 'table' then return false end
+  local clock = redis.call('TIME')
+  local current = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+  local lease = canonicalMillis(state.leaseExpiresAt)
+  local successorLease = canonicalMillis(nextLease)
+  if not lease or lease <= current or not successorLease or successorLease <= current then return false end
+  for _, field in ipairs({'hostOfflineDeadline', 'roomIdleDeadline'}) do
+    local deadline = authority.deadlines[field]
+    if deadline ~= cjson.null then
+      local expiry = canonicalMillis(deadline)
+      if not expiry or expiry <= current then return false end
+    end
+  end
+  return true
+end
+`;
+
+const MARK_RUNNING_SCRIPT = `${STATE_HELPERS}
+${ROOM_ADMISSION_HELPERS}
 -- GEN_MARK_RUNNING_V1
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
 local state = cjson.decode(raw)
+validateState(state)
 if state.producerToken ~= ARGV[1] then return -1 end
+if state.identityCheckPending == true then return -1 end
 if state.status ~= 'reserved' then return -1 end
 if state.terminal ~= nil and state.terminal ~= cjson.null then return 0 end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[2] then return 0 end
+if not admitRoom(state, ARGV[5] or '', ARGV[3]) then return -1 end
 if state.cancelRequested == true then
-  state.status = 'finalizing'
+  -- Preserve the atomic never-started proof until gated durable cleanup succeeds.
+  if type(state.roomAdmission) ~= 'table' or state.roomAdmission.version ~= 'room-generation-start-gate-v1' then
+    state.status = 'finalizing'
+  end
   state.updatedAt = ARGV[2]
   state.leaseExpiresAt = ARGV[3]
   if state.cancelReason ~= 'content_policy' then state.cancelReason = 'user' end
   redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[4])
-  redis.call('PEXPIRE', state.reservationKey, ARGV[4])
+  retain(state, ARGV[4])
   return 'cancelled:' .. state.cancelReason
 end
 state.status = 'running'
 state.updatedAt = ARGV[2]
 state.leaseExpiresAt = ARGV[3]
 redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[4])
-redis.call('PEXPIRE', state.reservationKey, ARGV[4])
+retain(state, ARGV[4])
 return 1
 `;
 
-const CLAIM_FINALIZATION_SCRIPT = `
+const CLAIM_FINALIZATION_SCRIPT = `${STATE_HELPERS}
 -- GEN_CLAIM_FINALIZATION_V1
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 'fenced' end
 local state = cjson.decode(raw)
+validateState(state)
 if state.producerToken ~= ARGV[1] then return 'fenced' end
+if state.identityCheckPending == true then return 'fenced' end
 if state.terminal ~= nil and state.terminal ~= cjson.null then return 'fenced' end
 if state.status ~= 'running' and state.status ~= 'finalizing' then return 'fenced' end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[2] then return 'fenced' end
@@ -144,19 +389,21 @@ if state.cancelRequested == true then
   end
 end
 redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[4])
-redis.call('PEXPIRE', state.reservationKey, ARGV[4])
+retain(state, ARGV[4])
 if state.cancelRequested == true then
   return 'cancelled:' .. state.cancelReason
 end
 return 'claimed'
 `;
 
-const CLAIM_LEASE_EXPIRY_SCRIPT = `
+const CLAIM_LEASE_EXPIRY_SCRIPT = `${STATE_HELPERS}
 -- GEN_CLAIM_LEASE_EXPIRY_V1
 local raw = redis.call('GET', KEYS[1])
 if not raw then return { 'not-found', '', '' } end
 local state = cjson.decode(raw)
+validateState(state)
 if state.actorHash ~= ARGV[1] then return { 'forbidden', '', '' } end
+if state.identityCheckPending == true then return { 'not-expired', '', '' } end
 if state.terminal ~= nil and state.terminal ~= cjson.null then
   return { 'terminal:' .. state.terminal.status, '', '' }
 end
@@ -171,31 +418,37 @@ state.status = 'finalizing'
 state.updatedAt = ARGV[2]
 state.leaseExpiresAt = ARGV[4]
 redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[5])
-redis.call('PEXPIRE', state.reservationKey, ARGV[5])
+retain(state, ARGV[5])
 local intendedTerminal = ''
 if state.intendedTerminal ~= nil and state.intendedTerminal ~= cjson.null then
   intendedTerminal = cjson.encode(state.intendedTerminal)
 end
-return { 'claimed', state.generationRequestId, state.payloadHash, state.mode or '', intendedTerminal }
+local mode = state.mode
+if mode == nil or mode == cjson.null then mode = '' end
+return { 'claimed', state.generationRequestId, state.payloadHash, mode, intendedTerminal }
 `;
 
-const RELEASE_RESERVATION_SCRIPT = `
+const RELEASE_RESERVATION_SCRIPT = `${STATE_HELPERS}
 -- GEN_RELEASE_RESERVATION_V1
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
 local state = cjson.decode(raw)
+validateState(state)
 if state.producerToken ~= ARGV[1] or state.status ~= 'reserved' then return 0 end
 redis.call('DEL', KEYS[1])
-redis.call('DEL', state.reservationKey)
+redis.call('DEL', KEYS[3])
+if state.storageVersion == 2 then redis.call('DEL', KEYS[2], KEYS[4]) end
 return 1
 `;
 
-const HEARTBEAT_SCRIPT = `
+const HEARTBEAT_SCRIPT = `${STATE_HELPERS}
 -- GEN_HEARTBEAT_V1
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
 local state = cjson.decode(raw)
+validateState(state)
 if state.producerToken ~= ARGV[1] then return -1 end
+if state.identityCheckPending == true then return -1 end
 if state.status ~= 'running' and state.status ~= 'finalizing' then return 0 end
 if state.terminal ~= nil and state.terminal ~= cjson.null then return 0 end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[2] then return 0 end
@@ -205,18 +458,20 @@ if state.cancelRequested == true and state.cancelReason ~= 'content_policy' then
   state.cancelReason = 'user'
 end
 redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[4])
-redis.call('PEXPIRE', state.reservationKey, ARGV[4])
+retain(state, ARGV[4])
 if state.cancelRequested == true then
   return 'cancelled:' .. state.cancelReason
 end
 return 1
 `;
 
-const APPEND_SCRIPT = `
+const APPEND_SCRIPT = `${STATE_HELPERS}
 -- GEN_APPEND_V1
 local raw = redis.call('GET', KEYS[1])
 if not raw then return { 'fenced' } end
 local state = cjson.decode(raw)
+validateState(state)
+if state.identityCheckPending == true then return { 'fenced' } end
 if state.producerToken ~= ARGV[1] or (state.status ~= 'running' and state.status ~= 'finalizing') then return { 'fenced' } end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[5] then return { 'fenced' } end
 local events = cjson.decode(ARGV[2])
@@ -233,16 +488,18 @@ redis.call('PEXPIRE', KEYS[2], ARGV[4])
 if #ids > 0 then state.lastEventId = ids[#ids] end
 state.updatedAt = ARGV[5]
 redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[4])
-redis.call('PEXPIRE', state.reservationKey, ARGV[4])
+retain(state, ARGV[4])
 return ids
 `;
 
-const SNAPSHOT_SCRIPT = `
+const SNAPSHOT_SCRIPT = `${STATE_HELPERS}${SNAPSHOT_HELPERS}
 -- GEN_SNAPSHOT_V1
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
 local state = cjson.decode(raw)
+validateState(state)
 if state.producerToken ~= ARGV[1] then return -1 end
+if state.identityCheckPending == true then return -1 end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[3] then return -1 end
 local snapshot = cjson.decode(ARGV[2])
 local terminal = state.terminal
@@ -253,14 +510,18 @@ elseif terminal ~= nil and terminal ~= cjson.null then
 else
   return -1
 end
-state.snapshot = snapshot
+if state.storageVersion == 2 and snapshot.lastEventId ~= state.lastEventId then
+  return redis.error_reply('REDIS_GENERATION_SNAPSHOT_CURSOR_MISMATCH')
+end
+saveSnapshot(state, snapshot, ARGV[2], ARGV[4])
 state.updatedAt = ARGV[3]
 redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[4])
-redis.call('PEXPIRE', state.reservationKey, ARGV[4])
+retain(state, ARGV[4])
 return 1
 `;
 
-const TERMINAL_SCRIPT = `
+// GEN_TERMINAL_V2 names the existing terminal protocol revision, not the storage layout.
+const TERMINAL_SCRIPT = `${STATE_HELPERS}${SNAPSHOT_HELPERS}
 -- GEN_TERMINAL_V2
 if ARGV[6] == '' then return redis.error_reply('GENERATION_TERMINAL_EVENT_REQUIRED') end
 if ARGV[7] == '' and ARGV[8] ~= '1' then return redis.error_reply('GENERATION_TERMINAL_SNAPSHOT_DECISION_REQUIRED') end
@@ -268,7 +529,9 @@ if ARGV[7] ~= '' and ARGV[8] == '1' then return redis.error_reply('GENERATION_TE
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
 local state = cjson.decode(raw)
+validateState(state)
 if state.producerToken ~= ARGV[1] then return -1 end
+if state.identityCheckPending == true then return -1 end
 if state.terminal ~= nil and state.terminal ~= cjson.null then return 0 end
 if state.status ~= 'running' and state.status ~= 'reserved' and state.status ~= 'finalizing' then return -1 end
 if state.leaseExpiresAt == nil or state.leaseExpiresAt == cjson.null or state.leaseExpiresAt <= ARGV[3] then return -1 end
@@ -288,9 +551,13 @@ redis.call('XTRIM', KEYS[2], 'MAXLEN', ARGV[5])
 state.lastEventId = terminalEventId
 if terminalSnapshot ~= nil then
   terminalSnapshot.lastEventId = terminalEventId
-  state.snapshot = terminalSnapshot
+  saveSnapshot(state, terminalSnapshot, cjson.encode(terminalSnapshot), ARGV[4])
 elseif ARGV[8] == '1' then
   state.snapshot = cjson.null
+  if state.storageVersion == 2 then
+    state.snapshotMeta = cjson.null
+    redis.call('DEL', KEYS[4])
+  end
 end
 state.status = terminal.status
 state.terminal = terminal
@@ -299,20 +566,53 @@ state.leaseExpiresAt = cjson.null
 state.updatedAt = ARGV[3]
 redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[4])
 redis.call('PEXPIRE', KEYS[2], ARGV[4])
-redis.call('PEXPIRE', state.reservationKey, ARGV[4])
+retain(state, ARGV[4])
 return { 1, terminalEventId }
 `;
 
-const CANCEL_SCRIPT = `
+const CANCEL_SCRIPT = `${STATE_HELPERS}
+${ROOM_ADMISSION_HELPERS}
 -- GEN_CANCEL_V1
 local raw = redis.call('GET', KEYS[1])
-if not raw then return 'not-found' end
+if not raw then
+  if ARGV[7] and ARGV[7] ~= '' and not (ARGV[5] and ARGV[5] ~= '') then
+    if ARGV[12] == '1' then
+      if redis.call('EXISTS', KEYS[3]) ~= 0 or redis.call('EXISTS', KEYS[2]) ~= 0
+        or redis.call('EXISTS', KEYS[4]) ~= 0 then return 'not-found' end
+      redis.call('SET', KEYS[3], ARGV[8], 'PX', ARGV[13])
+      redis.call('SET', KEYS[1], ARGV[9], 'PX', ARGV[13])
+      return 'pre-cancel-pending'
+    end
+    local existingReq = redis.call('GET', KEYS[3])
+    if existingReq then
+      local parsedReq = cjson.decode(existingReq)
+      if parsedReq.generationId ~= ARGV[11] then return 'forbidden' end
+    end
+    local terminalEventId = redis.call('XADD', KEYS[2], '*', 'type', 'done', 'data', ARGV[10])
+    redis.call('PEXPIRE', KEYS[2], ARGV[7])
+    local state = cjson.decode(ARGV[9])
+    state.lastEventId = terminalEventId
+    redis.call('SET', KEYS[3], ARGV[8], 'PX', ARGV[7])
+    redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[7])
+    return 'accepted:' .. ARGV[2]
+  end
+  return 'not-found'
+end
 local state = cjson.decode(raw)
+validateState(state)
 if state.actorHash ~= ARGV[1] then return 'forbidden' end
+local roomCancellation = ARGV[5] and ARGV[5] ~= ''
+if roomCancellation then
+  local decoded, admission = pcall(cjson.decode, ARGV[5])
+  if not decoded or not sameAdmission(state.roomAdmission, admission)
+    or (ARGV[6] ~= '' and state.producerTokenDigest ~= ARGV[6]) then return 'forbidden' end
+end
+if state.identityCheckPending == true then return 'strict-active' end
 if state.terminal ~= nil and state.terminal ~= cjson.null then
   return 'terminal:' .. state.terminal.status
 end
 if state.status == 'finalizing' then return 'finalizing' end
+if state.strictRandomMatch == true then return 'strict-active' end
 if state.cancelRequested == true then
   if state.cancelReason ~= 'content_policy' then state.cancelReason = 'user' end
 else
@@ -321,8 +621,8 @@ else
 end
 state.updatedAt = ARGV[3]
 redis.call('SET', KEYS[1], cjson.encode(state), 'PX', ARGV[4])
-redis.call('PEXPIRE', state.reservationKey, ARGV[4])
-return 'accepted:' .. state.cancelReason
+retain(state, ARGV[4])
+return roomCancellation and ('accepted:' .. state.cancelReason .. ':' .. state.status) or ('accepted:' .. state.cancelReason)
 `;
 
 const READ_SCRIPT = `
@@ -385,6 +685,12 @@ const ttlMs = (seconds: number, optionName: string): number => {
   return Math.floor(seconds * 1_000);
 };
 
+const isCanonicalUtcTimestamp = (value: unknown): value is string => {
+  if (typeof value !== 'string') return false;
+  const milliseconds = Date.parse(value);
+  return Number.isFinite(milliseconds) && new Date(milliseconds).toISOString() === value;
+};
+
 const parseReservation = (
   raw: unknown,
 ): Awaited<ReturnType<GenerationReplayStore['reserve']>> => {
@@ -409,6 +715,7 @@ const parseReservation = (
     };
   }
   if (raw[0] === 'conflict') return { kind: 'conflict' };
+  if (raw[0] === 'pre-cancel-pending') return { kind: 'pre-cancel-pending' };
   throw new Error('REDIS_GENERATION_RESERVATION_INVALID');
 };
 
@@ -479,8 +786,10 @@ const parseStoredTerminal = (value: unknown): GenerationTerminal | null => {
   }
   const publicError = value.publicError;
   const persistenceWarning = value.persistenceWarning;
+  const replayUncertain = value.replayUncertain;
   if (
     ('code' in value && typeof value.code !== 'string')
+    || (replayUncertain !== undefined && typeof replayUncertain !== 'boolean')
     || ('resultRef' in value && !nullableString(value.resultRef))
     || (persistenceWarning !== undefined
       && !isArenaGenerationPersistenceWarning(persistenceWarning))
@@ -492,6 +801,7 @@ const parseStoredTerminal = (value: unknown): GenerationTerminal | null => {
   const resultRef = value.resultRef;
   return {
     status: value.status,
+    ...(replayUncertain === undefined ? {} : { replayUncertain: replayUncertain as boolean }),
     ...(code === undefined ? {} : { code: code as string }),
     ...(resultRef === undefined ? {} : { resultRef: resultRef as string | null }),
     ...(persistenceWarning === undefined ? {} : {
@@ -513,7 +823,7 @@ const cancelReasonFromTaggedResult = (
   return reason;
 };
 
-const parseStoredState = (raw: string): StoredGenerationState => {
+const parseStoredState = (raw: string, sidecar = ''): StoredGenerationState => {
   let parsed: Partial<StoredGenerationState>;
   try {
     const candidate: unknown = JSON.parse(raw);
@@ -522,11 +832,49 @@ const parseStoredState = (raw: string): StoredGenerationState => {
   } catch {
     throw new Error('REDIS_GENERATION_STATE_INVALID');
   }
+  if (parsed.storageVersion !== undefined && parsed.storageVersion !== 1 && parsed.storageVersion !== 2) {
+    throw new Error('REDIS_GENERATION_STORAGE_VERSION_INVALID');
+  }
+  // This hint only makes corruption fail more conservatively; it never authorizes a read.
+  const invalidEvidence = (code: string): Error => new Error(
+    isRecord(parsed.terminal) && parsed.terminal.replayUncertain === true
+      ? 'REDIS_GENERATION_UNCERTAIN_SNAPSHOT_UNAVAILABLE'
+      : code,
+  );
+  let terminal: GenerationTerminal | null;
+  try { terminal = parseStoredTerminal(parsed.terminal); } catch {
+    throw invalidEvidence('REDIS_GENERATION_STATE_INVALID');
+  }
+  if (parsed.storageVersion === 2) {
+    if (parsed.snapshot !== null || (parsed.snapshotMeta !== null && !isRecord(parsed.snapshotMeta))) {
+      throw invalidEvidence('REDIS_GENERATION_SNAPSHOT_METADATA_INVALID');
+    }
+    if (parsed.snapshotMeta !== null) {
+      const meta = parsed.snapshotMeta!;
+      if (!sidecar || createHash('sha1').update(sidecar).digest('hex') !== meta.digest) {
+        throw invalidEvidence('REDIS_GENERATION_SNAPSHOT_SIDECAR_INVALID');
+      }
+      let snapshot: GenerationSnapshot | null;
+      try { snapshot = parseStoredSnapshot(JSON.parse(sidecar)); } catch {
+        throw invalidEvidence('REDIS_GENERATION_SNAPSHOT_SIDECAR_INVALID');
+      }
+      if (!snapshot || snapshot.status !== meta.status || snapshot.lastEventId !== meta.lastEventId
+        || snapshot.updatedAt !== meta.updatedAt) {
+        throw invalidEvidence('REDIS_GENERATION_SNAPSHOT_METADATA_INVALID');
+      }
+      parsed.snapshot = snapshot;
+    }
+  }
   const preparationSeed = parsed.preparationSeed ?? null;
   const preparationVersion = parsed.preparationVersion ?? null;
-  const snapshot = parseStoredSnapshot(parsed.snapshot);
-  const terminal = parseStoredTerminal(parsed.terminal);
-  const intendedTerminal = parseStoredTerminal(parsed.intendedTerminal);
+  let snapshot: GenerationSnapshot | null;
+  try { snapshot = parseStoredSnapshot(parsed.snapshot); } catch {
+    throw invalidEvidence('REDIS_GENERATION_STATE_INVALID');
+  }
+  let intendedTerminal: GenerationTerminal | null;
+  try { intendedTerminal = parseStoredTerminal(parsed.intendedTerminal); } catch {
+    throw invalidEvidence('REDIS_GENERATION_STATE_INVALID');
+  }
   if (
     typeof parsed.actorHash !== 'string'
     || typeof parsed.reservationKey !== 'string'
@@ -534,6 +882,8 @@ const parseStoredState = (raw: string): StoredGenerationState => {
     || typeof parsed.generationRequestId !== 'string'
     || typeof parsed.payloadHash !== 'string'
     || typeof parsed.producerToken !== 'string'
+    || (parsed.strictRandomMatch !== undefined && typeof parsed.strictRandomMatch !== 'boolean')
+    || (parsed.identityCheckPending !== undefined && typeof parsed.identityCheckPending !== 'boolean')
     || !isGenerationStatus(parsed.status)
     || typeof parsed.updatedAt !== 'string'
     || ((preparationSeed === null) !== (preparationVersion === null))
@@ -550,7 +900,7 @@ const parseStoredState = (raw: string): StoredGenerationState => {
       || (snapshot.persistenceWarning ?? null) !== (terminal.persistenceWarning ?? null)
     ))
   ) {
-    throw new Error('REDIS_GENERATION_STATE_INVALID');
+    throw invalidEvidence('REDIS_GENERATION_STATE_INVALID');
   }
   return {
     actorHash: parsed.actorHash,
@@ -558,11 +908,17 @@ const parseStoredState = (raw: string): StoredGenerationState => {
     generationId: parsed.generationId,
     generationRequestId: parsed.generationRequestId,
     payloadHash: parsed.payloadHash,
+    ...(parsed.strictRandomMatch === undefined ? {} : { strictRandomMatch: parsed.strictRandomMatch }),
+    ...(parsed.identityCheckPending === undefined ? {} : { identityCheckPending: parsed.identityCheckPending }),
     mode: typeof parsed.mode === 'string' ? parsed.mode : null,
     ...(parsed.multiplayerParticipation === undefined ? {} : {
       multiplayerParticipation: ArenaMultiplayerParticipationSchema.parse(parsed.multiplayerParticipation),
     }),
     producerToken: parsed.producerToken,
+    ...(parsed.roomAdmission === undefined ? {} : {
+      roomAdmission: isRoomGenerationAdmission(parsed.roomAdmission) ? parsed.roomAdmission : (() => { throw new Error('REDIS_GENERATION_ROOM_ADMISSION_INVALID'); })(),
+      producerTokenDigest: parsed.producerTokenDigest,
+    }),
     status: parsed.status,
     lastEventId: typeof parsed.lastEventId === 'string' ? parsed.lastEventId : null,
     updatedAt: parsed.updatedAt,
@@ -674,6 +1030,7 @@ export const createRedisGenerationReplayStore = (
   const keyPrefix = environmentPrefix ? `${KEY_PREFIX}:${environmentPrefix}` : KEY_PREFIX;
   const stateKey = (generationId: string): string => `${keyPrefix}:${generationId}:state`;
   const eventsKey = (generationId: string): string => `${keyPrefix}:${generationId}:events`;
+  const snapshotKey = (generationId: string): string => `${keyPrefix}:${generationId}:snapshot`;
   const requestKey = (actorKey: string, generationRequestId: string): string =>
     `${keyPrefix}:req:${actorScope(actorKey)}:${hashKeyPart(actorKey)}:${generationRequestId}`;
   const activeTtlMs = ttlMs(
@@ -689,10 +1046,62 @@ export const createRedisGenerationReplayStore = (
     throw new Error('maxEvents 必须是正整数');
   }
 
+  // Bounded cache stores only a key hint, never authorization or storage layout.
+  const identities = new Map<string, string>();
+  const rememberIdentity = (generationId: string, identity: string): void => {
+    if (!identity.startsWith(`${keyPrefix}:req:`)) throw new Error('REDIS_GENERATION_IDENTITY_INVALID');
+    identities.delete(generationId);
+    identities.set(generationId, identity);
+    if (identities.size > 1_024) identities.delete(identities.keys().next().value!);
+  };
+  const mutationKeys = async (generationId: string): Promise<string[]> => {
+    let identity = identities.get(generationId);
+    if (identity) rememberIdentity(generationId, identity);
+    if (!identity) {
+      const discovered = await options.getClient().eval(DISCOVER_IDENTITY_SCRIPT, {
+        keys: [stateKey(generationId)], arguments: [],
+      });
+      if (typeof discovered !== 'string') throw new Error('REDIS_GENERATION_IDENTITY_INVALID');
+      identity = discovered;
+      if (identity) rememberIdentity(generationId, identity);
+    }
+    // A missing state returns before identity validation. This sentinel is never touched.
+    return [stateKey(generationId), eventsKey(generationId), identity || stateKey(generationId), snapshotKey(generationId)];
+  };
+  const roomKeyspace = createArenaRoomRedisKeyspace(options.keyPrefix);
+  const mutate = async (generationId: string, script: string, input: { arguments: string[]; roomId?: string }): Promise<unknown> => {
+    try {
+      return await options.getClient().eval(script, {
+        keys: [...await mutationKeys(generationId), ...(input.roomId ? [roomKeyspace.roomCheckpointKey(input.roomId)] : [])],
+        arguments: input.arguments,
+      });
+    } catch (error) {
+      // A failed command may have executed. Never retry it; only discard the hint.
+      identities.delete(generationId);
+      throw error;
+    }
+  };
+  const readStoredState = async (generationId: string): Promise<StoredGenerationState | null> => {
+    const raw = await options.getClient().eval(READ_STATE_SCRIPT, {
+      keys: [stateKey(generationId), snapshotKey(generationId)], arguments: [],
+    });
+    if (!Array.isArray(raw) || raw.length !== 2 || raw.some((part) => typeof part !== 'string')) {
+      throw new Error('REDIS_GENERATION_STATE_INVALID');
+    }
+    if (!raw[0]) return null;
+    const state = parseStoredState(raw[0], raw[1]);
+    if (state.generationId !== generationId) throw new Error('REDIS_GENERATION_STATE_INVALID');
+    rememberIdentity(generationId, state.reservationKey);
+    return state;
+  };
+
   return Object.freeze({
     async reserve(input) {
       const preparationSeed = input.preparationSeed ?? null;
       const preparationVersion = input.preparationVersion ?? null;
+      if (input.identityCheckPending !== undefined && typeof input.identityCheckPending !== 'boolean') {
+        throw new Error('REDIS_GENERATION_IDENTITY_PENDING_INVALID');
+      }
       if (
         (preparationSeed === null) !== (preparationVersion === null)
         || (preparationSeed !== null && !isArenaPreparationSeed(preparationSeed))
@@ -700,15 +1109,24 @@ export const createRedisGenerationReplayStore = (
       ) {
         throw new Error('REDIS_GENERATION_PREPARATION_INVALID');
       }
+      if (input.roomAdmission && (!isRoomGenerationAdmission(input.roomAdmission)
+        || input.actorKey !== `pvp-room:${input.roomAdmission.roomId}`
+        || input.producerTokenDigest !== `sha256:${createHash('sha256').update(input.producerToken).digest('hex')}`)) {
+        throw new Error('REDIS_GENERATION_ROOM_ADMISSION_INVALID');
+      }
       const actorHash = hashKeyPart(input.actorKey);
       const identityKey = requestKey(input.actorKey, input.generationRequestId);
       const storedState: StoredGenerationState = {
+        ...(options.enableSnapshotSidecar ? { storageVersion: 2 as const, snapshotMeta: null } : {}),
         actorHash,
+        ...(input.roomAdmission ? { roomAdmission: input.roomAdmission, producerTokenDigest: input.producerTokenDigest } : {}),
         reservationKey: identityKey,
         generationId: input.generationId,
         generationRequestId: input.generationRequestId,
         payloadHash: input.payloadHash,
         mode: input.mode ?? null,
+        ...(input.strictRandomMatch ? { strictRandomMatch: true } : {}),
+        ...(input.identityCheckPending ? { identityCheckPending: true } : {}),
         ...(input.multiplayerParticipation ? {
           multiplayerParticipation: ArenaMultiplayerParticipationSchema.parse(input.multiplayerParticipation),
         } : {}),
@@ -729,6 +1147,7 @@ export const createRedisGenerationReplayStore = (
         keys: [
           identityKey,
           stateKey(input.generationId),
+          snapshotKey(input.generationId),
         ],
         arguments: [
           input.payloadHash,
@@ -745,13 +1164,36 @@ export const createRedisGenerationReplayStore = (
           preparationVersion ?? '',
         ],
       });
-      return parseReservation(raw);
+      const reservation = parseReservation(raw);
+      if (reservation.kind === 'created' || reservation.kind === 'reused') rememberIdentity(reservation.generationId, identityKey);
+      return reservation;
+    },
+
+    async confirmIdentity(input) {
+      const result = await mutate(input.generationId, CONFIRM_IDENTITY_SCRIPT, {
+        arguments: [input.producerToken, input.now],
+      });
+      if (result !== 0 && result !== 1) throw new Error('REDIS_GENERATION_IDENTITY_CONFIRM_INVALID');
+      return { owned: result === 1 };
+    },
+
+    async confirmPreCancel(input) {
+      const result = await mutate(input.generationId, CONFIRM_PRE_CANCEL_SCRIPT, {
+        arguments: [hashKeyPart(input.actorKey), input.producerToken, input.now, input.generationId, String(terminalTtlMs)],
+      });
+      if (Array.isArray(result) && result.length === 2 && result[0] === 1 && isGenerationCancelReason(result[1])) {
+        return { owned: true, cancelReason: result[1] };
+      }
+      if (Array.isArray(result) && result.length === 2 && result[0] === 0 && result[1] === '') {
+        return { owned: false };
+      }
+      throw new Error('REDIS_GENERATION_PRE_CANCEL_CONFIRM_INVALID');
     },
 
     async markRunning(input) {
-      const result = await options.getClient().eval(MARK_RUNNING_SCRIPT, {
-        keys: [stateKey(input.generationId)],
-        arguments: [input.producerToken, input.now, input.leaseExpiresAt, String(activeTtlMs)],
+      const result = await mutate(input.generationId, MARK_RUNNING_SCRIPT, {
+        ...(input.roomAdmission ? { roomId: input.roomAdmission.roomId } : {}),
+        arguments: [input.producerToken, input.now, input.leaseExpiresAt, String(activeTtlMs), input.roomAdmission ? JSON.stringify(input.roomAdmission) : ''],
       });
       const cancelReason = cancelReasonFromTaggedResult(result, 'cancelled:');
       if (cancelReason) {
@@ -766,8 +1208,7 @@ export const createRedisGenerationReplayStore = (
     },
 
     async claimFinalization(input) {
-      const result = await options.getClient().eval(CLAIM_FINALIZATION_SCRIPT, {
-        keys: [stateKey(input.generationId)],
+      const result = await mutate(input.generationId, CLAIM_FINALIZATION_SCRIPT, {
         arguments: [
           input.producerToken,
           input.now,
@@ -795,8 +1236,7 @@ export const createRedisGenerationReplayStore = (
     },
 
     async claimLeaseExpiry(input) {
-      const result = await options.getClient().eval(CLAIM_LEASE_EXPIRY_SCRIPT, {
-        keys: [stateKey(input.generationId)],
+      const result = await mutate(input.generationId, CLAIM_LEASE_EXPIRY_SCRIPT, {
         arguments: [
           hashKeyPart(input.actorKey),
           input.now,
@@ -840,8 +1280,7 @@ export const createRedisGenerationReplayStore = (
     },
 
     async releaseReservation(input) {
-      const result = await options.getClient().eval(RELEASE_RESERVATION_SCRIPT, {
-        keys: [stateKey(input.generationId)],
+      const result = await mutate(input.generationId, RELEASE_RESERVATION_SCRIPT, {
         arguments: [input.producerToken],
       });
       if (result !== 0 && result !== 1) {
@@ -851,8 +1290,7 @@ export const createRedisGenerationReplayStore = (
     },
 
     async heartbeat(input) {
-      const result = await options.getClient().eval(HEARTBEAT_SCRIPT, {
-        keys: [stateKey(input.generationId)],
+      const result = await mutate(input.generationId, HEARTBEAT_SCRIPT, {
         arguments: [input.producerToken, input.now, input.leaseExpiresAt, String(activeTtlMs)],
       });
       const cancelReason = cancelReasonFromTaggedResult(result, 'cancelled:');
@@ -873,8 +1311,7 @@ export const createRedisGenerationReplayStore = (
         type: event.type,
         dataJson: JSON.stringify(event.data) ?? 'null',
       }));
-      const raw = await options.getClient().eval(APPEND_SCRIPT, {
-        keys: [stateKey(input.generationId), eventsKey(input.generationId)],
+      const raw = await mutate(input.generationId, APPEND_SCRIPT, {
         arguments: [
           input.producerToken,
           JSON.stringify(serializedEvents),
@@ -903,8 +1340,7 @@ export const createRedisGenerationReplayStore = (
     },
 
     async writeSnapshot(input) {
-      const result = await options.getClient().eval(SNAPSHOT_SCRIPT, {
-        keys: [stateKey(input.generationId)],
+      const result = await mutate(input.generationId, SNAPSHOT_SCRIPT, {
         arguments: [
           input.producerToken,
           JSON.stringify(input.snapshot),
@@ -919,8 +1355,7 @@ export const createRedisGenerationReplayStore = (
     },
 
     async readSnapshot(input) {
-      const raw = await options.getClient().get(stateKey(input.generationId));
-      return raw ? parseStoredState(raw).snapshot : null;
+      return (await readStoredState(input.generationId))?.snapshot ?? null;
     },
 
     async readEvent(input) {
@@ -970,8 +1405,7 @@ export const createRedisGenerationReplayStore = (
       ) {
         throw new Error('REDIS_GENERATION_TERMINAL_EVIDENCE_INVALID');
       }
-      const raw = await options.getClient().eval(TERMINAL_SCRIPT, {
-        keys: [stateKey(input.generationId), eventsKey(input.generationId)],
+      const raw = await mutate(input.generationId, TERMINAL_SCRIPT, {
         arguments: [
           input.producerToken,
           JSON.stringify(input.terminal),
@@ -1008,9 +1442,8 @@ export const createRedisGenerationReplayStore = (
     },
 
     async readState(input) {
-      const raw = await options.getClient().get(stateKey(input.generationId));
-      if (!raw) return null;
-      const state = parseStoredState(raw);
+      const state = await readStoredState(input.generationId);
+      if (!state) return null;
       if (input.actorKey && state.actorHash !== hashKeyPart(input.actorKey)) return null;
       return {
         ...state,
@@ -1022,19 +1455,99 @@ export const createRedisGenerationReplayStore = (
       if (!isGenerationCancelReason(input.reason)) {
         throw new Error('REDIS_GENERATION_CANCEL_REASON_INVALID');
       }
-      const raw = await options.getClient().eval(CANCEL_SCRIPT, {
-        keys: [stateKey(input.generationId)],
-        arguments: [
-          hashKeyPart(input.actorKey),
-          input.reason,
-          input.now,
-          String(activeTtlMs),
-        ],
-      });
+      if (input.preCancelCheck && (!input.preCancelRequestId || input.roomAdmission
+        || typeof input.preCancelCheck.producerToken !== 'string' || !input.preCancelCheck.producerToken.trim()
+        || !isCanonicalUtcTimestamp(input.now) || !isCanonicalUtcTimestamp(input.preCancelCheck.leaseExpiresAt)
+        || Date.parse(input.preCancelCheck.leaseExpiresAt) <= Date.parse(input.now))) {
+        throw new Error('REDIS_GENERATION_PRE_CANCEL_CHECK_INVALID');
+      }
+      const actorHash = hashKeyPart(input.actorKey);
+      let raw: unknown;
+      if (input.preCancelRequestId && !input.roomAdmission) {
+        const identityKey = requestKey(input.actorKey, input.preCancelRequestId);
+        const cancelCode = generationCancelCode(input.reason);
+        const preCancelState: StoredGenerationState = {
+          ...(options.enableSnapshotSidecar ? { storageVersion: 2 as const, snapshotMeta: null } : {}),
+          actorHash,
+          reservationKey: identityKey,
+          generationId: input.generationId,
+          generationRequestId: input.preCancelRequestId,
+          payloadHash: PRE_CANCELLED_PAYLOAD_HASH,
+          mode: null,
+          producerToken: input.preCancelCheck?.producerToken ?? `pre-cancel:${input.generationId}`,
+          ...(input.preCancelCheck ? { identityCheckPending: true } : {}),
+          status: input.preCancelCheck ? 'reserved' : 'cancelled',
+          lastEventId: null,
+          updatedAt: input.now,
+          leaseExpiresAt: input.preCancelCheck?.leaseExpiresAt ?? null,
+          snapshot: null,
+          terminal: input.preCancelCheck ? null : { status: 'cancelled', code: cancelCode },
+          intendedTerminal: null,
+          cancelRequested: true,
+          cancelReason: input.reason,
+          preparationSeed: null,
+          preparationVersion: null,
+        };
+        try {
+          raw = await options.getClient().eval(CANCEL_SCRIPT, {
+            keys: [
+              stateKey(input.generationId),
+              eventsKey(input.generationId),
+              identityKey,
+              snapshotKey(input.generationId),
+            ],
+            arguments: [
+              actorHash,
+              input.reason,
+              input.now,
+              String(activeTtlMs),
+              '',
+              '',
+              String(terminalTtlMs),
+              JSON.stringify({
+                generationId: input.generationId,
+                payloadHash: PRE_CANCELLED_PAYLOAD_HASH,
+                preparationSeed: null,
+                preparationVersion: null,
+                preCancelled: true,
+              }),
+              JSON.stringify(preCancelState),
+              JSON.stringify({ ok: false, status: 'cancelled', code: cancelCode }),
+              input.generationId,
+              ...(input.preCancelCheck ? [
+                '1',
+                String(Math.min(activeTtlMs, Date.parse(input.preCancelCheck.leaseExpiresAt) - Date.parse(input.now))),
+              ] : []),
+            ],
+          });
+          if (raw === 'not-found' || raw === 'forbidden') identities.delete(input.generationId);
+          else rememberIdentity(input.generationId, identityKey);
+        } catch (error) {
+          identities.delete(input.generationId);
+          throw error;
+        }
+      } else {
+        raw = await mutate(input.generationId, CANCEL_SCRIPT, {
+          arguments: [
+            actorHash,
+            input.reason,
+            input.now,
+            String(activeTtlMs),
+            input.roomAdmission ? JSON.stringify(input.roomAdmission) : '',
+            input.producerTokenDigest ?? '',
+          ],
+        });
+      }
+      if (input.roomAdmission && typeof raw === 'string') {
+        const match = /^accepted:(user|content_policy):(reserved|running)$/u.exec(raw);
+        if (match) return { kind: 'accepted', cancelReason: match[1] as 'user' | 'content_policy', previousStatus: match[2] as 'reserved' | 'running' };
+      }
       const cancelReason = cancelReasonFromTaggedResult(raw, 'accepted:');
       if (cancelReason) return { kind: 'accepted', cancelReason };
       if (
         raw === 'finalizing'
+        || raw === 'strict-active'
+        || raw === 'pre-cancel-pending'
         || raw === 'forbidden'
         || raw === 'not-found'
       ) {
