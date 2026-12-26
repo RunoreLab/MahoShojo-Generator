@@ -294,7 +294,7 @@
   }
 
   .battle-lite-link:hover {
-    color: var(--battle-lite-link-hover, var(--app-accent));
+    color: var(--battle-lite-link-hover, var(--app-footer-link-hover));
     text-decoration: underline;
   }
 
@@ -745,13 +745,13 @@
   --creator-input-border: rgba(203, 213, 225, 0.95);
   --app-card-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
   --app-accent: #ff6b6b;
-  --app-accent-strong: #ee5a6f;
+  --app-accent-strong: #be284b;
   --app-accent-shadow: rgba(255, 107, 107, 0.3);
   --app-focus-ring: rgba(255, 107, 107, 0.2);
   --app-result-item-bg: rgba(255, 255, 255, 0.1);
   --app-result-card-bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-  --app-footer-link: #ff6b6b;
-  --app-footer-link-hover: #ee5a6f;
+  --app-footer-link: #be284b;
+  --app-footer-link-hover: #9f1239;
   --global-topbar-height: 56px;
   --global-topbar-z-index: 40;
 }
@@ -791,7 +791,7 @@
     --creator-input-border: rgba(148, 163, 184, 0.4);
     --app-card-shadow: 0 20px 40px rgba(0, 0, 0, 0.45);
     --app-accent: #fb7185;
-    --app-accent-strong: #f43f5e;
+    --app-accent-strong: #fb617a;
     --app-accent-shadow: rgba(248, 113, 113, 0.45);
     --app-focus-ring: rgba(248, 113, 113, 0.35);
     --app-result-item-bg: rgba(255, 255, 255, 0.08);
@@ -839,7 +839,7 @@
   --creator-input-border: rgba(148, 163, 184, 0.4);
   --app-card-shadow: 0 20px 40px rgba(0, 0, 0, 0.45);
   --app-accent: #fb7185;
-  --app-accent-strong: #f43f5e;
+  --app-accent-strong: #fb617a;
   --app-accent-shadow: rgba(248, 113, 113, 0.45);
   --app-focus-ring: rgba(248, 113, 113, 0.35);
   --app-result-item-bg: rgba(255, 255, 255, 0.08);

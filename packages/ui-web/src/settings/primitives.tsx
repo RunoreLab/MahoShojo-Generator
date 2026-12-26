@@ -113,7 +113,7 @@ export const SettingsOptionButtons = <T extends string>({
             onKeyDown={(event) => moveSelection(index, event)}
             className={`ui-web-settings-motion rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--app-accent-strong) disabled:cursor-not-allowed disabled:opacity-50 ${
               selected
-                ? 'bg-(--app-accent-strong) text-white shadow-sm'
+                ? 'bg-(--app-accent-strong) text-(--app-surface-strong) shadow-sm'
                 : 'text-(--app-text-muted) enabled:hover:text-(--app-accent-strong)'
             }`}
           >

@@ -26,7 +26,7 @@ export const SHOWROOM_SECTIONS: readonly ShowroomSectionMeta[] = [
   {
     id: 'semantic-colors',
     title: '语义色板',
-    summary: 'styles.css 的 --app-*/--creator-* 语义 token，亮/暗由根 color-mode 统一解析。',
+    summary: 'styles.css 的 --app-*/--creator-* 语义 token，含链接常态与悬停色，亮/暗由根 color-mode 统一解析。',
   },
   {
     id: 'typography',

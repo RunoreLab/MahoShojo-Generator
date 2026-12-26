@@ -84,7 +84,7 @@ const COLOR_GROUPS: ReadonlyArray<{ title: string; tokens: readonly string[] }> 
   { title: '页面与表面', tokens: ['--app-page-bg', '--app-surface', '--app-surface-80', '--app-surface-60', '--app-surface-40', '--app-border', '--app-border-strong'] },
   { title: '文本', tokens: ['--app-text', '--app-text-muted', '--app-text-subtle'] },
   { title: '输入', tokens: ['--app-input-bg', '--app-input-border'] },
-  { title: '强调', tokens: ['--app-accent', '--app-accent-strong', '--app-accent-shadow', '--app-focus-ring'] },
+  { title: '强调', tokens: ['--app-accent', '--app-accent-strong', '--app-accent-shadow', '--app-focus-ring', '--app-footer-link', '--app-footer-link-hover'] },
   { title: 'Creator 面板', tokens: ['--creator-panel-bg', '--creator-panel-border', '--creator-subpanel-bg', '--creator-input-bg', '--creator-input-border'] },
   { title: '结果卡', tokens: ['--app-result-card-bg', '--app-result-item-bg', '--app-card-shadow'] },
 ];
