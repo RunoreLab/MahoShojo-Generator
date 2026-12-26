@@ -27,6 +27,8 @@ interface AiProviderSelectorProps {
     onConfigChange: (config: UserAIProviderConfig | null) => void;
     storageNamespace?: string;
     allowSystemProvider?: boolean;
+    /** 本地玩法可在展开模型设置后再查询云端可用性，保留本地偏好初始化。 */
+    showAvailability?: boolean;
     label?: string;
 }
 
@@ -79,6 +81,7 @@ const AiProviderSelector: React.FC<AiProviderSelectorProps> = ({
     onConfigChange,
     storageNamespace = DEFAULT_AI_PROVIDER_STORAGE_NAMESPACE,
     allowSystemProvider,
+    showAvailability = true,
     label,
 }) => {
     const handleConfigChange = useCallback((config: UserAIProviderConfig | null) => {
@@ -94,7 +97,7 @@ const AiProviderSelector: React.FC<AiProviderSelectorProps> = ({
             storageNamespace={storageNamespace}
             allowSystemProvider={allowSystemProvider}
             label={label}
-            loadChannelAvailability={loadChannelAvailability}
+            loadChannelAvailability={showAvailability ? loadChannelAvailability : undefined}
             renderAvailabilityBadge={(entry) => (
                 <ChannelAvailabilityBadge availability={entry} compact />
             )}

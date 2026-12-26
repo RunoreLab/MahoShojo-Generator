@@ -20,6 +20,8 @@ pub(crate) mod battle_reports;
 mod online_diagnostics;
 #[path = "cloud/public_ranking.rs"]
 pub(crate) mod public_ranking;
+#[path = "cloud/rpg.rs"]
+mod rpg;
 #[path = "cloud/strict_preflight.rs"]
 pub(crate) mod strict_preflight;
 #[path = "cloud/tavern_stream.rs"]
@@ -95,6 +97,8 @@ const HOSTED_GENERATE_DETAILS_STREAM_PATH: &str = "/api/generate-magical-girl-de
 const HOSTED_ROUTE_DETAILS_STREAM: &str = "generate-magical-girl-details-stream";
 const HOSTED_GENERATE_NAME_PATH: &str = "/api/generate-magical-girl";
 const HOSTED_ROUTE_NAME: &str = "generate-magical-girl";
+const HOSTED_GENERATE_RPG_PATH: &str = "/api/generate-rpg-blueprint";
+const HOSTED_ROUTE_RPG: &str = "generate-rpg-blueprint";
 const HOSTED_TAVERN_CONVERT_PATH: &str = "/api/tavern/convert";
 const HOSTED_ROUTE_TAVERN: &str = "tavern-convert";
 const HOSTED_TAVERN_CONVERT_STREAM_PATH: &str = "/api/tavern/convert-stream";
@@ -142,6 +146,7 @@ const HOSTED_JSON_ROUTES: &[&str] = &[
     HOSTED_ROUTE_CREATOR,
     HOSTED_ROUTE_SUBLIMATION,
     HOSTED_ROUTE_TAVERN,
+    HOSTED_ROUTE_RPG,
 ];
 
 /// routeId → 固定上游路径（仅流式生成；`?format=sse` 由调用方追加）。
@@ -162,6 +167,7 @@ fn hosted_stream_path(route_id: &str) -> Option<&'static str> {
 fn hosted_json_path(route_id: &str) -> Option<&'static str> {
     match route_id {
         HOSTED_ROUTE_NAME => Some(HOSTED_GENERATE_NAME_PATH),
+        HOSTED_ROUTE_RPG => Some(HOSTED_GENERATE_RPG_PATH),
         HOSTED_ROUTE_TAVERN => Some(HOSTED_TAVERN_CONVERT_PATH),
         HOSTED_ROUTE_DETAILS => Some(HOSTED_GENERATE_DETAILS_PATH),
         HOSTED_ROUTE_CANSHOU => Some(HOSTED_GENERATE_CANSHOU_PATH),
@@ -2401,9 +2407,13 @@ fn build_hosted_request_body(
     }
     let mut result = if matches!(
         request.route_id.as_str(),
-        HOSTED_ROUTE_TAVERN | HOSTED_ROUTE_TAVERN_STREAM
+        HOSTED_ROUTE_TAVERN | HOSTED_ROUTE_TAVERN_STREAM | HOSTED_ROUTE_RPG
     ) {
-        let body = build_hosted_tavern_body(&request.body)?;
+        let body = if request.route_id == HOSTED_ROUTE_RPG {
+            rpg::build_body(request)?
+        } else {
+            build_hosted_tavern_body(&request.body)?
+        };
         // Invalid preset overrides must not trigger a secret read either.
         if let Some(config) = &request.preset_config {
             if let Some(overrides) = &config.generation_overrides {
@@ -2685,10 +2695,15 @@ async fn prepare_hosted_dispatch(
     let mut body = build_hosted_request_body(request)?;
     inject_hosted_preset(&mut body, request.preset_config.as_ref(), secrets)?;
     check_hosted_body_budget(&body, &request.route_id)?;
-    let session = load_session_for(state, secrets).map_err(|error| {
+    let session = if request.route_id == HOSTED_ROUTE_RPG {
+        rpg::load_account(secrets)
+    } else {
+        load_session_for(state, secrets)
+    }
+    .map_err(|error| {
         if matches!(
             request.route_id.as_str(),
-            HOSTED_ROUTE_NAME | HOSTED_ROUTE_TAVERN | HOSTED_ROUTE_TAVERN_STREAM
+            HOSTED_ROUTE_NAME | HOSTED_ROUTE_TAVERN | HOSTED_ROUTE_TAVERN_STREAM | HOSTED_ROUTE_RPG
         ) && error.code == CloudErrorCode::InternalError
         {
             CloudError::new(
@@ -2699,12 +2714,20 @@ async fn prepare_hosted_dispatch(
             error
         }
     })?;
-    let compatibility = match probe_hosted_compatibility(state, session.as_ref()).await {
+    let probe = if request.route_id == HOSTED_ROUTE_RPG {
+        rpg::probe(state).await
+    } else {
+        probe_hosted_compatibility(state, session.as_ref()).await
+    };
+    let compatibility = match probe {
         Ok(value) => value,
         Err(error)
             if matches!(
                 request.route_id.as_str(),
-                HOSTED_ROUTE_NAME | HOSTED_ROUTE_TAVERN | HOSTED_ROUTE_TAVERN_STREAM
+                HOSTED_ROUTE_NAME
+                    | HOSTED_ROUTE_TAVERN
+                    | HOSTED_ROUTE_TAVERN_STREAM
+                    | HOSTED_ROUTE_RPG
             ) && error.code == CloudErrorCode::InvalidResponse =>
         {
             return Err(CloudError::new(
@@ -2981,6 +3004,7 @@ pub async fn hosted_ai_request(
     let token = registry
         .register(&request.request_id)
         .map_err(|_| CloudError::new(CloudErrorCode::InvalidRequest, "requestId 已在执行中"))?;
+    let epoch = state.account_epoch.load(Ordering::SeqCst);
     let prepared = prepare_hosted_dispatch(state, secrets, &request, HOSTED_JSON_ROUTES).await;
     let (body, session) = match prepared {
         Ok(prepared) => prepared,
@@ -3000,6 +3024,9 @@ pub async fn hosted_ai_request(
             return Err(CloudError::new(CloudErrorCode::CancelledBeforeDispatch, "已取消，生成请求尚未发送"));
         }
         let builder = match &session {
+            _ if request.route_id == HOSTED_ROUTE_RPG => {
+                rpg::generation_request(state, secrets, session.as_ref(), epoch).await?
+            }
             Some(session) => authed_request(
                 &state.http,
                 reqwest::Method::POST,
@@ -6244,6 +6271,10 @@ mod tests {
             fixture["paths"]["hostedGenerateName"].as_str(),
             Some(HOSTED_GENERATE_NAME_PATH)
         );
+        assert_eq!(
+            fixture["paths"]["hostedGenerateRpgBlueprint"].as_str(),
+            hosted_json_path(HOSTED_ROUTE_RPG)
+        );
         // 非流式路由白名单与 fixture `hostedJsonRouteIds` 同源对拍。
         let json_routes: Vec<&str> = fixture["hostedJsonRouteIds"]
             .as_array()
@@ -6911,6 +6942,10 @@ mod tests {
                         assert_eq!(secrets.resolves.load(Ordering::SeqCst), reads);
                         assert_eq!(*server.last_generate_body.lock().unwrap(), previous);
                         continue;
+                    }
+                    if route == HOSTED_ROUTE_RPG {
+                        request.request_id = uuid::Uuid::new_v4().to_string();
+                        request.body = serde_json::json!({"requestId":request.request_id, "source":{"name":"雪","text":"冰盾"}});
                     }
                     if route == HOSTED_ROUTE_TAVERN {
                         request.body = serde_json::json!({"template":"general","language":"zh-CN","sourceName":"","attachments":[]});
@@ -7738,6 +7773,11 @@ mod tests {
     mod tavern_conversion {
         use super::*;
         include!("cloud_tavern_tests.rs");
+    }
+
+    mod rpg_generation {
+        use super::*;
+        include!("cloud_rpg_tests.rs");
     }
 
     mod name_generation {

@@ -16,6 +16,7 @@
     "hostedGenerateDetailsStream": "/api/generate-magical-girl-details-stream",
     "hostedGenerateDetails": "/api/generate-magical-girl-details",
     "hostedGenerateName": "/api/generate-magical-girl",
+    "hostedGenerateRpgBlueprint": "/api/generate-rpg-blueprint",
     "hostedTavernConvert": "/api/tavern/convert",
     "hostedGenerateCanshouStream": "/api/generate-canshou-stream",
     "hostedGenerateCanshou": "/api/generate-canshou",
@@ -90,7 +91,8 @@
     "generate-scenario",
     "generate-creator",
     "generate-sublimation",
-    "tavern-convert"
+    "tavern-convert",
+    "generate-rpg-blueprint"
   ],
   "hostedBodyLimits": {
     "defaultMaxBytes": 262144,

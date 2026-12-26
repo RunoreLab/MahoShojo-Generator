@@ -476,6 +476,24 @@ describe('renderer IPC 投影', () => {
     }).success).toBe(false);
   });
 
+  it('角色历练仅接受固定 JSON 路由、同一请求标识和受检的角色摘录', () => {
+    const requestId = 'bd349c61-73ff-4862-aeba-31d737b328bf';
+    const source = { name: '雪', text: '能结成冰盾。' };
+    const request = { requestId, routeId: 'generate-rpg-blueprint', body: { requestId, source } };
+    expect(DesktopHostedJsonRequestSchema.safeParse(request).success).toBe(true);
+    expect(DesktopHostedGenerateRequestSchema.safeParse(request).success).toBe(false);
+    expect(DesktopHostedJsonRequestSchema.safeParse({ ...request, presetConfig: { providerId: 'deepseek', modelId: 'custom-model' } }).success).toBe(true);
+    for (const body of [
+      { source }, { requestId: 'bd349c61-73ff-4862-aeba-31d737b328ba', source },
+      { requestId, source, customProvider: {} }, { requestId, source, save: {} },
+      { requestId, source: { ...source, endpoint: 'https://example.invalid' } },
+      { requestId, source: { ...source, name: '雪'.repeat(61) } },
+      { requestId, source: { ...source, text: '🌱'.repeat(3001) } },
+    ]) {
+      expect(DesktopHostedJsonRequestSchema.safeParse({ ...request, body }).success).toBe(false);
+    }
+  });
+
   it('hosted 非流式请求：独立路由白名单，凭据字段同样 fail-closed', () => {
     expect(DesktopHostedJsonRequestSchema.safeParse({
       requestId: 'req-1',

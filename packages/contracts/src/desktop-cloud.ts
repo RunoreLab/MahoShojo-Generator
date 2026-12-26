@@ -2,6 +2,7 @@ import { OwnedDataCardRestoreRequestSchema } from './data-cards';
 import { z } from './zod';
 
 import { SafeJsonValueSchema } from './json-value';
+import { RpgBlueprintRequestSchema } from './rpg';
 import {
   OwnedDataCardDeletionPreviewQuerySchema,
   OwnedDataCardDeletionRequestSchema,
@@ -546,6 +547,7 @@ export const HostedJsonGenerationRouteIdSchema = z.enum([
   'generate-creator',
   'generate-sublimation',
   'tavern-convert',
+  'generate-rpg-blueprint',
 ]);
 export type HostedJsonGenerationRouteId = z.infer<typeof HostedJsonGenerationRouteIdSchema>;
 
@@ -591,6 +593,12 @@ export const DesktopHostedJsonRequestSchema = z.object({
 }).superRefine((value, context) => {
   if (value.routeId === 'tavern-convert' && !DesktopHostedTavernBodySchema.safeParse(value.body).success) {
     context.addIssue({ code: 'custom', path: ['body'], message: '酒馆转换请求字段或附件大小无效' });
+  }
+  if (value.routeId === 'generate-rpg-blueprint') {
+    const body = RpgBlueprintRequestSchema.safeParse(value.body);
+    if (!body.success || body.data.requestId !== value.requestId) {
+      context.addIssue({ code: 'custom', path: ['body'], message: '成长方案请求仅允许同一请求标识与角色资料' });
+    }
   }
   if (value.routeId !== 'generate-magical-girl') return;
   const body = DesktopHostedNameBodySchema.safeParse(value.body);
