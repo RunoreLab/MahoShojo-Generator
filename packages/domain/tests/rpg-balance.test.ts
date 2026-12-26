@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  actionsFor, activeHero, BOSSES, emptyWorld, enlist, heroStats, intentFor, playTurn, PRESETS, startBattle,
+  actionsFor, activeHero, BOSSES, emptyWorld, enlist, heroStats, intentFor, manualCard, playTurn, PRESETS, startBattle, STYLE_IDS,
   techniques, trialGoal, type Blueprint, type Command, type Encounter, type Hero,
 } from '../src/rpg';
 
@@ -31,7 +31,13 @@ function choose(hero: Hero, policy: Policy) {
 function play(card: Blueprint, level: number, seed: number, encounter: Encounter, policy: Policy) {
   const slot = activeHero(enlist(emptyWorld(), card, 'hero', Math.imul(seed, 2654435761) >>> 0))!;
   slot.level = level;
-  slot.techniques = techniques(card).filter((s) => s.level <= level).slice(-2).map((s) => s.slot);
+  const known = techniques(card).filter((s) => s.level <= level).map((s) => s.slot);
+  slot.techniques = encounter.mode === 'master' && seed % 3 === 0 ? known.slice(0, 2) : known.slice(-2);
+  if (encounter.mode === 'master') {
+    slot.records = [10, 20, 30].map((l) => ({
+      mode: 'trial', foeId: 'trial-' + l, name: '镜中倒影 · ' + l, wins: 1, losses: 0, firstLevel: l, fastest: 8, highest: l,
+    }));
+  }
   if (seed % 2) slot.branches = ['b', 'b', 'b'];
   let h = startBattle(slot, encounter);
   while (h.combat) h = playTurn(h, choose(h, policy).id);
@@ -41,10 +47,10 @@ function play(card: Blueprint, level: number, seed: number, encounter: Encounter
 const representatives = PRESETS.slice(0, 6);
 const full = process.env.RPG_BALANCE_FULL === '1';
 
-function sample(encounters: Encounter[], policy: Policy, levels: number[], seeds: number) {
+function sample(encounters: Encounter[], policy: Policy, levels: number[], seeds: number, roster: readonly Blueprint[] = representatives) {
   let total = 0;
   let rounds = 0;
-  const wins = representatives.map((card) => {
+  const wins = roster.map((card) => {
     let won = 0;
     for (const level of levels) for (const e of encounters) for (let i = 1; i <= seeds; i++) {
       const result = play(card, level, i, e, policy);
@@ -90,6 +96,34 @@ describe('角色历练可复现平衡样本', () => {
       expect(Math.min(...trial.wins)).toBeGreaterThan(0);
     }
   }, 30000);
+
+  it('极限首领有风险，六种风格零消耗也有胜机；完整样本覆盖全部预设和苛刻的自定义卡', () => {
+    for (const { id } of BOSSES) {
+      const master = sample([{ mode: 'master', id }], 'compare', [30], 48, full ? PRESETS : representatives);
+      expect(Math.min(...master.wins), id).toBeGreaterThan(0);
+      expect(master.rate, id).toBeLessThan(0.9);
+    }
+    if (!full) return;
+    const growth = ['balanced', 'power', 'vitality'] as const;
+    const templates = STYLE_IDS.flatMap((style) => growth.map((g) =>
+      manualCard({ name: style + '-' + g, text: '训练' }, style, g)));
+    const restricted: Blueprint[] = templates.map((card) => ({
+      ...card, skills: [{
+        name: '逆境疗愈', source: '只有虚弱且对手防守时可以疗伤', stage: 'late',
+        effect: 'heal', condition: 'guarding', lowHp: true, spend: 3, exhaust: true,
+      }],
+    }));
+    const custom = [...templates, ...restricted];
+    for (const { id, level } of BOSSES) {
+      const boss = sample([{ mode: 'boss', id }], 'compare', [level], 32, custom);
+      const master = sample([{ mode: 'master', id }], 'compare', [30], 48, custom);
+      expect(Math.min(...boss.wins, ...master.wins), id).toBeGreaterThan(0);
+    }
+    for (const level of [10, 20, 30]) {
+      const trial = sample([{ mode: 'trial', level }], 'trial', [level], 24, [...PRESETS, ...custom]);
+      expect(Math.min(...trial.wins), String(level)).toBeGreaterThan(0);
+    }
+  }, 60000);
 
   it('满级复苏型保留护身分支和饰品时，可以零消耗补低级试炼', () => {
     for (const [card, gear] of [['C01', 'charm'], ['M04', 'needle']] as const) {
