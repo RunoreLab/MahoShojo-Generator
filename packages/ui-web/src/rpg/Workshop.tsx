@@ -58,7 +58,7 @@ export function Workshop({ SourcePanel, protection, target, library, apply, exit
   }, [protection]);
 
   function loadCard(data: unknown) {
-    if (active.current) return;
+    if (active.current || protection.current.writing) return;
     fileToken.current++;
     try {
       const draft = reviewCard(data);
@@ -87,7 +87,7 @@ export function Workshop({ SourcePanel, protection, target, library, apply, exit
   }
 
   async function generate() {
-    if (active.current || !source.success || !provider || provider.unavailable || existing || full) return;
+    if (active.current || protection.current.writing || protection.current.unsaved || !source.success || !provider || provider.unavailable || existing || full) return;
     const controller = new AbortController();
     active.current = controller;
     fileToken.current++;

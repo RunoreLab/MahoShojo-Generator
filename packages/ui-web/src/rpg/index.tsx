@@ -76,7 +76,9 @@ export function RpgPage({ storage, protection, SourcePanel, download }: RpgPageP
   function create(card: Blueprint) {
     apply((world) => {
       const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-      const next = enlist(world, card, crypto.randomUUID(), seed);
+      // getRandomValues also works for a local browser served over a private-network HTTP URL.
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+      const next = enlist(world, card, id, seed);
       return updateHero(next, startBattle(activeHero(next)!, { mode: 'tutorial' }));
     }, () => go('play'));
   }
@@ -122,7 +124,7 @@ export function RpgPage({ storage, protection, SourcePanel, download }: RpgPageP
           }}>重新载入</Action>
         </div>
       </section>}
-      {data && !failed && <div aria-busy={saving || generating} className={saving ? 'pointer-events-none' : undefined}>
+      {data && <div hidden={Boolean(failed)} inert={Boolean(failed) || (custom && saving)} aria-busy={saving || generating} className={saving ? 'pointer-events-none' : undefined}>
         {current === 'new' && <NewHero library={data.library} onChoose={create} onCustom={() => go('custom-hero')} />}
         {current === 'saves' && <Archive world={data} apply={apply} download={download}
           create={() => go('new')} exit={() => go('play')} />}

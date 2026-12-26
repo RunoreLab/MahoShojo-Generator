@@ -156,7 +156,24 @@ describe('双端历练页面', () => {
     await click('重试保存');
     expect(generate).toHaveBeenCalledTimes(1);
     expect(read().library).toHaveLength(1);
+    expect(readText('角色名')).toBe(source.name);
+    expect(readText('设定摘录')).toBe(source.content);
+    expect(button('使用方案并开始初战').disabled).toBe(false);
     expect(needsRpgGuard(protection.current)).toBe(false);
+  });
+  it('已获得生成结果、写入尚未确认时，键盘或脚本也不能重复生成', async () => {
+    const { storage } = storageOf();
+    let finish!: (value: number) => void;
+    storage.write.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    await mount(storage);
+    await click('导入角色卡');
+    await click('载入行灯');
+    await click('发送摘录并生成一次');
+    expect(protection.current.writing).toBe(true);
+    await click('发送摘录并生成一次');
+    await act(async () => finish(1));
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain('直接复用');
   });
   it('同一渲染的两次点击只能结算一次，未确认写入时离开保护有效', async () => {
     const fresh = enlist(emptyWorld(), getPreset('M03'), 'h', 1);
