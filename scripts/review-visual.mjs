@@ -136,7 +136,7 @@ const stopDevServer = async (server) => {
 
 // ---------- 页面内断言（浏览器侧执行） ----------
 
-const PAGE_AUDIT = () => {
+export const PAGE_AUDIT = () => {
   const findings = [];
 
   // 1. 横向溢出：内容不应超出视口宽（留 1px 抖动余量）。
@@ -150,7 +150,7 @@ const PAGE_AUDIT = () => {
     });
   }
 
-  // 2. 对比度抽查：对页面可见文本节点，取元素前景色与最近非透明祖先背景
+  // 2. 对比度抽查：对页面可见文本节点，取元素前景色与自身及祖先的背景色逐层
   //    合成后按 WCAG 相对亮度计算。样本上限 40 个元素。
   const srgbChannel = (value) => {
     const c = value / 255;
@@ -170,18 +170,19 @@ const PAGE_AUDIT = () => {
     fg.rgb[2] * fg.alpha + bg.rgb[2] * (1 - fg.alpha),
   ];
   const effectiveBackground = (element) => {
-    let node = element;
-    while (node && node !== document.documentElement) {
+    const layers = [];
+    for (let node = element; node; node = node.parentElement) {
       const parsed = parseColor(getComputedStyle(node).backgroundColor);
-      if (parsed && parsed.alpha > 0) {
-        // 非完全不透明时与页面底色（body/html 背景或白）继续合成——近似取白，
-        // 因为主题页底本身是渐变，无单一背景色可比。
-        if (parsed.alpha >= 1) return parsed;
-        return { rgb: blend(parsed, { rgb: [255, 255, 255], alpha: 1 }), alpha: 1 };
-      }
-      node = node.parentElement;
+      if (!parsed || parsed.alpha === 0) continue;
+      layers.push(parsed);
+      if (parsed.alpha >= 1) break;
     }
-    return null;
+    if (!layers.length) return null;
+    // 从最外层向内叠加，避免把嵌在深色卡片内的半透明背景直接铺在白色上。
+    // 页面渐变仍无单一底色，白底近似仅用于最外层剩余的透明部分。
+    let rgb = [255, 255, 255];
+    for (const layer of layers.reverse()) rgb = blend(layer, { rgb });
+    return { rgb, alpha: 1 };
   };
   const contrastRatio = (fg, bg) => {
     const l1 = luminance(fg);

@@ -229,3 +229,22 @@ describe('visual review 启动和收尾故障', () => {
     expect(process.exitCode).toBe(1);
   });
 });
+
+it('半透明背景由内至外收集，能区分深色卡片与浅色卡片上的白字', async () => {
+  const { PAGE_AUDIT } = await import('../scripts/review-visual.mjs');
+  const text = (backgroundColor: string) => ({
+    tagName: 'SPAN', textContent: '标签',
+    color: 'rgb(255, 255, 255)', fontSize: '14px', fontWeight: '400',
+    backgroundColor: 'rgba(0, 0, 0, 0.4)', parentElement: { backgroundColor },
+    getBoundingClientRect: () => ({ width: 64, height: 24 }),
+  });
+  vi.stubGlobal('getComputedStyle', (element: unknown) => element);
+  vi.stubGlobal('document', {
+    documentElement: { clientWidth: 320, scrollWidth: 320 },
+    querySelector: () => null,
+    querySelectorAll: () => [text('rgb(15, 23, 42)'), text('rgb(255, 255, 255)')],
+  });
+  expect(PAGE_AUDIT()).toMatchObject([{
+    kind: 'low-contrast-samples', samples: [{ ratio: 2.85, threshold: 4.5 }],
+  }]);
+});
