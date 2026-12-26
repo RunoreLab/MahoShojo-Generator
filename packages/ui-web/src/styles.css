@@ -530,6 +530,23 @@
   transition: all 0.3s ease;
 }
 
+/* 窄屏为「返回上题」留出四个汉字，避免 1:3 分栏将短标签挤成竖排。 */
+@media (max-width: 40rem) {
+  .ui-web-questionnaire-navigation {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .ui-web-questionnaire-step-button {
+    padding-inline: var(--app-space-2);
+    font-size: var(--app-text-base);
+    overflow-wrap: anywhere;
+  }
+
+  .ui-web-questionnaire-step-button--previous {
+    padding-inline: var(--app-space-1);
+  }
+}
+
 .ui-web-questionnaire-step-button:hover:not(:disabled) {
   transform: translateY(-2px);
   box-shadow: 0 10px 20px var(--app-accent-shadow, rgba(255, 107, 107, 0.3));

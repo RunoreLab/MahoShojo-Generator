@@ -77,10 +77,11 @@ const expectSharedOutput = (css: string, artifact: string): void => {
   expect(layerOrder.filter((name) => ['theme', 'base', 'components', 'utilities'].includes(name)),
     `${artifact} must keep component padding/borders above the base reset`).toEqual(['theme', 'base', 'components', 'utilities']);
 
-  const declarationsFor = (selector: string): Record<string, string> => {
+  const declarationsFor = (selector: string, baseOnly = false): Record<string, string> => {
     const declarations: Record<string, string> = {};
     const normalizeSelector = (value: string) => value.replace(/\[([^=\]]+)=['"]([^'"]+)['"]\]/g, '[$1=$2]');
     stylesheet.walkRules((rule) => {
+      if (baseOnly && rule.parent?.type === 'atrule' && rule.parent.name === 'media') return;
       if (rule.selectors.some((value) => normalizeSelector(value) === normalizeSelector(selector))) {
         rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value; });
       }
@@ -209,7 +210,7 @@ const expectSharedOutput = (css: string, artifact: string): void => {
   expect(fontRules.pre, artifact).toBe('var(--app-font-mono)');
   // 问卷操作区不能退回宿主文字按钮；两端真实 CSS 都须带共享布局与焦点/主题。
   expect(declarationsFor('.ui-web-questionnaire-navigation'), artifact).toMatchObject({ display: 'grid' });
-  expect(declarationsFor('.ui-web-questionnaire-navigation')['grid-template-columns']?.replace(/\s/g, ''), artifact)
+  expect(declarationsFor('.ui-web-questionnaire-navigation', true)['grid-template-columns']?.replace(/\s/g, ''), artifact)
     .toBe('minmax(0,1fr)minmax(0,3fr)');
   expect(declarationsFor('.ui-web-questionnaire-step-button'), artifact).toMatchObject({ 'min-height': '48px', 'border-radius': '12px' });
   expect(declarationsFor('.ui-web-questionnaire-step-button:focus-visible')['outline-offset'], artifact).toBe('3px');
@@ -307,6 +308,8 @@ describe('shared theme reaches the Web production stylesheet', () => {
   it('compiles shared-only utilities and carries the shared theme tokens', async () => {
     const css = await compileWebCss();
     expectSharedOutput(css, 'Web 产物');
+    expect(css).toMatch(/\.ui-web-questionnaire-navigation\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*2fr\)\s*minmax\(0,\s*3fr\)/);
+    expect(css).toContain('.ui-web-questionnaire-step-button--previous');
     const builtCss = readWebLibraryBuiltCss();
     if (builtCss !== null) expectSharedOutput(builtCss, 'Web Next production 产物');
     for (const selector of ['.battle-lite-shell', '.battle-lite-panel', '.battle-lite-surface-card', '.battle-lite-hero-card', '.battle-lite-danger-button', '.battle-lite-chip-active', '.battle-lite-modal-surface', '.battle-lite-file-input']) {

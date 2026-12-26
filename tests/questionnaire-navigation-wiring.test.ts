@@ -20,6 +20,8 @@ test('shared stylesheet owns the Web-sized actions, focus, blue theme and reduce
   const css = read('../packages/ui-web/src/styles.css');
   expect(css).toMatch(/\.ui-web-questionnaire-navigation\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\) minmax\(0, 3fr\)/);
   expect(css).toMatch(/\.ui-web-questionnaire-step-button\s*\{[^}]*min-height: 48px/);
+  expect(css).toMatch(/@media \(max-width: 40rem\)\s*\{\s*\.ui-web-questionnaire-navigation\s*\{[^}]*minmax\(0, 2fr\)/);
+  expect(css).toMatch(/\.ui-web-questionnaire-step-button--previous\s*\{[^}]*padding-inline: var\(--app-space-1\)/);
   expect(css).toContain('.ui-web-questionnaire-step-button:focus-visible');
   expect(css).toContain('.blue-theme .ui-web-questionnaire-step-button');
   expect(css).toContain('@media (prefers-reduced-motion: reduce)');

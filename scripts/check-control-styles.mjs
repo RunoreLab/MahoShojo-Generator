@@ -19,11 +19,6 @@ const tailwind = requireFromWeb('@tailwindcss/postcss');
 const excludedDirs = new Set(['node_modules', 'dist', 'build', 'coverage', 'tests', '__tests__', 'generated']);
 const controls = new Set(['a', 'button', 'input', 'select', 'textarea', 'summary']);
 
-// 这是供测试识别上一题的语义标记；按钮实际外观由同一元素上的基础类提供。
-const markerClasses = new Map([
-  ['packages/ui-web/src/questionnaire/QuestionnaireNavigationActions.tsx', new Set(['ui-web-questionnaire-step-button--previous'])],
-]);
-
 function filesUnder(dir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -107,7 +102,7 @@ function collectClassText(expression, parts, constants, seen = new Set()) {
   }
 }
 
-export function auditJsxSource({ file, source, styles, nativeButtonsStyled = false, markers = new Set() }) {
+export function auditJsxSource({ file, source, styles, nativeButtonsStyled = false }) {
   const result = [];
   const document = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const localStyles = new Set();
@@ -148,7 +143,6 @@ export function auditJsxSource({ file, source, styles, nativeButtonsStyled = fal
           else if (ts.isJsxExpression(attr.initializer) && attr.initializer.expression) collectClassText(attr.initializer.expression, parts, constants);
           const tokens = new Set(parts.join(' ').split(/\s+/).filter(Boolean));
           for (const token of tokens) {
-            if (markers.has(token)) continue;
             const missing = styles.filter(({ names }) => !names.has(token) && !localStyles.has(token)).map(({ host }) => host);
             if (missing.length) result.push({ file, line, tag, problem: `未定义 class ${token} (${missing.join(', ')})` });
           }
@@ -185,7 +179,7 @@ export async function scanControlStyles() {
       const file = path.relative(root, absolute).replaceAll('\\', '/');
       failures.push(...auditJsxSource({ file, source: readFileSync(absolute, 'utf8'),
         styles: group.hosts.map((host) => ({ host, names: hostStyles[host] })),
-        nativeButtonsStyled: group.nativeButtonsStyled, markers: markerClasses.get(file) }));
+        nativeButtonsStyled: group.nativeButtonsStyled }));
     }
   }
   return { count, failures };
