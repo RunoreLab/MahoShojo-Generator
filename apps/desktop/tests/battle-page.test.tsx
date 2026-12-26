@@ -668,7 +668,7 @@ describe('Desktop /battle journey against loopback fixture', () => {
     await click('取消生成'); release!(); await settle();
     await act(async () => { getDesktopAiConfigStore().selectExecutionLocation('server'); }); await settle(); expect(button('另存战后角色副本')).toBeUndefined(); expect(docs.size).toBe(0);
   });
-  it('locates the invalid event inside a collapsed Arena section and unblocks generation after correction', async () => {
+  it('旧判定器的概率未凑满时无需展开面板修正即可生成', async () => {
     window.location.hash = '#/arena';
     localStorage.setItem('arena.section.storyOptions.open', '0');
     localStorage.setItem(ADVANCED_ARENA_DRAFT_KEY, JSON.stringify({ version: 1, draft: {
@@ -676,14 +676,6 @@ describe('Desktop /battle journey against loopback fixture', () => {
       adjudicationEvents: [{ id: 'roll', type: 'custom', description: '天气', outcomes: [{ id: 'sun', name: '晴', probability: 85 }] }],
     } }));
     await mount();
-    expect(button('生成战报').disabled).toBe(true);
-    expect(document.getElementById('adjudication-roll')?.closest('[hidden]')).toBeTruthy();
-    await click('定位判定事件');
-    const event = document.getElementById('adjudication-roll')!;
-    expect(event.closest('[hidden]')).toBeNull();
-    expect(document.activeElement).toBe(event);
-    await change('#adjudication-roll input[inputmode="numeric"]', '100');
-    expect(button('定位判定事件')).toBeUndefined();
     expect(button('生成战报').disabled).toBe(false);
   });
   it.each(['classic', 'kizuna', 'daily', 'scenario'] as const)('advanced /arena %s completes both outputs with an independent draft', async (mode) => {

@@ -169,22 +169,3 @@ export const distributeProbability = (weights: number[]): number[] => {
   for (const { index } of ranked.slice(0, missing)) values[index] += 1;
   return values;
 };
-
-export function findInvalidAdjudication(events: readonly AdjudicatorEvent[]): { eventId: string; message: string } | null {
-  for (const event of events) {
-    const outcomes = event.outcomes ?? [];
-    if (event.type === 'custom') {
-      const { valid, remaining, message } = probabilitySummary(outcomes);
-      if (!valid || remaining !== 0) {
-        return { eventId: event.id, message: `随机判定「${event.description || '未命名事件'}」${message}，请调整至 100%。` };
-      }
-    }
-    const branches = event.type === 'custom' ? outcomes.map(o => o.chainedEvent) : [event.onSuccess, event.onFailure];
-    for (const branch of branches) {
-      if (!branch?.event) continue;
-      const issue = findInvalidAdjudication([branch.event]);
-      if (issue) return issue;
-    }
-  }
-  return null;
-}

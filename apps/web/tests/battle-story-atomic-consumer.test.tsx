@@ -175,19 +175,17 @@ it('normal first anonymous header initialization still dispatches one generation
   expect(headers.get('Accept')).toBe('text/event-stream');
 });
 
-it('创建连续战报前校验判定器，不写入无效种子或请求生成', async () => {
+it('创建连续战报时保留旧卡的自定义概率', async () => {
   await mount();
   fixture.state.adjudicationEvents.push({
     id: 'weather', description: '天气', type: 'custom',
     outcomes: [{ id: 'rain', name: '下雨', probability: 80 }],
   });
   try {
-    await act(async () => { await session.handleStartSession(); });
-    expect(session.actionError).toMatch(/天气.*80%/);
-    expect(fixture.dispatch).not.toHaveBeenCalled();
-    expect(fixture.startCooldown).not.toHaveBeenCalled();
-    expect(session.isGenerating).toBe(false);
-    expect(session.sessions).toHaveLength(0);
+    const { pending } = await start();
+    await finish(pending);
+    expect(session.activeSession?.seed.adjudicationEvents).toEqual(fixture.state.adjudicationEvents);
+    expect(fixture.state.adjudicationEvents[0]?.outcomes?.[0]?.probability).toBe(80);
   } finally {
     fixture.state.adjudicationEvents.pop();
   }
