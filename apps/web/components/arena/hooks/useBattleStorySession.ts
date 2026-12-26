@@ -1456,6 +1456,13 @@ export function useBattleStorySession() {
 
     chapterOperationBusyRef.current = true;
     try {
+      // Reject an invalid draft before resolving (and replacing) random combatant placeholders.
+      const preflight = findInvalidAdjudication(useBattleStore.getState().adjudicationEvents);
+      if (preflight) {
+        setActionError(preflight.message);
+        focusAdjudicationEvent(preflight.eventId);
+        return;
+      }
       await handleResolveRandomPlaceholders();
       const state = useBattleStore.getState();
       const invalidEvent = findInvalidAdjudication(state.adjudicationEvents);
