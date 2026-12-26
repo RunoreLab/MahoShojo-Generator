@@ -253,7 +253,7 @@ export async function generateWithStreamAI<T, I = string>(
           model: createProviderModel(
             provider,
             selectedModel,
-            provider.type === 'openai' ? getProviderFetch(provider) : undefined,
+            provider.type === 'google' || provider.type === 'deepseek' ? undefined : getProviderFetch(provider),
           ),
           prompt: [
             {

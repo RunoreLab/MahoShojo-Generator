@@ -19,5 +19,8 @@ export function createProviderModel(
       return createDeepSeek(settings)(modelId);
     case 'openai':
       return createOpenAI(settings).chat(modelId);
+    default:
+      // 旧环境配置允许非空的自定义 type，沿用原有的 OpenAI 默认入口。
+      return createOpenAI(settings)(modelId);
   }
 }

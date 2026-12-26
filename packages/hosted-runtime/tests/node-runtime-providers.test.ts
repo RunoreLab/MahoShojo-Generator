@@ -66,4 +66,21 @@ describe('AI SDK 提供商模型选择', () => {
     expect(model.provider).toBe(expectedProvider);
     expect(model.modelId).toBe('custom-model');
   });
+
+  it('沿用环境配置中旧类型的 OpenAI 默认模型入口', () => {
+    const [provider] = parseAIProvidersFromEnv({
+      AI_PROVIDERS_CONFIG: JSON.stringify([{
+        name: 'legacy-gateway',
+        type: 'legacy-gateway',
+        apiKey: 'test-key',
+        baseUrl: 'https://provider.example/v1',
+        model: 'custom-model',
+      }]),
+    });
+
+    expect(createProviderModel(provider, 'custom-model')).toMatchObject({
+      provider: 'openai.responses',
+      modelId: 'custom-model',
+    });
+  });
 });
