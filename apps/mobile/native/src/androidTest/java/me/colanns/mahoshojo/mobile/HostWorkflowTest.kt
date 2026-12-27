@@ -48,6 +48,7 @@ class HostWorkflowTest {
     private val origin = if (tauri) "https://tauri.localhost" else "https://localhost"
     private val scheme = if (tauri) "maho-tauri-test" else "maho-capacitor-test"
     private lateinit var scenario: ActivityScenario<Activity>
+    private val retryText = "再次生成成功🌷" + "月光越过石桥。".repeat(1500) + "最后一段🌙"
 
     private fun requireCleanEmulator() {
         assertTrue("仅限 Android 模拟器验证包", tauri || context.packageName == "me.colanns.mahoshojo.poc.capacitor")
@@ -287,11 +288,14 @@ class HostWorkflowTest {
         server.accept().use { socket ->
             readRequest(socket, key)
             val sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" +
-                "data: {\"choices\":[{\"delta\":{\"content\":\"再次生成成功🌷\"}}]}\n\ndata: [DONE]\n\n"
+                "data: {\"choices\":[{\"delta\":{\"content\":\"$retryText\"}}]}\n\ndata: [DONE]\n\n"
             socket.getOutputStream().apply { write(sse.toByteArray()); flush() }
         }
         expectPage("新正文只包含重试结果",
             "text.includes('生成完成') && text.includes('再次生成成功🌷') && !text.includes('回环片段🌙')")
+        expectPage("长文分页不提前渲染末段", "!text.includes('最后一段🌙') && click(button('前往末页'))")
+        expectPage("末页可以回到开头", "text.includes('最后一段🌙') && !text.includes('再次生成成功🌷') && click(button('回到第一页'))")
+        expectPage("回到正文开头", "text.includes('再次生成成功🌷') && !text.includes('最后一段🌙')")
         ensureNoReplay(server)
     }
 
@@ -318,7 +322,7 @@ class HostWorkflowTest {
         expectPage("打开系统分享不表示已经保存", "text.includes('已打开系统分享') && !text.includes('正文已保存')")
         val files = context.cacheDir.resolve("exports").walkTopDown().filter { it.isFile }.toList()
         assertEquals("只允许这次主动分享的正文", 1, files.size)
-        assertTrue("分享文件含有正文以外的内容", files.single().readText() == "再次生成成功🌷")
+        assertTrue("分页后分享文件必须与全文一致", files.single().readText() == retryText)
     }
 
     private fun assertKeyNotLogged(key: String, marker: String) {

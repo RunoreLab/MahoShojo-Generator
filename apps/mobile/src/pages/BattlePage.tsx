@@ -37,6 +37,7 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
   const [preview, setPreview] = useState('');
   const [stream, setStream] = useState('');
   const [report, setReport] = useState<BattleReport>();
+  const [reportEdition, setReportEdition] = useState(0);
   const [stopping, setStopping] = useState(false);
   const [pasteDirty, setPasteDirty] = useState(false);
   const [teamDirty, setTeamDirty] = useState(false);
@@ -177,6 +178,7 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
       const opened = await readReportFile(file);
       if (signal.aborted || !canReplace()) return;
       setReport(opened);
+      setReportEdition(value => value + 1);
       unsavedReport.current = false;
       controls.current?.scrollIntoView({ block: 'start' });
     });
@@ -256,7 +258,7 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
         {message && <p role="alert">{message}</p>}
         {generating && stream && <p className="max-h-80 overflow-auto whitespace-pre-wrap break-words">{stream}</p>}
       </div>,
-      result: report && !generating ? <BattleReader report={report} disabled={disabled}
+      result: report && !generating ? <BattleReader key={reportEdition} report={report} disabled={disabled}
         onDownload={format => void run('export', async () => {
           await downloadReport(report, format);
           unsavedReport.current = false;
