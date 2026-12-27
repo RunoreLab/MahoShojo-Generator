@@ -8,12 +8,20 @@
   </head>
   <body>
     <div id="root">
-      <div style="max-width:26rem;margin:15vh auto;padding:1.5rem;line-height:1.7;font-family:system-ui,sans-serif">
-        <p role="status">正在打开魔法少女生成器…</p>
-        <details>
-          <summary>一直停留在这页？</summary>
-          <p>请尝试更新 Android 系统 WebView 组件并重新打开应用。清除应用数据或卸载会丢失本机作品。</p>
-        </details>
+      <!-- 模块本身可能在旧 WebView 解析失败，保留静态指引。 -->
+      <div id="boot-help">
+        <div id="boot-loading">
+          <p role="status">正在打开魔法少女生成器…</p>
+          <details>
+            <summary>一直停留在这页？</summary>
+            <p>请尝试更新 Android 系统 WebView 组件并重新打开应用。清除应用数据或卸载会丢失本机作品。</p>
+          </details>
+        </div>
+        <div id="boot-compatibility" role="alert">
+          <h1>请更新系统 WebView</h1>
+          <p>当前组件缺少魔法少女生成器所需的页面功能。请通过系统更新或设备的应用商店更新 Android System WebView，然后重新打开应用。</p>
+          <p>请保留应用数据。清除数据或卸载会丢失本机作品。</p>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

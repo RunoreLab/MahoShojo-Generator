@@ -46,6 +46,7 @@ private fun applyBars(activity: Activity, dark: Boolean) {
 
 fun bindMobileView(activity: AppCompatActivity, webView: WebView) {
     (activity as MobileOwner).links.bind(webView)
+    WebViewCompatibility.warnIfNeeded(activity)
     WindowCompat.setDecorFitsSystemWindows(activity.window, false)
     val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     applyBars(activity, mode == Configuration.UI_MODE_NIGHT_YES)
