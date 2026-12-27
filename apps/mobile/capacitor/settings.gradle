@@ -1,0 +1,4 @@
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+rootProject.name = 'MahoCapacitor'
+include ':app', ':capacitor-android'
+project(':capacitor-android').projectDir = file('../node_modules/@capacitor/android/capacitor')
