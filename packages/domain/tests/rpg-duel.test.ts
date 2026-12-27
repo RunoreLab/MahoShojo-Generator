@@ -46,6 +46,19 @@ describe('手牌战斗与快照', () => {
     }
   });
 
+  it('每个预设在初战按提示对位，至迟第二轮可触发本流派招牌技', () => {
+    for (const preset of PRESETS) {
+      const hero = tutorial(preset.id);
+      const p = pair();
+      if (preset.style === 'echo') p.plays[1].index = 2;
+      const next = load(playCards(hero, p));
+      expect(cardTable(next).enemies).toContainEqual(cardTable(hero).next);
+      const skill = pair('signature');
+      expect(previewPlan(next, skill).reason, preset.name).toBeUndefined();
+      expect(playCards(next, skill).combat?.triggerCount, preset.name).toBe(1);
+    }
+  });
+
   it('洗牌始终守恒，分开的随机流保证留牌不会重掷敌方行动', () => {
     let cards = tutorial().combat!.cards!;
     for (let i = 0; i < 100; i++) {

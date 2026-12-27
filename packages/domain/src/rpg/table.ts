@@ -75,6 +75,17 @@ export function cardTable(hero: Hero) {
   const deck = deckFor(hero);
   const { hand, draw, discard } = c.cards;
   const lead = mainCard(intentFor(hero));
+  const side = flank(c);
+  if (c.mode === 'tutorial' && c.round === 1) {
+    // Open a real opportunity to heal or counter, without waiving the skill's condition.
+    if (hero.card.style === 'bloom') {
+      Object.assign(lead, {
+        name: '酸液扑击', damage: 38, clash: 5, heavy: true, hint: '挡住一部分伤害，下轮可以用回春反攻。',
+      });
+    } else if (hero.card.style === 'weave') {
+      Object.assign(side, { name: '侧翼突袭', damage: 14, clash: 4, heavy: true, hint: '用守势拦截，为下轮回护做准备。' });
+    }
+  }
   const future = { ...c, round: c.round + 1, seed: nextSeed(c.seed) };
   const foreseen = intentFor({ ...hero, combat: future });
   // Special rounds and teaching windows are scripted. Never promise a conditional
@@ -94,6 +105,6 @@ export function cardTable(hero: Hero) {
     .map(id => ({ id, ...ITEMS[id] }));
   return {
     hand: hand.map(i => deck[i]), draw: draw.length, discard: discard.length, conversions, items,
-    enemies: [lead, flank(c)], next: scripted ? mainCard(foreseen) : flank(future),
+    enemies: [lead, side], next: scripted ? mainCard(foreseen) : flank(future),
   };
 }
