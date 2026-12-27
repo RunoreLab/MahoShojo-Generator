@@ -124,7 +124,7 @@ export function BattleLibrary({ kind, disabled, selected, onSelect }: {
     {error && <p role="alert">{error}</p>}
     {items?.length === 0 && <p className="text-sm">本机还没有{noun}。</p>}
     {items?.map(({ id, title }) => <Button key={id} className="w-full break-words" disabled={disabled || pending}
-      aria-pressed={selected.includes(id)} variant={selected.includes(id) ? 'primary' : 'neutral'}
+      aria-pressed={selected.includes(id)} variant={selected.includes(id) ? 'primary' : 'secondary'}
       onClick={() => onSelect(id)}>{selected.includes(id) ? '移除' : '选择'} · {title}</Button>)}
     {cursor && <Button onClick={() => void load(true)} disabled={disabled || pending}>加载更多</Button>}
   </div>;

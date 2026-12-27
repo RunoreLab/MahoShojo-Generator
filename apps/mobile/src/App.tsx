@@ -52,7 +52,7 @@ class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
-const button = 'inline-flex size-12 shrink-0 items-center justify-center rounded-xl text-(--app-accent-strong) active:bg-(--app-button-neutral-hover-bg)';
+const button = 'inline-flex size-12 shrink-0 items-center justify-center rounded-xl text-(--app-accent-strong) active:bg-(--app-border-strong)';
 
 function headerTitle(path: string) {
   if (path.startsWith('/encyclopedia/')) return '百科条目';
@@ -141,7 +141,7 @@ export default function App() {
   }, [back, navigate]);
 
   const header = path === '/' ? undefined : (
-    <header className="sticky top-0 z-20 border-b border-(--app-border) bg-(--app-surface)">
+    <header className="sticky top-0 z-20 border-b border-(--app-border) bg-(--app-surface-strong) backdrop-blur-sm">
       <div className="mx-auto flex min-h-14 w-full max-w-3xl items-center gap-1 px-1">
         <button type="button" onClick={back} aria-label="返回" className={button}><ArrowLeft size={22} /></button>
         <span className="flex-1 truncate text-base font-semibold" aria-live="polite">{title}</span>
