@@ -1,9 +1,9 @@
 import { Component, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
-import { HardDrive } from 'lucide-react';
+import { FolderOpen, Globe, HardDrive } from 'lucide-react';
 import { ArenaCharacterDatabaseSelector } from '../arena/ArenaCharacterDatabaseSelector';
 import { ArenaRosterImportPanel } from '../arena/ArenaRosterImportPanel';
 import { CollapsibleSection } from '../creator/CollapsibleSection';
-import { Action, Feedback, muted } from './bits';
+import { Action, Feedback, muted, sectionTitle } from './bits';
 import type { RandomCharacterReader, RpgLibraryProps } from './ports';
 import { errorMessage } from './useSession';
 
@@ -98,7 +98,7 @@ export function ImportPanels({ Library, busy, onSelectCard, onDirtyChange, incom
   return <>
     <OptionalSource label="角色卡库" onFailure={() => setLibraryFailed(true)}>
       <Library modal={modal}>{readRandom =>
-        <CollapsibleSection title="🌐 在线角色库 / 随机匹配" keepMounted
+        <CollapsibleSection title={sectionTitle(Globe, '在线角色库 / 随机匹配')} keepMounted
           description="可浏览公开卡和自己的私有卡，随机匹配仅从公开库中抽取。">
           <ArenaCharacterDatabaseSelector title={null} className="!mb-0" combatantCount={0}
             onOpenCharacterModal={() => openLibrary('public')} isGenerating={busy}
@@ -107,7 +107,7 @@ export function ImportPanels({ Library, busy, onSelectCard, onDirtyChange, incom
         </CollapsibleSection>}
       </Library>
     </OptionalSource>
-    <CollapsibleSection title="📁 本地导入（上传 / 粘贴）" keepMounted
+    <CollapsibleSection title={sectionTitle(FolderOpen, '本地导入（上传 / 粘贴）')} keepMounted
       description="每次导入一张角色卡，JSON 文件最大 2 MiB。">
       <div onInput={incoming.cancel}>
         <ArenaRosterImportPanel disabled={busy} multiple={false} pasteMaxLength={maxJsonSize}

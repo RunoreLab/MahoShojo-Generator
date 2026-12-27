@@ -24,6 +24,12 @@ export function Action({ icon: Icon, children, main, selected, className = '', .
   </Button>;
 }
 
+export function sectionTitle(Icon: LucideIcon, text: string) {
+  return <span className="flex items-center gap-2">
+    <Icon className={'size-4 shrink-0 ' + accent} aria-hidden="true" />{text}
+  </span>;
+}
+
 export function Title({ icon: Icon = Feather, children }: { icon?: LucideIcon; children: ReactNode }) {
   return <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold [overflow-wrap:anywhere]">
     <Icon aria-hidden="true" className={'size-5 shrink-0 ' + accent} />{children}

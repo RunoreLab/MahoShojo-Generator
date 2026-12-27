@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, Feather, Sparkles, Square, WandSparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpen, Feather, KeyRound, PenLine, Sparkles, Square, WandSparkles } from 'lucide-react';
 import { RpgSourceSchema, type RpgGrowth, type RpgStyle } from '@mahoshojo/contracts/rpg';
 import {
   generatedCard, GROWTH, manualCard, MAX_CARDS, remember, reviewCard, sourceId, STYLES, STYLE_IDS, type Blueprint,
@@ -8,7 +8,7 @@ import { CollapsibleSection } from '../creator/CollapsibleSection';
 import type { RpgLibraryProps, RpgProvider, RpgSourcePanelProps } from './ports';
 import { ImportPanels, OptionalSource, useCardRead } from './ImportPanels';
 import { ExtraFields } from './ExtraFields';
-import { Action, Feedback, Title, field, inset, muted, prose } from './bits';
+import { Action, Feedback, Title, field, inset, muted, prose, sectionTitle } from './bits';
 import { Portrait } from './picker';
 import { errorMessage, type Apply, type Protection } from './useSession';
 
@@ -118,7 +118,7 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
       <div className="min-w-0 space-y-4">
         <ImportPanels Library={Library} busy={busy} incoming={incoming} onSelectCard={loadCard} onDirtyChange={setPasteDirty} />
         <div ref={review} className="scroll-mt-20">
-          <CollapsibleSection title="📝 检查或填写资料" open={reviewOpen} onOpenChange={setReviewOpen} keepMounted
+          <CollapsibleSection title={sectionTitle(PenLine, '检查或填写资料')} open={reviewOpen} onOpenChange={setReviewOpen} keepMounted
             description={<span className="[overflow-wrap:anywhere]">
               {name.trim() || '可直接填写角色名和设定'} · 摘录 {text.length} / 6000
               {customFields.length > 0 && ' · 自定义设定 ' + customFields.length + ' 条'}
@@ -139,7 +139,7 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
         </div>
       </div>
       <div className="min-w-0 space-y-4">
-        <CollapsibleSection title="🔑 模型与凭据" descriptionClassName="[overflow-wrap:anywhere]" description={provider?.label ?? '仅 AI 提炼需要模型'}
+        <CollapsibleSection title={sectionTitle(KeyRound, '模型与凭据')} descriptionClassName="[overflow-wrap:anywhere]" description={provider?.label ?? '仅 AI 提炼需要模型'}
           defaultOpen={false} keepMounted disabled={busy} onOpenChange={open => { if (open) setSettingsOpened(true); }}>
           <OptionalSource label="模型设置">
             <fieldset className="min-w-0" disabled={busy}>
@@ -147,7 +147,7 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
             </fieldset>
           </OptionalSource>
         </CollapsibleSection>
-        <CollapsibleSection title="✨ 成长方案" keepMounted disabled={busy} contentClassName="space-y-4">
+        <CollapsibleSection title={sectionTitle(Sparkles, '成长方案')} keepMounted disabled={busy} contentClassName="space-y-4">
           <div className="flex flex-wrap gap-2">
             <Action icon={WandSparkles} disabled={busy} selected={method === 'ai'} onClick={() => setMethod('ai')}>AI 提炼</Action>
             <Action icon={Feather} disabled={busy} selected={method === 'manual'} onClick={() => setMethod('manual')}>本地模板</Action>

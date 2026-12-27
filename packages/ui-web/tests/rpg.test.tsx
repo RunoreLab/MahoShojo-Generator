@@ -141,6 +141,7 @@ describe('双端历练页面', () => {
     await click('导入角色卡');
     for (const title of ['在线角色库 / 随机匹配', '本地导入（上传 / 粘贴）', '检查或填写资料', '成长方案']) {
       expect(section(title).getAttribute('aria-expanded')).toBe('true');
+      expect(section(title).querySelectorAll('svg')).toHaveLength(2);
     }
     const settings = section('模型与凭据');
     const connection = host.querySelector<HTMLInputElement>('[aria-label="模型连接"]')!;
