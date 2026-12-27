@@ -70,6 +70,13 @@ object MobileHost {
             reply(failure("无效的移动端请求"))
             return
         }
+        if (op == "homeReady" && payload.length() == 0) {
+            activity.runOnUiThread {
+                if (!activity.isDestroyed && !activity.isFinishing) activity.reportFullyDrawn()
+                reply(success(JSONObject()))
+            }
+            return
+        }
         if (op == "takeLink") {
             activity.runOnUiThread {
                 val owner = activity as? MobileOwner
