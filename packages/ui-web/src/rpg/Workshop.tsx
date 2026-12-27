@@ -181,7 +181,7 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
                   AI 会根据设定设计攻守成长与招式组合。点击下方按钮才会发送角色资料，内容限于角色名和设定摘录。其余自定义设定仅在本机显示。
                   {provider && (provider.hosted
                     ? '经项目服务生成时，站方还可能使用 AI 审核这份资料。'
-                    : '桌面端将资料直接交给所选服务，不经过项目服务器。')}
+                    : '本机会将资料直接交给所选服务，不经过项目服务器。')}
                   生成可能消耗额度，自备模型按供应商规则计费。确认后方案保存在本机，玩家和对手都能用。
                 </p>
                 {provider?.unavailable && !busy && <p className={muted}>{provider.unavailable}</p>}

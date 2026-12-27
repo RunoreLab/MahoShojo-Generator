@@ -364,7 +364,7 @@ describe('双端历练页面', () => {
     await mount(storageOf().storage);
     await click('导入角色卡');
     await selectCard();
-    expect(host.textContent).toContain('桌面端将资料直接交给所选服务');
+    expect(host.textContent).toContain('本机会将资料直接交给所选服务');
     expect(host.textContent).not.toContain('站方还可能使用 AI 审核');
     expect(generate).not.toHaveBeenCalled();
   });
