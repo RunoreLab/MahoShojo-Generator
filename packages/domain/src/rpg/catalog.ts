@@ -14,15 +14,15 @@ export const GROWTH = { balanced: '均衡', vitality: '坚韧', power: '强攻' 
 export const STYLE_IDS = Object.keys(STYLES) as RpgStyle[];
 
 export const ITEMS: Record<Item, { name: string; price: number; hint: string }> = {
-  potion: { name: '愈合药', price: 30, hint: '恢复 20% 生命，适合在对手守势时使用。' },
-  tonic: { name: '星砂', price: 35, hint: '回满能量和印记，本回合减伤一半。' },
+  potion: { name: '愈合药', price: 30, hint: '先恢复 20% 生命，本轮两路伤害减半。留意重击仍可能让你倒下。' },
+  tonic: { name: '星砂', price: 35, hint: '回满能量和印记，清除技能冷却，本轮两路伤害减半。' },
   bomb: { name: '碎晶', price: 40, hint: '穿过护盾，打断对手的行动并造成小额伤害。' },
 };
 export const GEAR: Record<Gear, { name: string; price: number; hint: string }> = {
   none: { name: '不佩戴', price: 0, hint: '恢复基础属性。' },
   charm: { name: '平安结', price: 140, hint: '生命 +12%，攻击 −6%。' },
   needle: { name: '银针', price: 180, hint: '攻击 +10%，生命 −9%。' },
-  lamp: { name: '微光灯', price: 220, hint: '开场多 1 点能量与 1 枚印记，防御减伤降低 8 个百分点。' },
+  lamp: { name: '微光灯', price: 220, hint: '开场多 1 点能量与 1 枚印记，防御牌的基础防护降低 2 点（随等级变化）。' },
 };
 
 export const BRANCHES = [
@@ -32,12 +32,12 @@ export const BRANCHES = [
 ] as const;
 
 export const BRANCH_HINTS: Record<RpgStyle, [string, string]> = {
-  weave: ['反击造成 180% 伤害，同时减伤 50%。', '放弃减伤，反击造成 240% 伤害。'],
-  mirror: ['折射时减伤 85%，反射上限为攻击的 145%。', '减伤 55%，反射上限为攻击的 205%。'],
-  edge: ['破盾时返还 1 点能量。', '破盾时伤害提高至攻击的 275%。'],
-  ember: ['侵蚀生效时同时减伤 35%。', '多持续 1 个回合。'],
-  bloom: ['额外恢复最大生命的 5%。', '少恢复 3% 生命，伤害提升至 165%。'],
-  echo: ['回响只消耗 1 枚印记。', '回响额外造成 55% 伤害。'],
+  weave: ['回护基础防护增加 4 点。', '基础攻击增加 5 点，防护降低 3 点。'],
+  mirror: ['返照基础防护增加 4 点。', '基础攻击增加 5 点，防护降低 3 点。'],
+  edge: ['破势不消耗能量。', '基础攻击增加 5 点，放弃防护。'],
+  ember: ['灼痕基础防护增加 4 点。', '灼烧延长 1 回合。'],
+  bloom: ['回春恢复 14% 生命。', '回春恢复 8% 生命，基础攻击增加 5 点。'],
+  echo: ['回响只消耗 1 枚印记。', '基础攻击增加 5 点，放弃防护。'],
 };
 
 type Technique = [name: string, effect: RpgTechnique['effect'], source: string, condition?: RpgTechnique['condition']];

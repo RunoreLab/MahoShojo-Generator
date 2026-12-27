@@ -104,7 +104,8 @@ export function movesFor(hero: Hero, c: Combat, intent: Intent): Move[] {
     if (!hero.bag[item]) continue;
     const effect = { potion: { heal: 0.2 }, tonic: { resist: 0.5 }, bomb: { pierce: true, interrupt: true } }[item];
     moves.push({
-      ...effect, id: item, item, name: ITEMS[item].name, detail: ITEMS[item].hint,
+      ...effect, id: item, item, name: ITEMS[item].name, detail: item === 'potion' ? '恢复 20% 生命，适合在对手守势时使用。'
+        : item === 'tonic' ? '回满能量和印记，本回合减伤一半。' : ITEMS[item].hint,
       power: item === 'bomb' ? 0.9 : 0, energy: item === 'tonic' ? 3 : 0, marks: item === 'tonic' ? 3 : 0,
       reason: c.usedItem ? '本场已经使用过道具' : undefined,
     });

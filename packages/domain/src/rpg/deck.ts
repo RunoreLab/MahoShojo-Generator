@@ -60,8 +60,8 @@ export function availableLessons(hero: Hero) {
   return PRESETS.flatMap(foe => learningOffers(hero, foe.id));
 }
 
-export function learnedCards(hero: Hero): BattleCard[] {
-  return hero.deck?.learned.map(l => cardFor(l.id)) ?? [];
+export function learnedCards(hero: Hero, foeId?: string): BattleCard[] {
+  return hero.deck?.learned.filter(l => !foeId || byId.get(l.id)?.foeId === foeId).map(l => cardFor(l.id)) ?? [];
 }
 
 function cardFor(id: string) {

@@ -9,7 +9,7 @@ export {
   nextMilestone, type Preparation,
 } from './characters';
 export {
-  ATTACKS, MODES, ROUND_LIMIT, startBattle, enemyStats, intentFor, opponent, trialGoal, type Intent, type Encounter,
+  ATTACKS, MODES, ROUND_LIMIT, duelEnemyStats, startBattle, enemyStats, intentFor, opponent, trialGoal, type Intent, type Encounter,
 } from './encounters';
 export { milestones } from './journey';
 export { techniqueInfo } from './moves';
@@ -18,4 +18,6 @@ export { actionsFor, playTurn, winReward, type Command } from './battle';
 export { importWorld, parseWorld } from './save';
 
 export * from './deck';
-export { cardInfo, cardStats, type CardInfo, type BattleCard, type CardKind, type CardPlan, type CardPlay } from './cards';
+export { cardBonuses, cardInfo, cardStats, type CardInfo, type BattleCard, type CardKind, type CardPlan, type CardPlay } from './cards';
+export { cardTable, startDuel, type EnemyCard } from './table';
+export { playCards, previewPlan, type CardPreview } from './duel';

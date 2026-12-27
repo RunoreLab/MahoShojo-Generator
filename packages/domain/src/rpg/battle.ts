@@ -60,7 +60,7 @@ function resolve(hero: Hero, c: Combat, intent: Intent, move: Move) {
 
 export function actionsFor(hero: Hero): Command[] {
   const c = hero.combat;
-  if (!c) return [];
+  if (!c || c.cards) return [];
   const intent = intentFor(hero);
   return movesFor(hero, c, intent).map((move) => resolve(hero, c, intent, move).command);
 }
@@ -77,7 +77,7 @@ export function winReward(hero: Hero, fight: Pick<Combat, 'foe' | 'level' | 'mod
   return { xp: hero.level >= 30 ? 0 : xp, coins, firstClear: first };
 }
 
-function settle(hero: Hero, c: Combat, outcome: BattleResult['outcome'], summary: string): Hero {
+export function settle(hero: Hero, c: Combat, outcome: BattleResult['outcome'], summary: string): Hero {
   const win = outcome === 'win';
   const reward = win ? winReward(hero, c) : {
     xp: outcome === 'loss' && c.round >= 3 && hero.level < 30 && c.mode !== 'tutorial' ? 15 : 0,
@@ -110,6 +110,7 @@ export function playTurn(hero: Hero, id: string): Hero {
   const c = hero.combat;
   if (!c) throw new Error('本场战斗已结束。');
   if (id === 'retreat') return settle(hero, c, 'retreat', '已安全撤退。消耗的道具不会返还。');
+  if (c.cards) throw new Error('手牌战斗请先配置对位并确认出牌。');
   const intent = intentFor(hero);
   const move = movesFor(hero, c, intent).find((option) => option.id === id);
   if (!move || move.reason) throw new Error(move?.reason || '无效的战斗指令。');

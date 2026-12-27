@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import {
+  activeHero, BOSSES, cardStats, cardTable, emptyWorld, enlist, heroStats, playCards, PRESETS, previewPlan, startDuel,
+  techniques, trialGoal, type Blueprint, type CardPlan, type CardPlay, type Encounter, type Hero,
+} from '../src/rpg';
+
+type Strategy = 'attack' | 'match' | 'tactic';
+
+// A greedy player can only see today's cards and the one public forecast.
+// No access to the deck order, the opponent RNG, or the next hand.
+function choose(hero: Hero, strategy: Strategy): CardPlan {
+  const table = cardTable(hero);
+  const c = hero.combat!;
+  const { attack, hp } = heroStats(hero);
+  const stats = table.hand.map(card => cardStats(hero, card));
+  const options: CardPlay[][] = [[], [], []];
+  for (const [target, plays] of options.entries()) {
+    for (let index = 0; index < 4; index++) plays.push({ index, target });
+    if (target === 2 || strategy === 'attack') continue;
+    const enemy = table.enemies[target];
+    const want: CardPlay['as'][] = ['signature'];
+    if (c.mode === 'trial' && hero.card.style === 'weave' && !c.guarded) want.push('guard');
+    if (enemy.special) want.push('web', 'guard', 'basic', 'strong');
+    if (c.hp * 2 <= hp) want.push('dawn');
+    for (const card of table.conversions) {
+      const as = want.find(kind => kind === card.kind);
+      if (!as || card.slot !== undefined && (c.exhausted || c.cooldowns[card.slot])) continue;
+      // Try spending either of the two least useful cards on a conversion.
+      for (const index of [0, 1, 2, 3].sort((a, b) => stats[a].attack + stats[a].guard - stats[b].attack - stats[b].guard).slice(0, 2)) {
+        plays.push({ index, target, as });
+      }
+    }
+  }
+  let best = -Infinity;
+  let answer: CardPlan | undefined;
+  for (let i = 0; i < 2; i++) for (let j = i + 1; j < 3; j++) {
+    for (const a of options[i]) for (const b of options[j]) {
+      if (a.index === b.index) continue;
+      const plan = { plays: [a, b] };
+      const preview = previewPlan(hero, plan);
+      if (preview.reason) continue;
+      const { damage, received, healed, restored } = preview;
+      const signature = a.as === 'signature' || b.as === 'signature';
+      const needs = c.mode === 'trial' && c.triggerCount + Number(signature) < trialGoal(c.level);
+      let score = damage - restored;
+      if (strategy === 'match') score += attack * (preview.lanes.filter(l => l.success).length + Number(signature)) - received * 0.4;
+      if (strategy === 'tactic') {
+        score += (healed - received) * 0.95;
+        if (signature) score += attack * (c.mode === 'trial' ? 3 : 0.15);
+        if (needs && hero.card.style === 'weave' && !c.guarded &&
+          [a, b].some(p => p.target < 2 && (p.as ?? table.hand[p.index].kind) === 'guard')) score += attack;
+        if (a.as === 'web') score += attack * 2;
+        if (received >= c.hp + healed) score -= 10000;
+      }
+      if (damage >= c.enemyHp + restored) score += needs ? -9999 : 9999;
+      if (score > best) { best = score; answer = plan; }
+    }
+  }
+  if (!answer) return { plays: [{ index: 0, target: 0, as: 'guard' }, { index: 1, target: 1, as: 'basic' }] };
+  if (strategy === 'tactic') {
+    const keep = stats.findIndex((s, i) => s.counter === table.next.kind && !answer!.plays.some(p => p.index === i));
+    if (keep >= 0) answer.keep = keep;
+  }
+  return answer;
+}
+
+function simulate(card: Blueprint, seed: number, level: number, enemy: Encounter, strategy: Strategy) {
+  const h = activeHero(enlist(emptyWorld(), card, 'sim', Math.imul(seed, 2654435761) >>> 0))!;
+  h.level = level;
+  if (seed % 2) h.branches = ['b', 'b', 'b'];
+  h.techniques = techniques(card).filter(t => t.level <= level).slice(-2).map(t => t.slot);
+  if (enemy.mode === 'master') h.records = [10, 20, 30].map(l => ({
+    mode: 'trial', foeId: 'trial-' + l, name: '试炼', firstLevel: l, wins: 1, losses: 0, fastest: 8, highest: l,
+  }));
+  let hero = startDuel(h, enemy);
+  let direct = 0;
+  let signature = 0;
+  while (hero.combat) {
+    const plan = choose(hero, strategy);
+    if (plan.plays.some(p => p.target === 2)) direct++;
+    if (plan.plays.some(p => p.as === 'signature')) signature++;
+    hero = playCards(hero, plan);
+  }
+  return { ...hero.result!, direct, signature };
+}
+
+function sample(encounters: Encounter[], levels: number[], seeds: number, strategy: Strategy = 'tactic', heroes = PRESETS.slice(0, 6)) {
+  let rounds = 0, total = 0, direct = 0, signature = 0;
+  const counts = heroes.map((card, h) => {
+    let won = 0;
+    for (const level of levels) for (const target of encounters) for (let seed = 1; seed <= seeds; seed++) {
+      const key = 1000003 * (h + 1) + 4999 * (level + 1) + 131 * encounters.indexOf(target) + seed;
+      const r = simulate(card, key, level, target, strategy);
+      rounds += r.rounds;
+      total++;
+      direct += r.direct;
+      signature += r.signature;
+      if (r.outcome === 'win') won++;
+    }
+    return won;
+  });
+  const rate = counts.reduce((sum, n) => sum + n, 0) / total;
+  return { rate, rounds: rounds / total, direct: direct / rounds, signature: signature / total, total, counts };
+}
+
+
+const full = process.env.RPG_BALANCE_FULL === '1';
+const representatives = PRESETS.slice(0, 6);
+const report = (title: string, result: ReturnType<typeof sample>) => {
+  if (full) console.info(title, JSON.stringify(result));
+  return result;
+};
+
+describe('牌组实战对照 · 不消耗金币和道具', () => {
+  it('读招优于只追求伤害，同级可胜，难度随等级差增加', () => {
+    const run = (offset: number, strategy: Strategy) => report(strategy + ' ' + offset, sample(
+      (full ? PRESETS : representatives).map(card => ({ mode: 'duel', card, offset })),
+      [3, 12, 22, 27], full ? 5 : 1, strategy,
+    ));
+    const rush = run(0, 'attack');
+    const normal = run(0, 'match');
+    const tactic = run(0, 'tactic');
+    const hard = run(2, 'tactic');
+    expect(normal.rate).toBeGreaterThan(rush.rate + 0.15);
+    expect(tactic.rate).toBeGreaterThan(0.6);
+    expect(tactic.rate).toBeLessThan(1);
+    expect(run(-2, 'tactic').rate).toBeGreaterThan(tactic.rate);
+    expect(hard.rate).toBeLessThan(tactic.rate - 0.15);
+    expect(Math.min(...hard.counts)).toBeGreaterThan(0);
+    expect(tactic.rounds).toBeGreaterThan(5);
+    expect(tactic.rounds).toBeLessThan(9);
+    expect(tactic.direct).toBeGreaterThan(0.05);
+    expect(tactic.direct).toBeLessThan(0.7);
+  }, 90000);
+
+  it('每种流派都有过关路径，普通和极限首领有风险', () => {
+    const roster = full ? PRESETS : representatives;
+    const practice = report('教学', sample([{ mode: 'tutorial' }], [1], full ? 10 : 2, 'tactic', roster));
+    expect(practice.rate).toBe(1);
+    for (const level of [10, 20, 30]) {
+      const trial = report('试炼' + level, sample([{ mode: 'trial', level }], [level], full ? 30 : 6, 'tactic', roster));
+      expect(Math.min(...trial.counts)).toBeGreaterThan(0);
+    }
+    for (const { id, level } of BOSSES) {
+      const boss = report('首领' + id, sample([{ mode: 'boss', id }], [level], full ? 40 : 10, 'tactic', roster));
+      expect(Math.min(...boss.counts), id).toBeGreaterThan(0);
+      if (full) {
+        const master = report('极限' + id, sample([{ mode: 'master', id }], [30], 40, 'tactic', roster));
+        expect(Math.min(...master.counts), id).toBeGreaterThan(0);
+        expect(master.rate).toBeLessThan(0.95);
+      }
+    }
+  }, 180000);
+});

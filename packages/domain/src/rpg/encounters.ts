@@ -34,7 +34,21 @@ export function opponent(hero: Hero, target: Encounter): { foe: Blueprint; level
   return { mode, foe: getPreset(boss.id), level: target.mode === 'master' ? 30 : boss.level };
 }
 
-export function enemyStats(fight: Pick<Combat, 'mode' | 'level' | 'foe'>) {
+type Match = Pick<Combat, 'mode' | 'level' | 'foe'>;
+export function duelEnemyStats(fight: Match) {
+  const stats = baseStats(fight.foe, fight.level);
+  const [hp, attack] = {
+    tutorial: [1.02, 0.72], duel: [1.6 + 0.0044 * fight.level, 1.14 + 0.0025 * fight.level], trial: [1.78, 1.04],
+    boss: [1.71, 1.2], master: [1.97, 1.26],
+  }[fight.mode];
+  const tuning: Record<string, number> = { C02: 1.11, C03: 1.17, C05: 1.16, C06: 1.04, C07: 1.21, M13: 1.32 };
+  const factor = fight.mode === 'boss' || fight.mode === 'master' ? (tuning[fight.foe.id] ?? 1) : 1;
+  return { hp: Math.round(stats.hp * hp * factor * (fight.mode === 'master' ? 1.05 : 1)), attack: Math.round(stats.attack * attack) };
+}
+
+// Legacy fights must retain their original stat budget, even when restored from a new document.
+export function enemyStats(fight: Match & Pick<Combat, 'cards'>) {
+  if (fight.cards) return duelEnemyStats(fight);
   const stats = baseStats(fight.foe, fight.level);
   const [hp, attack] = {
     tutorial: [0.88, 0.72], duel: [1.18 + 0.0044 * fight.level, 1.16 + 0.0025 * fight.level], trial: [1.47, 1.02],
