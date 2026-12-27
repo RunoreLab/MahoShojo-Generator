@@ -144,6 +144,13 @@ class HostWorkflowTest {
 
     private fun visitPages() {
         home()
+        // 不依赖设备当前的旋转或字体设置，强制经历同一进程内 Activity 销毁与重建。
+        // 后续整条流程必须经新界面访问原生能力，包括 SQLite、文件和直连确认。
+        lateinit var previous: Activity
+        scenario.onActivity { previous = it }
+        scenario.recreate()
+        scenario.onActivity { assertTrue("模拟器没有实际重建界面", it !== previous && previous.isDestroyed) }
+        home()
         open("本地卡库", "el('[data-testid=page-local-library] [data-testid=local-cards-empty]') && text.includes('本地库中还没有数据卡')")
         assertTrue("本地卡库未打开原生存储", context.getDatabasePath("mobile-cards.db").isFile)
         backHome()

@@ -11,11 +11,13 @@ mod android {
     #[tauri::command]
     async fn mobile_call(
         host: State<'_, Host>,
+        webview: tauri::Webview,
         operation: String,
         payload: Value,
     ) -> Result<Value, &'static str> {
         host.0
-            .run_mobile_plugin_async(
+            .run_mobile_plugin_with_webview_async(
+                &webview,
                 "execute",
                 serde_json::json!({
                     "operation": operation, "payload": payload
