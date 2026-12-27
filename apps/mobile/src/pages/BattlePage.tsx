@@ -6,6 +6,7 @@ import {
   ScenarioPresetGridPicker, StoryOptionsPanel, type LanguageOption,
 } from '@mahoshojo/ui-web/arena';
 import { Button } from '@mahoshojo/ui-web/card-library';
+import { useGeneratedResultAutoScroll } from '@mahoshojo/ui-web/details-controls';
 import { cardRepository } from '../platform/cards';
 import { readProfile, type DirectProfile } from '../platform/direct';
 import { useLeaveGuard } from '../platform/navigation';
@@ -45,6 +46,8 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
   const draftChanged = useRef(false);
   const unsavedReport = useRef(false);
   const controls = useRef<HTMLDivElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const beginScroll = useGeneratedResultAutoScroll(resultRef);
   const disabled = Boolean(work);
   const generating = work === 'generate';
   const issues = readiness(draft);
@@ -157,13 +160,17 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
     await run('generate', async signal => {
       setPreview('');
       setStream('');
-      controls.current?.scrollIntoView({ block: 'start' });
-      const next = await requestBattle(draft, profile, signal, setStream);
+      const notify = beginScroll(signal, signal);
+      const next = await requestBattle(draft, profile, signal, tail => {
+        setStream(tail);
+        if (tail.trim()) notify();
+      });
       if (active.current?.signal !== signal) return;
       setStream('');
       setMessage(next.message && report && !next.report ? next.message + ' 下方保留上一份战报。' : next.message ?? '');
       if (next.report) {
         setReport(next.report);
+        notify();
         unsavedReport.current = true;
         draftChanged.current = next.report.completion !== 'completed';
       }
@@ -256,13 +263,15 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
           </Button>}
         {work && <p role="status">{generating ? '正在生成战报…' : '正在处理文件和卡片…'}</p>}
         {message && <p role="alert">{message}</p>}
-        {generating && stream && <p className="max-h-80 overflow-auto whitespace-pre-wrap break-words">{stream}</p>}
       </div>,
-      result: report && !generating ? <BattleReader key={reportEdition} report={report} disabled={disabled}
-        onDownload={format => void run('export', async () => {
-          await downloadReport(report, format);
-          unsavedReport.current = false;
-          setMessage('战报已保存。');
-        })} /> : null,
+      result: <div ref={resultRef} className="scroll-mt-28">
+        {generating && stream && <p className="battle-lite-panel mt-5 max-h-80 overflow-auto rounded-2xl p-4 whitespace-pre-wrap break-words">{stream}</p>}
+        {report && !generating && <BattleReader key={reportEdition} report={report} disabled={disabled}
+          onDownload={format => void run('export', async () => {
+            await downloadReport(report, format);
+            unsavedReport.current = false;
+            setMessage('战报已保存。');
+          })} />}
+      </div>,
     }} />;
 }
