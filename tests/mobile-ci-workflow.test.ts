@@ -35,6 +35,16 @@ describe('Android 验证渠道', () => {
     expect(yaml).not.toContain('continue-on-error');
   });
 
+  it('显式共享虚拟设备目录，构建前检查模拟器可见性，启动超时必须报错', () => {
+    const init = commands.find(command => command.includes('avdmanager create avd'));
+    expect(init).toContain('export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"');
+    expect(init).toContain('echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"');
+    expect(init).toContain('test -f "$ANDROID_AVD_HOME/maho35.ini"');
+    expect(init).toContain('-list-avds | grep -Fx maho35');
+    const launch = commands.find(command => command.includes('emulator @maho35'));
+    expect(launch).toMatch(/done\s+if .*sys\.boot_completed.*!= 1 .*\n[^]*?exit 1/);
+  });
+
   it.skipIf(!hasBash)('每段多行脚本都是合法 Bash', () => {
     for (const command of commands) {
       const check = spawnSync('bash', ['-n'], { input: command, encoding: 'utf8' });

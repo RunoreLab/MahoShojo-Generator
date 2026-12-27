@@ -77,7 +77,19 @@ jobs:
             echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           fi
           sdkmanager --install "${packages[@]}"
-          echo no | avdmanager create avd --name maho35 --package 'system-images;android-35;default;x86_64'
+          # 新版 avdmanager 和 emulator 在 Linux 上的默认用户目录可能不同。
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | avdmanager create avd --name maho35 --device pixel_5 --path "$ANDROID_AVD_HOME/maho35.avd" --package 'system-images;android-35;default;x86_64'
+          test -s "$ANDROID_AVD_HOME/maho35.avd/config.ini"
+          if [[ ! -f "$ANDROID_AVD_HOME/maho35.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/maho35.avd" > "$ANDROID_AVD_HOME/maho35.ini"
+          fi
+          test -f "$ANDROID_AVD_HOME/maho35.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx maho35
           test -c /dev/kvm
           if [[ ! -w /dev/kvm ]]; then
             sudo chgrp "$(id -gn)" /dev/kvm
@@ -108,6 +120,10 @@ jobs:
             if [[ "$(adb -s emulator-5574 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
             sleep 2
           done
+          if [[ "$(adb -s emulator-5574 shell getprop sys.boot_completed | tr -d '\r')" != 1 ]]; then
+            tail -60 "$RUNNER_TEMP/maho-emulator.log"
+            exit 1
+          fi
           adb -s emulator-5574 shell input keyevent KEYCODE_WAKEUP
           adb -s emulator-5574 shell wm dismiss-keyguard
           adb -s emulator-5574 shell svc power stayon true
