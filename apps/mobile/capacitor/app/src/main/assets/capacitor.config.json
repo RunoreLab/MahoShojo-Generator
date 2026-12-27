@@ -1,0 +1,13 @@
+{
+  "appId": "me.colanns.mahoshojo.poc.capacitor",
+  "appName": "魔法少女生成器 · C",
+  "webDir": "dist",
+  "loggingBehavior": "none",
+  "plugins": {
+    "CapacitorHttp": { "disabled": true },
+    "CapacitorCookies": { "disabled": true },
+    "SystemBars": { "disabled": true }
+  },
+  "server": { "androidScheme": "https", "hostname": "localhost" },
+  "android": { "allowMixedContent": false, "webContentsDebuggingEnabled": false }
+}

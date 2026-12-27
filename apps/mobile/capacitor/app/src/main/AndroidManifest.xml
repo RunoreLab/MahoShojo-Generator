@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <application android:label="魔法少女生成器 · C" android:icon="@drawable/maho_icon"
+      android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false"
+      android:fullBackupContent="false" android:dataExtractionRules="@xml/mobile_backup"
+      android:usesCleartextTraffic="true">
+    <activity android:name=".MainActivity" android:launchMode="singleTask" android:exported="true"
+        android:configChanges="orientation|screenSize|keyboardHidden|keyboard|screenLayout|locale|smallestScreenSize|uiMode"
+        android:windowSoftInputMode="adjustResize">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="maho-capacitor-test" android:host="open"/>
+      </intent-filter>
+    </activity>
+    <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider"
+        android:exported="false" android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/mobile_paths" />
+    </provider>
+  </application>
+</manifest>
