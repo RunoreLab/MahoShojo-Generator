@@ -112,7 +112,7 @@ export const LocalArchivePanel = ({
         )}
         {model.lastExport !== null && (
           <p data-testid="archive-export-result" className="mt-2 text-sm text-(--app-text-muted)">
-            已导出 {model.lastExport.entryCount} 条记录（{formatBytes(model.lastExport.byteLength)}）
+            已导出 {model.lastExport.entryCount} {cardsOnly ? "张数据卡" : "条记录"}（{formatBytes(model.lastExport.byteLength)}）
             到 <span className="break-all">{model.lastExport.location}</span>。
           </p>
         )}

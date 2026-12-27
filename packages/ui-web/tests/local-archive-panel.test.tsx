@@ -83,6 +83,8 @@ it('describes a cards-only host without advertising unavailable export tools', a
   const host = makeHost();
   await act(async () => root.render(<LocalArchiveSection host={host} maxArchiveBytes={1024} cardsOnly />));
   expect(button('export-start').textContent).toBe('导出卡片归档');
+  await click('export-start');
+  expect(container.textContent).toContain('已导出 0 张数据卡');
   expect(container.textContent).toContain('暂不支持导入含 Web 包的归档');
   expect(container.textContent).not.toContain('请使用图片库');
   await click('import-pick');
