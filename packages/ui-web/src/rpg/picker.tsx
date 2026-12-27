@@ -10,7 +10,7 @@ export function SkillList({ card }: { card: Blueprint }) {
     {techniques(card).map((s) => {
       const info = techniqueInfo(s);
       return <li key={s.slot} className="border-l-2 border-(--app-input-border) pl-3">
-        <div className="text-sm"><strong>{s.level} 级 · {s.name}</strong>　{info.energy} 能量 · 冷却 {info.cooldown} 回合</div>
+        <div className="text-sm [overflow-wrap:anywhere]"><strong>{s.level} 级 · {s.name}</strong>　{info.energy} 能量 · 冷却 {info.cooldown} 回合</div>
         <p className={muted}>{info.description}</p>
         <p className={prose}>「{s.source}」</p>
       </li>;
@@ -21,15 +21,15 @@ export function SkillList({ card }: { card: Blueprint }) {
 export function GrowthPreview({ card }: { card: Blueprint }) {
   const { curve } = card;
   if (!curve) return null;
-  return <section aria-label="阶段配点" className={inset + ' space-y-2'}>
+  return <section aria-label="阶段配点" className={inset + ' @container space-y-2'}>
     <h3 className="text-sm font-semibold">成长路线 · 未装备饰品</h3>
-    <ol className="grid gap-2 sm:grid-cols-3">
+    <ol className="grid gap-2 @min-[22rem]:grid-cols-3">
       {([['start', 1], ['mid', 15], ['end', 30]] as const).map(([stage, level]) => {
         const stats = baseStats(card, level);
         const points = curve[stage];
-        return <li key={stage} className="flex flex-wrap items-baseline justify-between gap-1 text-sm tabular-nums sm:block">
+        return <li key={stage} className="flex flex-wrap items-baseline justify-between gap-1 text-sm tabular-nums @min-[22rem]:block">
           <strong className={accent}>{level} 级 · {points > 0 ? '强攻' : points < 0 ? '坚韧' : '均衡'}{points ? ' ' + Math.abs(points) : ''}</strong>
-          <span className="flex flex-wrap gap-x-2 sm:mt-1"><span>生命 {stats.hp}</span><span>攻击 {stats.attack}</span></span>
+          <span className="flex flex-wrap gap-x-2 @min-[22rem]:mt-1"><span>生命 {stats.hp}</span><span>攻击 {stats.attack}</span></span>
         </li>;
       })}
     </ol>
@@ -40,10 +40,10 @@ export function GrowthPreview({ card }: { card: Blueprint }) {
 export function Portrait({ card, children }: { card: Blueprint; children?: ReactNode }) {
   const stats = baseStats(card, 1);
   const style = STYLES[card.style];
-  return <section aria-label="成长方案预览" className={panel + ' flex flex-col gap-4'}>
-    <div className="flex flex-wrap items-center justify-center gap-3 sm:flex-nowrap sm:justify-start">
+  return <section aria-label="成长方案预览" className={panel + ' @container flex flex-col gap-4'}>
+    <div className="flex flex-col items-center gap-3 @xs:flex-row">
       <Crest card={card} large />
-      <div className="min-w-0 text-center [overflow-wrap:anywhere] sm:text-left">
+      <div className="min-w-0 max-w-full text-center [overflow-wrap:anywhere] @xs:text-left">
         <p className={'text-sm font-medium ' + accent}>
           {{ preset: '预设角色', ai: 'AI 提炼', manual: '本地模板' }[card.origin]} · {growthLabel(card)}
         </p>

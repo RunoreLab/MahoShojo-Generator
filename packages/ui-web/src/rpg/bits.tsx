@@ -38,7 +38,7 @@ export function Title({ icon: Icon = Feather, children }: { icon?: LucideIcon; c
 
 export function Crest({ card, large = false }: { card: Blueprint; large?: boolean }) {
   const Icon = styleIcon[card.style] ?? Atom;
-  return <span aria-hidden="true" className={'relative inline-grid shrink-0 place-items-center ' + accent + (large ? ' size-24 sm:size-36' : ' size-9 sm:size-12')}>
+  return <span aria-hidden="true" className={'relative inline-grid shrink-0 place-items-center ' + accent + (large ? ' aspect-square w-24 max-w-full @xs:w-36' : ' size-9 sm:size-12')}>
     <svg className="absolute inset-0 size-full" viewBox="0 0 120 120" fill="none" stroke="currentColor" strokeWidth="1">
       <circle cx="60" cy="60" r="50" strokeOpacity=".28" />
       <circle cx="60" cy="60" r="45" strokeOpacity=".55" strokeDasharray="2 5.069" />
@@ -48,7 +48,7 @@ export function Crest({ card, large = false }: { card: Blueprint; large?: boolea
         {large && <path d="M60 16Q70 37 85 34Q82 19 60 16Z" strokeOpacity=".42" />}
       </g>)}
     </svg>
-    <Icon className={large ? 'size-10 sm:size-12' : 'size-4 sm:size-5'} strokeWidth={1.5} />
+    <Icon className={large ? 'size-10 @xs:size-12' : 'size-4 sm:size-5'} strokeWidth={1.5} />
   </span>;
 }
 
