@@ -453,6 +453,29 @@ describe('双端历练页面', () => {
     expect(download).toHaveBeenCalledWith('MahoShojo-RPG-v2.json', JSON.stringify(read()));
   });
 
+  it('首次保存前保留旧档原文，写入失败还能导出，保存成功后才收起提示', async () => {
+    const fresh = enlist(emptyWorld(), getPreset('M03'), 'h', 1);
+    const battle = startBattle(activeHero(fresh)!, { mode: 'tutorial' });
+    const old = JSON.stringify({ ...updateHero(fresh, battle), format: 'mahoshojo.rpg.v1', rules: 1 }, null, 2);
+    const { storage, read } = storageOf();
+    storage.read.mockResolvedValueOnce({ document: old, revision: 0 });
+    storage.write.mockRejectedValueOnce(new Error('写入失败'));
+    await mount(storage);
+    expect(storage.write).not.toHaveBeenCalled();
+    await click('导出旧版备份');
+    expect(download).toHaveBeenCalledWith('MahoShojo-RPG-v1.json', old);
+    await click('普通攻击');
+    expect(host.textContent).toContain('导出旧版备份');
+    await click('重试保存');
+    expect(host.textContent).not.toContain('导出旧版备份');
+    expect(read().format).toBe('mahoshojo.rpg.v2');
+    expect(activeHero(read())!.combat!.cards).toBeUndefined();
+    await click('撤退');
+    await click('确认撤退');
+    await click('再战一次');
+    expect(activeHero(read())!.combat!.cards!.hand).toHaveLength(4);
+  });
+
   it('未知版本的存档绝不自动覆盖，导出供恢复', async () => {
     const { storage } = storageOf();
     storage.read.mockResolvedValueOnce({ revision: 1, document: '{"format":"v9"}' });

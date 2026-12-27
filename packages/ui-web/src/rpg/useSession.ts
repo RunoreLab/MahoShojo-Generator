@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { emptyWorld, parseWorld, type World } from '@mahoshojo/domain/rpg';
+import { emptyWorld, parseWorld, readWorldDocument, type World } from '@mahoshojo/domain/rpg';
 import type { RpgStorage } from '@mahoshojo/domain/rpg/storage';
 
 /** Read synchronously by the host's existing beforeunload and route guards. */
@@ -39,10 +39,12 @@ export function useSession(storage: RpgStorage, protection: Protection) {
       const { document, revision } = await storage.read();
       if (token !== epoch.current) return;
       if (document !== null) setRaw(document);
-      const value = { data: document === null ? emptyWorld() : parseWorld(document), revision };
+      const { data, upgraded } = document === null ? { data: emptyWorld(), upgraded: false } : readWorldDocument(document);
+      const value = { data, revision };
       current.current = value;
       setSnapshot(value);
-      setRaw(null);
+      // Keep the exact original available until the first successful v2 write.
+      if (!upgraded) setRaw(null);
     } catch (e) {
       if (token === epoch.current) setError(errorMessage(e, '无法载入本机进度。'));
     }
@@ -71,6 +73,7 @@ export function useSession(storage: RpgStorage, protection: Protection) {
       const value = { data, revision };
       current.current = value;
       setSnapshot(value);
+      setRaw(null);
     } catch (e) {
       if (token === epoch.current) {
         protection.current.unsaved = true;

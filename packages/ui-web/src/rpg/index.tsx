@@ -108,6 +108,13 @@ export function RpgPage({ storage, protection, SourcePanel, Library, download }:
             <Action size="sm" icon={ArchiveIcon} disabled={saving} onClick={() => go('saves')}>管理存档</Action>)}
         </div>
       </header>
+      {data && raw && <section aria-label="旧版存档" className={panel + ' flex flex-wrap items-center justify-between gap-3'}>
+        <p className={prose + ' min-w-0 flex-1 basis-64'}>已读取旧版存档。下次保存将升级为手牌版，旧客户端无法读取新进度。需要回退时，请先导出旧版备份。</p>
+        <Action icon={Download} size="sm" onClick={() => {
+          try { download('MahoShojo-RPG-v1.json', raw); }
+          catch { setError('导出失败，请检查下载权限。'); }
+        }}>导出旧版备份</Action>
+      </section>}
       {error && <Feedback error>{error}</Feedback>}
       {!data && !error && <p role="status" className={prose}>正在打开本机存档…</p>}
       {(failed || (!data && error)) && <section className={panel + ' space-y-3'}>

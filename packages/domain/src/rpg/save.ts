@@ -71,6 +71,10 @@ function bounded(value: unknown, depth = 0): boolean {
 const invalidSave = '历练存档无效或版本不支持，原数据已保留。';
 
 export function parseWorld(text: string): World {
+  return readWorldDocument(text).data;
+}
+
+export function readWorldDocument(text: string): { data: World; upgraded: boolean } {
   if (text.length > RPG_STORAGE_MAX_BYTES || new TextEncoder().encode(text).length > RPG_STORAGE_MAX_BYTES) {
     throw new Error('历练存档不能超过 4 MiB。');
   }
@@ -82,19 +86,16 @@ export function parseWorld(text: string): World {
     || raw.library.length > MAX_CARDS) throw new Error(invalidSave);
   // Validate the old format/rules pair together. A v1 battle has no card piles and
   // finishes with its original resolver, even after the player exports a v2 backup.
-  if ('format' in raw && raw.format === 'mahoshojo.rpg.v1' && 'rules' in raw && raw.rules === 1) {
-    if (raw.heroes.some(h => h && (h.deck !== undefined || h.combat?.cards !== undefined))) throw new Error(invalidSave);
-    raw.format = 'mahoshojo.rpg.v2';
-    raw.rules = 2;
-  }
-  const result = world.safeParse(raw);
+  const upgraded = 'format' in raw && raw.format === 'mahoshojo.rpg.v1' && 'rules' in raw && raw.rules === 1;
+  if (upgraded && raw.heroes.some(h => h && (h.deck !== undefined || h.combat?.cards !== undefined))) throw new Error(invalidSave);
+  const result = world.safeParse(upgraded ? { ...raw, format: 'mahoshojo.rpg.v2', rules: 2 } : raw);
   if (!result.success) throw new Error(invalidSave);
   const data = result.data;
   if (!unique(data.heroes.map((slot) => slot.id)) || !unique(data.library.map((card) => card.id))
     || data.library.some((card) => card.origin === 'preset' || !validBlueprint(card))
     || (data.heroes.length ? !activeHero(data) : data.activeId !== null)) throw new Error(invalidSave);
   if (!data.heroes.every(validHero)) throw new Error(invalidSave);
-  return data;
+  return { data, upgraded };
 }
 
 /** Keep an existing local record on collision. Never merge a partial combat or change a source card. */
