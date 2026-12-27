@@ -1,10 +1,14 @@
-// 仅用于专用 AVD。比较同一台设备上已安装的两份优化验证包，强制停止其进程，不清除应用数据。
+// 仅用于专用 AVD。验证单个优化包可交互，或对比同机两份优化包。强制停止进程，不清除应用数据。
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const serial = process.argv[2];
+const [serial, mode, target] = process.argv.slice(2);
+const smoke = mode === '--smoke';
+if (process.argv.length !== 3 && !(smoke && process.argv.length === 5 && ['capacitor', 'tauri'].includes(target))) {
+  throw new Error('用法：node scripts/measure-poc.mjs emulator-端口号 [--smoke capacitor|tauri]');
+}
 if (!/^emulator-\d+$/.test(serial ?? '')) throw new Error('请指定专用模拟器，例如 emulator-5574');
 const adb = (...args) => execFileSync('adb', ['-s', serial, ...args], {
   encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
@@ -13,7 +17,7 @@ const shell = (...args) => adb('shell', ...args);
 if (shell('getprop', 'ro.kernel.qemu') !== '1' || shell('getprop', 'sys.boot_completed') !== '1') {
   throw new Error('请使用已启动且解锁的专用模拟器');
 }
-const hosts = ['capacitor', 'tauri'];
+const hosts = smoke ? [target] : ['capacitor', 'tauri'];
 const packageOf = host => 'me.colanns.mahoshojo.poc.' + host;
 const builds = {};
 for (const host of hosts) {
@@ -75,8 +79,10 @@ async function launch(host) {
   const first = output.match(/TotalTime:\s*(\d+)/);
   if (!first || !output.includes('Status: ok') || !output.includes('LaunchState: COLD')) throw new Error('未确认冷启动 ' + pkg);
   const fullyDrawnMs = await fullyDrawn(pkg, before);
+  const timing = { host, firstDisplayMs: Number(first[1]), fullyDrawnMs };
+  if (smoke) return timing;
   await delay(1250);
-  return { host, firstDisplayMs: Number(first[1]), fullyDrawnMs, ...processes(pkg) };
+  return { ...timing, ...processes(pkg) };
 }
 
 const device = {
@@ -86,7 +92,7 @@ const device = {
 };
 const samples = [];
 // 每个宿主先预热一次，随后交替先后次序。进程冷启动，资源和系统缓存没有清除。
-for (let round = 0; round <= 6; round++) {
+for (let round = smoke ? 1 : 0; round <= (smoke ? 1 : 6); round++) {
   for (const host of round % 2 ? hosts : hosts.toReversed()) {
     const result = await launch(host);
     if (round > 0) samples.push({ round, ...result });
