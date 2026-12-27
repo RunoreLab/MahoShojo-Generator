@@ -2,10 +2,10 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
 def webAssets = tasks.register('bundleWeb', Sync) {
-    from('../../dist') { into 'public' }
+    from('../../dist-capacitor') { into 'public' }
     into layout.buildDirectory.dir('web-assets')
     doFirst {
-        if (!file('../../dist/index.html').isFile()) throw new GradleException('请先运行 mobile 前端构建')
+        if (!file('../../dist-capacitor/index.html').isFile()) throw new GradleException('请先构建 Capacitor 页面资源')
     }
 }
 
@@ -19,6 +19,16 @@ android {
         versionCode 1
         versionName '0.0.1'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'poc.pro'
+            if (providers.gradleProperty('mahoPocTestSigning').orNull == 'true') {
+                signingConfig = signingConfigs.debug
+            }
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21

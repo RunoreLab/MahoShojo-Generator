@@ -22,6 +22,20 @@ android {
     implementation("com.squareup.okhttp3:okhttp:5.4.0")`);
   await writeFile(buildPath, build);
 }
+// 仅验证工程可显式选择 Android 默认调试证书。脚本不配置任何发行密钥。
+if (!build.includes('mahoPocTestSigning')) {
+  build = replaceOnce(build, 'getByName("release") {', `getByName("release") {
+            if (providers.gradleProperty("mahoPocTestSigning").orNull == "true") {
+                signingConfig = signingConfigs.getByName("debug")
+            }`);
+  await writeFile(buildPath, build);
+}
 const main = resolve(app, 'src/main');
 await copyFile('native/tauri/AndroidManifest.xml', resolve(main, 'AndroidManifest.xml'));
 await copyFile('native/tauri/MainActivity.kt.in', resolve(main, 'java/me/colanns/mahoshojo/poc/tauri/MainActivity.kt'));
+
+const propertiesPath = resolve(app, '../gradle.properties');
+const properties = await readFile(propertiesPath, 'utf8');
+if (!/^org\.gradle\.workers\.max=/m.test(properties)) {
+  await writeFile(propertiesPath, properties + '\norg.gradle.workers.max=2\nkotlin.compiler.execution.strategy=in-process\n');
+}

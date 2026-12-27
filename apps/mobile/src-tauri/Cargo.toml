@@ -17,3 +17,7 @@ serde_json = "1"
 
 [profile.dev]
 debug = 0
+
+[profile.release]
+opt-level = "s"
+strip = true

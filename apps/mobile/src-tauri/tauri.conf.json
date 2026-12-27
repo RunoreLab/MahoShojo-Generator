@@ -3,7 +3,7 @@
   "productName": "Maho Mobile",
   "identifier": "me.colanns.mahoshojo.poc.tauri",
   "version": "0.0.1",
-  "build": { "frontendDist": "../dist" },
+  "build": { "frontendDist": "../dist-tauri" },
   "app": {
     "windows": [{ "label": "main", "useHttpsScheme": true, "title": "魔法少女生成器" }],
     "security": {
