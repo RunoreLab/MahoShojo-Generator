@@ -1,5 +1,6 @@
 package me.colanns.mahoshojo.mobile
 
+import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.content.Intent
@@ -23,6 +24,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -87,6 +89,8 @@ class HostWorkflowTest {
             }
             web.evaluateJavascript("""
                 (() => {
+                  // getUrl() 可能已指向首个导航，但 evaluateJavascript 仍运行在初始空白文档。
+                  if (location.href === 'about:blank') return 0;
                   if (location.origin !== '$origin' || !window.isSecureContext || self !== top) return -1;
                   if (!document.body || document.readyState === 'loading') return 0;
                   const text = document.body.innerText;
@@ -194,6 +198,10 @@ class HostWorkflowTest {
               return true;
             })()
         """.trimIndent())
+        acceptConfirmation(action, *expected)
+    }
+
+    private fun acceptConfirmation(action: String, vararg expected: String) {
         waitUntil("$action 的系统确认框") {
             val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@waitUntil false
             if (root.packageName?.toString() != context.packageName ||
@@ -203,7 +211,7 @@ class HostWorkflowTest {
         }
     }
 
-    private fun replyWithPartialText(socket: Socket, key: String) {
+    private fun readRequest(socket: Socket, key: String): DataInputStream {
         socket.soTimeout = 8_000
         val input = DataInputStream(socket.getInputStream())
         val header = StringBuilder()
@@ -226,6 +234,11 @@ class HostWorkflowTest {
         val messages = request.getJSONArray("messages")
         assertEquals(1, messages.length())
         assertEquals("灯下的猫", messages.getJSONObject(0).getString("content"))
+        return input
+    }
+
+    private fun replyWithPartialText(socket: Socket, key: String) {
+        val input = readRequest(socket, key)
         // 不发结束帧，只有用户点击停止后才应关闭这个连接。
         val sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n" +
             "data: {\"choices\":[{\"delta\":{\"content\":\"回环片段🌙\"}}]}\r\n\r\n"
@@ -238,6 +251,58 @@ class HostWorkflowTest {
         } catch (_: SocketException) {
             // 对端复位同样表示连接已关闭。读取超时仍会导致测试失败。
         }
+    }
+
+    private fun ensureNoReplay(server: ServerSocket) {
+        server.soTimeout = 450
+        try {
+            server.accept().close()
+            throw AssertionError("没有确认发送却重复请求了回环端点")
+        } catch (_: SocketTimeoutException) {
+            // 仅在显式确认后才能出现新连接。
+        }
+    }
+
+    private fun retry(server: ServerSocket, base: String, key: String) {
+        confirm("保留所需片段后重新生成", "button('重新生成')", "继续会替换当前正文")
+        ensureNoReplay(server)
+        acceptConfirmation("再次确认接收方和费用", base, "host-sse", "HTTP 明文")
+        server.soTimeout = 10_000
+        server.accept().use { socket ->
+            readRequest(socket, key)
+            val sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" +
+                "data: {\"choices\":[{\"delta\":{\"content\":\"再次生成成功🌷\"}}]}\n\ndata: [DONE]\n\n"
+            socket.getOutputStream().apply { write(sse.toByteArray()); flush() }
+        }
+        expectPage("新正文只包含重试结果",
+            "text.includes('生成完成') && text.includes('再次生成成功🌷') && !text.includes('回环片段🌙')")
+        ensureNoReplay(server)
+    }
+
+    // 只打开系统选择器并返回。不选择接收方，不写入共享存储。
+    private fun dismissSystemUi(button: String, packages: Set<String>) {
+        val automation = instrumentation.uiAutomation
+        expectPage("打开$button", "click(button('$button'))")
+        waitUntil("系统接管$button") {
+            automation.rootInActiveWindow?.packageName?.toString() in packages
+        }
+        assertTrue("无法返回应用", automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        waitUntil("$button 后返回") {
+            automation.rootInActiveWindow?.packageName?.toString() == context.packageName
+        }
+    }
+
+    private fun exportAndShare() {
+        val picker = setOf("com.android.documentsui", "com.google.android.documentsui")
+        repeat(2) {
+            dismissSystemUi("保存正文", picker)
+            expectPage("取消导出可再试", "text.includes('已取消保存') && text.includes('再次生成成功🌷') && !button('保存正文').disabled")
+        }
+        dismissSystemUi("分享", setOf("android", "com.android.intentresolver", "com.google.android.intentresolver"))
+        expectPage("打开系统分享不表示已经保存", "text.includes('已打开系统分享') && !text.includes('正文已保存')")
+        val files = context.cacheDir.resolve("exports").walkTopDown().filter { it.isFile }.toList()
+        assertEquals("只允许这次主动分享的正文", 1, files.size)
+        assertTrue("分享文件含有正文以外的内容", files.single().readText() == "再次生成成功🌷")
     }
 
     private fun assertKeyNotLogged(key: String, marker: String) {
@@ -282,6 +347,8 @@ class HostWorkflowTest {
         confirm("向回环服务生成", "button('开始生成')", base, "host-sse", "HTTP 明文")
         server.soTimeout = 10_000
         server.accept().use { replyWithPartialText(it, key) }
+        retry(server, base, key)
+        exportAndShare()
         confirm("离开未保存随笔", "el('header button[aria-label=返回]')", "本页输入和未导出的内容")
         expectPage("只清理本次测试创建的连接",
             "el('form input[type=url]')?.value === '$base' && text.includes('设备端测试') && !el('form input[type=password]').value")
@@ -295,8 +362,8 @@ class HostWorkflowTest {
         requireCleanEmulator()
         val launcher = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: throw AssertionError("当前测试包没有真实启动入口")
-        ActivityScenario.launch<Activity>(launcher).use { active ->
-            scenario = active
+        scenario = ActivityScenario.launch<Activity>(launcher)
+        try {
             visitPages()
             val automation = instrumentation.uiAutomation
             val info = automation.serviceInfo
@@ -309,6 +376,10 @@ class HostWorkflowTest {
                 info.flags = oldFlags
                 automation.serviceInfo = info
             }
+        } finally {
+            // Tauri 销毁最后一个窗口会同时结束同进程的 AndroidJUnitRunner。
+            // 该场景单独运行，移至后台，由系统在收齐测试结果后结束 instrumentation。
+            if (tauri) scenario.onActivity { it.moveTaskToBack(true) } else scenario.close()
         }
     }
 }
