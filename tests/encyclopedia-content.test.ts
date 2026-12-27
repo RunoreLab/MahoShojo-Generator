@@ -210,7 +210,7 @@ describe('generated content from a clean output root', () => {
   });
 
   it('only writes the selected runtime', async () => {
-    for (const target of ['web', 'desktop']) {
+    for (const target of ['web', 'desktop', 'mobile']) {
       const outputRoot = await freshRoot();
       await generate({ outputRoot, target });
       expect(await readdir(path.join(outputRoot, 'apps'))).toEqual([target]);
