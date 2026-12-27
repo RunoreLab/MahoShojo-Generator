@@ -142,6 +142,32 @@ class HostWorkflowTest {
         scenario.onActivity { it.startActivity(intent) }
     }
 
+    // 只记录布尔值，不持有 URL、正文或密钥。真实回环请求在原生端另行校验目标和内容。
+    private fun watchLocalJourney() = expectPage("开始检查本地流程的 WebView 外联", """
+        (() => {
+          const external = input => {
+            try {
+              const url = new URL(input, location.href);
+              return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) &&
+                url.origin !== location.origin && url.origin !== 'https://ipc.localhost';
+            } catch { return false; }
+          };
+          let attempted = false;
+          const inspect = entries => { if (entries.some(item => external(item.name))) attempted = true; };
+          const watcher = new PerformanceObserver(list => inspect(list.getEntries()));
+          const violation = event => { if (external(event.blockedURI)) attempted = true; };
+          watcher.observe({type: 'resource', buffered: true});
+          document.addEventListener('securitypolicyviolation', violation);
+          window.finishMahoJourneyCheck = () => {
+            inspect(watcher.takeRecords());
+            watcher.disconnect();
+            document.removeEventListener('securitypolicyviolation', violation);
+            return !attempted;
+          };
+          return true;
+        })()
+    """.trimIndent())
+
     private fun visitPages() {
         home()
         // 不依赖设备当前的旋转或字体设置，强制经历同一进程内 Activity 销毁与重建。
@@ -151,6 +177,7 @@ class HostWorkflowTest {
         scenario.recreate()
         scenario.onActivity { assertTrue("模拟器没有实际重建界面", it !== previous && previous.isDestroyed) }
         home()
+        watchLocalJourney()
         open("本地卡库", "el('[data-testid=page-local-library] [data-testid=local-cards-empty]') && text.includes('本地库中还没有数据卡')")
         assertTrue("本地卡库未打开原生存储", context.getDatabasePath("mobile-cards.db").isFile)
         backHome()
@@ -433,6 +460,7 @@ class HostWorkflowTest {
         createAndBattle(server, base, key)
         confirm("删除测试连接", "button('删除连接')", "删除此连接和本机保存的密钥")
         expectPage("删除成功", "text.includes('已删除连接和密钥') && !button('删除连接')")
+        expectPage("完整本地流程未观察到 WebView 外联", "window.finishMahoJourneyCheck?.() === true")
         assertKeyNotLogged(key, marker)
     }
 
