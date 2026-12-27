@@ -2,6 +2,7 @@ import { Component, useState, type ReactNode } from 'react';
 import { Button } from '@mahoshojo/ui-web/card-library';
 import { DENY_EXTERNAL_MEDIA, MarkdownBlock } from '@mahoshojo/ui-web/markdown';
 import { remarkBattleTable } from '@mahoshojo/ui-web/arena-report-text';
+import { PagedText } from '../PagedText';
 import type { BattleReport } from './report';
 
 // 在共享 Markdown 解析完成后将所有链接（包括相对路径、锚点与脚注）降为文字。
@@ -20,14 +21,10 @@ function inertLinks() {
   };
 }
 
-function PlainText({ text }: { text: string }) {
-  return <p className="whitespace-pre-wrap break-words leading-7">{text}</p>;
-}
-
 class ReaderFallback extends Component<{ children: ReactNode; text: string }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  render() { return this.state.failed ? <PlainText text={this.props.text} /> : this.props.children; }
+  render() { return this.state.failed ? <PagedText text={this.props.text} /> : this.props.children; }
 }
 
 export function BattleReader({ report, disabled, onDownload }: {
@@ -48,7 +45,7 @@ export function BattleReader({ report, disabled, onDownload }: {
       {!long && <Button aria-pressed={plain} onClick={() => setPlain(!plain)}>{plain ? '排版阅读' : '查看纯文本'}</Button>}
     </div>
     {long && <p className="text-sm">长篇战报使用纯文本显示。</p>}
-    {plain || long ? <PlainText text={body} /> : <ReaderFallback text={body}>
+    {plain || long ? <PagedText text={body} /> : <ReaderFallback text={body}>
       <MarkdownBlock content={body} mode="article" externalMediaPolicy={DENY_EXTERNAL_MEDIA}
         renderInternalLink={({ children }) => <span>{children}</span>}
         renderExternalLink={({ children }) => <span>{children}</span>}

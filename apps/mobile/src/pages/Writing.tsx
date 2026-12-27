@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Share2, Square, Feather, RotateCcw } from 'lucide-react';
 import { Button } from '@mahoshojo/ui-web/card-library';
+import { PagedText } from './PagedText';
 import { useLeaveGuard } from '../platform/navigation';
 import { exportFile } from '../platform/files';
 import { MobileError } from '../platform/bridge';
@@ -12,6 +13,7 @@ import {
 export default function Writing({ navigate }: { navigate: (href: string) => void }) {
   const [prompt, setPrompt] = useState('');
   const [text, setText] = useState('');
+  const [edition, setEdition] = useState(0);
   const [profile, setProfile] = useState<DirectProfile | null>();
   const [recent, setRecent] = useState<string | null>(null);
   const [mode, setMode] = useState<'reading' | 'writing' | null>(null);
@@ -41,6 +43,7 @@ export default function Writing({ navigate }: { navigate: (href: string) => void
     setMessage('');
     let received = '';
     function append(chunk: string) {
+      if (!received && chunk) setEdition(current => current + 1);
       received += chunk;
       setText(received);
       setDirty(true);
@@ -108,7 +111,7 @@ export default function Writing({ navigate }: { navigate: (href: string) => void
         <Button disabled={busy} onClick={() => void output(false)}><Download size={16} aria-hidden />保存正文</Button>
         <Button disabled={busy} onClick={() => void output(true)}><Share2 size={16} aria-hidden />分享</Button>
       </div>
-      <p className="app-reading wrap-anywhere whitespace-pre-wrap leading-relaxed">{text}</p>
+      <PagedText key={edition} text={text} />
     </section>}
   </div>;
 }
