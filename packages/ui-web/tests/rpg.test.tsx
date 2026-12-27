@@ -3,7 +3,7 @@ import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  activeHero, emptyWorld, enlist, getPreset, parseWorld, startBattle, updateHero, type World,
+  activeHero, emptyWorld, enlist, generatedCard, getPreset, parseWorld, remember, startBattle, updateHero, type World,
 } from '@mahoshojo/domain/rpg';
 import type { RpgStorage } from '@mahoshojo/domain/rpg/storage';
 import type { RpgDraft } from '@mahoshojo/contracts/rpg';
@@ -316,6 +316,35 @@ describe('双端历练页面', () => {
     await click('挑战行灯');
     expect(activeHero(read())?.combat?.foe.id).toBe(activeHero(read())?.card.id);
     expect(generate).toHaveBeenCalledTimes(1);
+  });
+  it('默认复用旧版方案，确认升级才请求，保留原方案并优先使用新版', async () => {
+    const original = generatedCard({ name: source.name, text: source.content }, draft);
+    const { storage, read } = storageOf(remember(emptyWorld(), original));
+    await mount(storage);
+    await click('导入角色卡');
+    await selectCard();
+    expect(host.textContent).toContain('本机已有旧版方案');
+    expect(host.textContent).not.toContain('发送摘录并生成一次');
+    expect(button('使用方案并开始初战').disabled).toBe(false);
+    await click('查看新版提炼选项');
+    await click('返回旧版方案');
+    expect(generate).not.toHaveBeenCalled();
+    await click('查看新版提炼选项');
+    await click('发送摘录并生成一次');
+    expect(host.textContent).toContain('已保留原方案');
+    expect(storage.write).not.toHaveBeenCalled();
+    expect(generate).toHaveBeenCalledTimes(1);
+    generate.mockResolvedValueOnce({ ...draft, curve: { start: -5, mid: 0, end: 4 } });
+    await click('查看新版提炼选项');
+    await click('发送摘录并生成一次');
+    expect(read().library).toHaveLength(2);
+    expect(read().library[1]).toEqual(original);
+    await selectCard();
+    expect(host.textContent).not.toContain('查看新版提炼选项');
+    expect(host.textContent).toContain('坚韧 5');
+    await click('使用方案并开始初战');
+    expect(activeHero(read())?.card).toEqual(read().library[0]);
+    expect(generate).toHaveBeenCalledTimes(2);
   });
   it('桌面直连只展示实际发送路径，未确认前不调用模型', async () => {
     hosted = false;

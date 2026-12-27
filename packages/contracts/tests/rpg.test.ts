@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rpgBlueprintResponse, RpgBlueprintRequestSchema, RpgDraftSchema, RpgSourceSchema } from '../src/rpg';
+import { rpgBlueprintResponse, rpgDraftVersion, RpgBlueprintRequestSchema, RpgDraftSchema, RpgSourceSchema } from '../src/rpg';
 
 const skill = {
   name: '余烬', source: '生命低于一半，消耗三枚印记', stage: 'late', effect: 'finish',
@@ -21,6 +21,9 @@ describe('角色历练提炼协议', () => {
   it('新版配点与技能扩展有界，旧客户端仍能按原协议读取', () => {
     const curve = { start: -10, mid: 3, end: 10 };
     const enhanced = RpgDraftSchema.parse({ ...draft, curve, skills: [{ ...skill, rider: 'ward' }] });
+    expect(rpgDraftVersion(RpgDraftSchema.parse(draft))).toBe(1);
+    expect(rpgDraftVersion({ ...enhanced, curve: undefined })).toBe(2);
+    expect(rpgDraftVersion({ ...enhanced, skills: [] })).toBe(2);
     expect(rpgBlueprintResponse(enhanced)).toEqual({ draft, draftV2: enhanced });
     expect(rpgBlueprintResponse(RpgDraftSchema.parse(draft))).toEqual({ draft });
     for (const bad of [{ start: 0 }, { ...curve, mid: 0.5 }, { ...curve, end: 11 }, { ...curve, hp: 999 }]) {

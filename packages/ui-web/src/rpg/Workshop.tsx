@@ -27,6 +27,7 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
   const [growth, setGrowth] = useState<RpgGrowth>('balanced');
   const [provider, setProvider] = useState<RpgProvider | null>(null);
   const [method, setMethod] = useState<'ai' | 'manual'>('ai');
+  const [redesign, setRedesign] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -34,11 +35,14 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
   const review = useRef<HTMLDivElement>(null);
   const source = RpgSourceSchema.safeParse({ name, text });
   const key = source.success ? sourceId(source.data) : undefined;
-  const existing = key ? library.find((card) => card.id === key) : undefined;
+  const current = key ? library.find((card) => card.id === key) : undefined;
+  const legacyKey = !current && source.success ? sourceId(source.data, { version: 1 }) : undefined;
+  const previous = legacyKey ? library.find((card) => card.id === legacyKey) : undefined;
+  const existing = current ?? (redesign ? undefined : previous);
   const template = name.trim() ? manualCard({ name, text: text.trim() || name }, style, growth) : undefined;
   const chosen = method === 'manual' ? template : existing;
   const full = library.length >= MAX_CARDS && !library.some((card) => card.id === chosen?.id);
-  const dirty = Boolean(pasteDirty || ((name || text) && !existing));
+  const dirty = Boolean(pasteDirty || ((name || text) && !existing && !previous));
 
   useEffect(() => {
     protection.current.editing = dirty;
@@ -87,6 +91,11 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
       if (active.current !== controller) return;
       controller.signal.throwIfAborted();
       const card = generatedCard(source.data, value);
+      if (card.id === previous?.id) {
+        setRedesign(false);
+        setError('本次仅返回旧版方案，已保留原方案。请求可能产生费用，不会自动重试。');
+        return;
+      }
       apply((world) => remember(world, card));
       setNotice('已提炼成长方案。请对照出处检查技能和代价。');
     } catch (e) {
@@ -105,6 +114,7 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
 
   function edit() {
     incoming.cancel();
+    setRedesign(false);
     setError('');
     setNotice('');
   }
@@ -155,8 +165,14 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
             <Action icon={WandSparkles} disabled={busy} selected={method === 'ai'} onClick={() => setMethod('ai')}>AI 提炼</Action>
             <Action icon={Feather} disabled={busy} selected={method === 'manual'} onClick={() => setMethod('manual')}>本地模板</Action>
           </div>
+          {method === 'ai' && previous && <div className={inset + ' space-y-2'}>
+            <p className={prose}>本机已有旧版方案，可直接复用，不消耗模型额度。重新提炼可设计阶段配点和组合招式，旧方案仍会保留。</p>
+            <Action icon={WandSparkles} disabled={busy} onClick={() => { setError(''); setRedesign(!redesign); }}>
+              {redesign ? '返回旧版方案' : '查看新版提炼选项'}
+            </Action>
+          </div>}
           {method === 'ai' ? existing ?
-            <Feedback>本机已有相同资料的方案，直接复用，不消耗模型额度。</Feedback> :
+            current && <Feedback>本机已有相同资料的方案，直接复用，不消耗模型额度。</Feedback> :
             <>
               <div className={inset + ' space-y-2'}>
                 <strong className="text-sm [overflow-wrap:anywhere]">接收方 · {provider?.label ?? '正在读取模型设置'}</strong>

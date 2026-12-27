@@ -33,8 +33,12 @@ describe('资料、内容与预算', () => {
     const skill = { ...getPreset('M03').skills[0], source: '火焰', name: '焰镜' };
     const draft = { style: 'mirror', growth: 'power', trait: '逆流', caution: '', skills: [skill] };
     const ai = generatedCard(source, draft);
-    expect(ai.id).toBe(sourceId({ name: ' 灰', text: '火焰爆发 ' }));
-    expect(sourceId({ ...source, text: '火焰' })).not.toBe(ai.id);
+    expect(ai.id).toBe(sourceId({ name: ' 灰', text: '火焰爆发 ' }, { version: 1 }));
+    expect(sourceId({ ...source, text: '火焰' }, { version: 1 })).not.toBe(ai.id);
+    const next = generatedCard(source, { ...draft, curve: { start: -4, mid: 0, end: 5 } });
+    expect(next.id).toBe(sourceId(source));
+    expect(next.id).not.toBe(ai.id);
+    expect(remember(remember(emptyWorld(), ai), next).library).toEqual([next, ai]);
     expect(manualCard(source, ai.style, ai.growth).id).not.toBe(ai.id);
     expect(remember(remember(emptyWorld(), ai), ai).library).toEqual([ai]);
     expect(() => generatedCard(source, { ...draft, damage: 999 })).toThrow();

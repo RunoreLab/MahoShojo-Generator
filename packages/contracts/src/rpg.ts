@@ -43,9 +43,14 @@ export type RpgStyle = z.infer<typeof RpgStyleSchema>;
 export type RpgGrowth = z.infer<typeof RpgGrowthSchema>;
 export type RpgTechnique = z.infer<typeof RpgTechniqueSchema>;
 
+// The actual result determines which rules the client can reuse, including during a staged rollout.
+export function rpgDraftVersion(draft: RpgDraft): 1 | 2 {
+  return draft.curve || draft.skills.some(skill => skill.rider !== undefined) ? 2 : 1;
+}
+
 // Older Web and Desktop builds strictly validate draft. Keep their projection free of new keys.
 export function rpgBlueprintResponse(draft: RpgDraft) {
-  if (!draft.curve && !draft.skills.some((skill) => skill.rider !== undefined)) return { draft };
+  if (rpgDraftVersion(draft) === 1) return { draft };
   const { style, growth, trait, caution } = draft;
   const skills = draft.skills.map(({ name, source, stage, effect, condition, lowHp, spend, exhaust }) =>
     ({ name, source, stage, effect, condition, lowHp, spend, exhaust }));

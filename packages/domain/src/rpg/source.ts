@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import {
-  RpgDraftSchema, RpgSourceSchema, type RpgGrowth, type RpgSource, type RpgStyle,
+  RpgDraftSchema, rpgDraftVersion, RpgSourceSchema, type RpgGrowth, type RpgSource, type RpgStyle,
 } from '@mahoshojo/contracts/rpg';
 import { inferCharacterKind, isGeneralScenarioCard, isScenarioCard } from '../data-cards';
 import { collectCustomFields } from './custom-fields';
@@ -73,9 +73,13 @@ export function reviewCard(input: unknown): { source: RpgSource; truncated: bool
   };
 }
 
-export function sourceId(input: RpgSource, manual?: { style: RpgStyle; growth: RpgGrowth }): string {
+type SourceRules = { style: RpgStyle; growth: RpgGrowth } | { version: 1 | 2 };
+
+export function sourceId(input: RpgSource, rules: SourceRules = { version: 2 }): string {
   const { name, text } = RpgSourceSchema.parse(input);
-  const key = JSON.stringify([manual ? 1 : 2, name, text, manual?.style, manual?.growth]);
+  const manual = 'style' in rules ? rules : undefined;
+  const version = 'version' in rules ? rules.version : 1;
+  const key = JSON.stringify([version, name, text, manual?.style, manual?.growth]);
   return (manual ? 'manual-' : 'ai-') + bytesToHex(sha256(new TextEncoder().encode(key)));
 }
 
@@ -101,6 +105,7 @@ export function generatedCard(input: RpgSource, value: unknown): Blueprint {
   const caution = skills.length === draft.skills.length ? draft.caution
     : excerpt(draft.caution, 93) + '部分招式重复、条件冲突或缺少依据，已略去。';
   return BlueprintSchema.parse({
-    ...draft, id: sourceId(source), name: source.name, origin: 'ai', caution, skills,
+    ...draft, id: sourceId(source, { version: rpgDraftVersion({ ...draft, skills }) }),
+    name: source.name, origin: 'ai', caution, skills,
   });
 }
