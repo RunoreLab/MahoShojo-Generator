@@ -7,6 +7,7 @@ import { mobile, runtime } from './platform/bridge';
 import { canLeave, resolveProductPath } from './platform/navigation';
 import { download, downloadBytes } from './platform/files';
 import Home, { entries } from './pages/Home';
+import { ExportRecovery } from './pages/ExportRecovery';
 
 const Settings = lazy(() => import('./pages/Settings'));
 const Encyclopedia = lazy(() => import('./pages/Encyclopedia'));
@@ -140,6 +141,7 @@ export default function App() {
   );
 
   return <AppShell brand={null} topBar={header} bleedContent>
+    <ExportRecovery />
     <PageBoundary key={path}>
       <Suspense fallback={<p role="status" className="p-8 text-center">正在打开…</p>}>
         <Page route={route} path={path} navigate={navigate} />

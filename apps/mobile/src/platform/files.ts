@@ -12,8 +12,16 @@ export function toBase64(bytes: Uint8Array) {
 }
 
 export async function exportFile(name: string, bytes: Uint8Array, mime: string, share = false) {
-  const result = await mobile(share ? 'shareFile' : 'exportFile', { name, mime, base64: toBase64(bytes) });
-  return share ? result.opened === true : result.saved === true;
+  try {
+    const result = await mobile(share ? 'shareFile' : 'exportFile', { name, mime, base64: toBase64(bytes) });
+    const flag = share ? result.opened : result.saved;
+    if (typeof flag !== 'boolean') throw new MobileError('未能确认导出结果，请检查所选位置。');
+    return flag;
+  } catch (error) {
+    // 正常保存和首次主动取消均由原生清理。失败时只刷新元数据，不自动再写一次。
+    if (!share && typeof window !== 'undefined') window.dispatchEvent(new Event('mobileexportpending'));
+    throw error;
+  }
 }
 
 export async function downloadBytes(name: string, bytes: Uint8Array, mime: string) {
