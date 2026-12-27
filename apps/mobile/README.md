@@ -9,7 +9,7 @@
 - `capacitor/` 是 Capacitor 8 工程，`src-tauri/` 和 `native/tauri/` 是 Tauri 2 工程及模板差异。只加载本包资源。两个包分别使用 `me.colanns.mahoshojo.poc.capacitor` 和 `me.colanns.mahoshojo.poc.tauri`，可以共存。两端互不读取数据。
 - 两个 APK 均使用 **Android 调试证书**。优化构建使用 release 变体和代码缩减，仍为验证包。不要提供真实密钥、在其中保存唯一副本，或把这些 APK 当作正式内测升级渠道。CI 每次运行的临时证书可能不同，不能据此验证长期升级。
 
-最低安装 API 为 29，两套宿主目标 API 均为 36。WebView 单独更新。页面使用 Tailwind CSS 4，参照其[浏览器支持说明](https://tailwindcss.com/docs/compatibility#browser-support)，验证时请使用近期 Android System WebView 并记录版本。不能由 Android 版本推断浏览器能力。
+最低安装 API 为 29，两套宿主目标 API 均为 36。WebView 单独更新。页面使用 Tailwind CSS 4，其[浏览器支持说明](https://tailwindcss.com/docs/compatibility#browser-support)列出 Chrome 111 起步。请使用近期 Android System WebView 并记录版本。AOSP Android 10 镜像自带的 WebView 74 无法加载应用。已知的 AOSP 或 Google 系统组件低于 111 时会显示 Android 原生提醒，其他提供方仍由页面检测样式支持情况。不能由 Android 版本推断浏览器能力。更新 WebView 时请保留应用数据。
 
 ## 在 Linux 或 WSL 构建
 
@@ -45,7 +45,7 @@ pnpm --filter @mahoshojo/mobile run android:test capacitor emulator-5574
 pnpm --filter @mahoshojo/mobile run android:test tauri emulator-5574
 ```
 
-CI 在全新模拟器上开启飞行模式，关闭 Wi-Fi 和移动数据，确认无默认网络后才安装应用。先执行独立数据库、凭据和网络测试，再单独运行主界面流程。后者会创建初战存档和回环模型配置，用合成材料完成自由生成、保存到卡库、选角和普通战报，最后确认删除测试连接。文件测试打开系统选择器后取消，不向第三方分享。Tauri 在最后一个窗口销毁时会终止其进程，因此 UI 测试移到后台，由系统在收齐结果后结束进程。脚本将任何崩溃、零测试或失败都视为未通过。
+CI 在全新模拟器上开启飞行模式，关闭 Wi-Fi 和移动数据，确认无默认网络后才安装应用。先执行独立数据库、凭据和网络测试，再单独运行主界面流程。后者会强制重建 Activity，检查本地页面外部资源请求，创建初战存档和回环模型配置，用合成材料完成自由生成、保存到卡库、选角和普通战报，最后确认删除测试连接。文件测试打开系统选择器后取消，不向第三方分享。Tauri 在最后一个窗口销毁时会终止其进程，因此 UI 测试移到后台，由系统在收齐结果后结束进程。脚本将任何崩溃、零测试或失败都视为未通过。
 
 CI 再覆盖安装同一轮构建的优化验证包，调用测量脚本的 `--smoke <候选>` 模式，验证该 APK 能从冷启动进入可交互首页。只上传临时调试产物。
 

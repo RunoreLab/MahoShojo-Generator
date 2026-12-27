@@ -6,6 +6,21 @@
 
 @custom-variant dark (&:where([data-color-mode='dark'], [data-color-mode='dark'] *));
 
+#boot-help {
+  max-width: 26rem;
+  margin: 15vh auto;
+  padding: 1.5rem;
+  line-height: 1.7;
+  font-family: system-ui, sans-serif;
+}
+#boot-compatibility h1 { font-size: 1.2rem; font-weight: 600; }
+#boot-compatibility p { margin-top: 1rem; }
+#boot-loading { display: none; }
+@supports (color: oklch(50% 0 0)) {
+  #boot-loading { display: block; }
+  #boot-compatibility { display: none; }
+}
+
 html {
   scroll-padding-block-start: 4rem;
 }
