@@ -8,7 +8,7 @@
     "dev": "pnpm run content && vite",
     "build": "pnpm run content && pnpm run typecheck && vite build",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src tests vite.config.ts vitest.config.ts",
+    "lint": "eslint src tests scripts/fixture-direct.ts vite.config.ts vitest.config.ts",
     "test": "vitest run",
     "tauri": "tauri",
     "android:build": "node scripts/build-poc.mjs",
