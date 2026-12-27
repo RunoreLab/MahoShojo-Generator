@@ -4,6 +4,7 @@ import {
   RpgDraftSchema, RpgSourceSchema, type RpgGrowth, type RpgSource, type RpgStyle,
 } from '@mahoshojo/contracts/rpg';
 import { inferCharacterKind, isGeneralScenarioCard, isScenarioCard } from '../data-cards';
+import { collectCustomFields } from './custom-fields';
 import { STYLES } from './catalog';
 import { BlueprintSchema, type Blueprint } from './state';
 
@@ -14,56 +15,62 @@ function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-/** Project known card fields only. Never stringify a whole card or arbitrary nested properties. */
-export function reviewCard(input: unknown): { source: RpgSource; truncated: boolean } {
+/** Only known fields enter the excerpt automatically. Other material stays local for review. */
+export function reviewCard(input: unknown): { source: RpgSource; truncated: boolean; customFields: string[] } {
   const card = object(input);
   const kind = inferCharacterKind(card);
   if (kind === 'unknown' || isGeneralScenarioCard({ ...card }) || isScenarioCard(card)) {
     throw new Error('请选择魔法少女、残兽或通用角色卡。');
   }
-  const rawName = kind === 'magical-girl' ? card.codename : card.name;
-  const name = typeof rawName === 'string' ? rawName.trim() : '';
+  const names = kind === 'magical-girl' ? [card.codename, card.name] : [card.name, card.codename];
+  const name = names.find((v): v is string => typeof v === 'string' && !!v.trim())?.trim();
   if (!name) throw new Error('角色卡缺少名称。');
   const lines: string[] = [];
+  const projected = new Set<string>();
   let truncated = name.length > 60;
-  function add(label: string, value: unknown) {
+  function add(label: string, path: string) {
+    const value = path.split('.').reduce<unknown>((parent, key) => object(parent)[key], card);
     if (Array.isArray(value) && value.length > 40) truncated = true;
     const values = (Array.isArray(value) ? value.slice(0, 40) : [value])
       .filter((v): v is string => typeof v === 'string' && !!v.trim())
       .map((v) => v.trim().slice(0, 6001));
-    if (values.length) lines.push(label + values.join('；'));
+    if (values.length) {
+      lines.push(label + values.join('；'));
+      if (!Array.isArray(value) || value.length <= 40) projected.add(path);
+    }
   }
   if (kind === 'magical-girl') {
-    const gear = object(card.magicConstruct);
-    const domain = object(card.wonderlandRule);
-    const bloom = object(card.blooming);
-    const analysis = object(card.analysis);
-    add('魔装·', gear.name);
-    add('形态 · ', gear.form);
-    add('能力 · ', gear.basicAbilities);
-    add('描述 · ', gear.description);
-    add('奇境·', domain.name);
-    add('规则 · ', domain.description);
-    add('发动 · ', domain.activation);
-    add('繁开·', bloom.name);
-    add('演化 · ', bloom.evolvedAbilities);
-    add('进阶形态 · ', bloom.evolvedForm);
-    add('强度与代价 · ', bloom.powerLevel);
-    add('性格 · ', analysis.coreTraits);
-    add('能力分析 · ', analysis.abilityReasoning);
+    add('魔装·', 'magicConstruct.name');
+    add('形态 · ', 'magicConstruct.form');
+    add('能力 · ', 'magicConstruct.basicAbilities');
+    add('描述 · ', 'magicConstruct.description');
+    add('奇境·', 'wonderlandRule.name');
+    add('规则 · ', 'wonderlandRule.description');
+    add('发动 · ', 'wonderlandRule.activation');
+    add('繁开·', 'blooming.name');
+    add('演化 · ', 'blooming.evolvedAbilities');
+    add('进阶形态 · ', 'blooming.evolvedForm');
+    add('强度与代价 · ', 'blooming.powerLevel');
+    add('性格 · ', 'analysis.coreTraits');
+    add('能力分析 · ', 'analysis.abilityReasoning');
   } else if (kind === 'canshou') {
-    add('核心 · ', card.coreConcept);
-    add('阶段 · ', card.evolutionStage);
-    add('攻击 · ', card.attackMethod);
-    add('特殊能力 · ', card.specialAbility);
-    add('附肢 · ', card.featuresAndAppendages);
-    add('体表 · ', card.materialAndSkin);
-    add('观察 · ', card.researcherNotes);
-  } else add('', card.content);
-  if (!lines.length) add('', card.description);
+    add('核心 · ', 'coreConcept');
+    add('阶段 · ', 'evolutionStage');
+    add('攻击 · ', 'attackMethod');
+    add('特殊能力 · ', 'specialAbility');
+    add('附肢 · ', 'featuresAndAppendages');
+    add('体表 · ', 'materialAndSkin');
+    add('观察 · ', 'researcherNotes');
+  } else add('', 'content');
+  if (!lines.length) add('', 'description');
   const text = lines.join('\n');
+  const extra = collectCustomFields(card, text.length > 6000 ? new Set() : projected);
   // Empty body remains editable. The AI boundary always requires a non-empty body.
-  return { source: { name: excerpt(name, 60), text: excerpt(text, 6000) }, truncated: truncated || text.length > 6000 };
+  return {
+    source: { name: excerpt(name, 60), text: excerpt(text, 6000) },
+    truncated: truncated || text.length > 6000 || extra.truncated,
+    customFields: extra.customFields,
+  };
 }
 
 export function sourceId(input: RpgSource, manual?: { style: RpgStyle; growth: RpgGrowth }): string {

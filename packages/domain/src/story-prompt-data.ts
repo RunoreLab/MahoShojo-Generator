@@ -15,6 +15,8 @@ const CARD_INTERNAL_KEYS = new Set([
   '_updatedAt', '_createdAt', '_author', '_authorName',
   '_likeCount', '_favoriteCount', '_usageCount',
 ]);
+export const isCardInternalKey = (key: string) => CARD_INTERNAL_KEYS.has(key);
+
 const cloneValue = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(cloneValue);
   if (!isRecord(value)) return value;
@@ -41,7 +43,7 @@ export const sanitizeStoryPromptValue = (
   if (Array.isArray(value)) return value.map((item) => sanitizeStoryPromptValue(item, options));
   if (!isRecord(value)) return value;
   return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => {
-    if (CARD_INTERNAL_KEYS.has(key)) return [];
+    if (isCardInternalKey(key)) return [];
     if (key === 'arena_history' && !options.readArenaHistory) return [];
     if (key === 'current_state' && !options.readCurrentState) return [];
     if (key === 'buildState' || key === STORY_PROMPT_CHARACTER_PARAMETERS_KEY) {
