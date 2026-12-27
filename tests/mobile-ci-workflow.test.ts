@@ -1,0 +1,52 @@
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { hasBash } from './support/posix';
+
+const read = (path: string) => readFileSync(path, 'utf8');
+const yaml = read('.github/workflows/mobile-ci.yml');
+const workflow = parse(yaml);
+const job = workflow.jobs.verify;
+const commands = job.steps.flatMap((step: { run?: string }) => step.run ? [step.run] : []) as string[];
+
+describe('Android 验证渠道', () => {
+  it('限制触发范围和凭据，两个候选都必须先验证再上传调试包', () => {
+    expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push', 'workflow_dispatch']);
+    expect(workflow.on.push.branches).toEqual(['feature/android-client', 'feature/android-client-ci']);
+    expect(workflow.on.push).not.toHaveProperty('tags');
+    expect(workflow.permissions).toEqual({ contents: 'read' });
+    expect(Object.keys(workflow.jobs)).toEqual(['verify']);
+    expect(job).not.toHaveProperty('environment');
+    expect(job).not.toHaveProperty('permissions');
+    expect(yaml).not.toMatch(/\bsecrets\b|id-token|gh release|production-release|pull_request_target|deploy:/i);
+    expect(job.steps[0].with['persist-credentials']).toBe(false);
+    expect(job.strategy.matrix.host).toEqual(['capacitor', 'tauri']);
+    const steps = job.steps as { run?: string; uses?: string; with?: Record<string, unknown> }[];
+    const build = steps.findIndex(step => step.run?.includes('android:build'));
+    const test = steps.findIndex(step => step.run?.includes('android:test'));
+    const upload = steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact'));
+    expect(build).toBeGreaterThan(0);
+    expect(steps[build].run).toContain('android:build "$HOST_RUNTIME" debug');
+    expect(test).toBeGreaterThan(build);
+    expect(upload).toBeGreaterThan(test);
+    expect(steps[upload].with?.path).toMatch(/^apps\/mobile\/artifacts\/.*\/debug\/$/);
+    expect(job.strategy['fail-fast']).toBe(false);
+    expect(yaml).not.toContain('continue-on-error');
+  });
+
+  it.skipIf(!hasBash)('每段多行脚本都是合法 Bash', () => {
+    for (const command of commands) {
+      const check = spawnSync('bash', ['-n'], { input: command, encoding: 'utf8' });
+      expect(check.status, check.stderr).toBe(0);
+    }
+  });
+
+  it('安装测试只面向专用模拟器，不能清除已有安装', () => {
+    const runner = read('apps/mobile/scripts/test-poc.mjs');
+    expect(runner).toContain('ro.kernel.qemu');
+    expect(runner).toContain("'list', 'packages'");
+    expect(runner).not.toMatch(/uninstall|'clear'|'-r'|'-d'/);
+    expect(runner).toContain('INSTRUMENTATION_FAILED');
+  });
+});
