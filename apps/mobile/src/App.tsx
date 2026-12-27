@@ -103,18 +103,23 @@ export default function App() {
         event.preventDefault();
       }
     }
-    const receive = () => {
+    const receive = (initial = false) => {
       if (runtime() === 'browser') return;
       void mobile('takeLink').then(({ path }) => {
         if (typeof path === 'string' && ['/local-library', '/rpg', '/encyclopedia', '/name'].includes(path)) navigate(path);
+        // 只在普通启动首页渲染且事件已绑定后通知 Android 计时。深链目标另有加载时间。
+        if (initial && path === null) requestAnimationFrame(() => {
+          requestAnimationFrame(() => { void mobile('homeReady').catch(() => {}); });
+        });
       }).catch(() => { /* 无法取得深链时留在原页。 */ });
     };
     window.addEventListener('mobileback', key);
-    window.addEventListener('mobilelink', receive);
-    receive();
+    const onLink = () => receive();
+    window.addEventListener('mobilelink', onLink);
+    receive(true);
     return () => {
       window.removeEventListener('mobileback', key);
-      window.removeEventListener('mobilelink', receive);
+      window.removeEventListener('mobilelink', onLink);
     };
   }, [back, navigate]);
 
