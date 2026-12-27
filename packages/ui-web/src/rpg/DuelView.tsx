@@ -31,7 +31,7 @@ function assign(plan: CardPlan, pick: Picked, target: number): CardPlan | null {
   return plan.keep === undefined || plan.keep === pick.index ? { plays } : { plays, keep: plan.keep };
 }
 
-function Outcome({ hero, forecast }: { hero: Hero; forecast: CardPreview }) {
+function Outcome({ hero, forecast, partial }: { hero: Hero; forecast: CardPreview; partial?: boolean }) {
   const c = hero.combat!;
   const { damage, received, healed, restored, energyAfter, marksAfter, notes } = forecast;
   const danger = received >= c.hp + healed;
@@ -39,7 +39,7 @@ function Outcome({ hero, forecast }: { hero: Hero; forecast: CardPreview }) {
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 tabular-nums">
       <strong>伤害 {damage}</strong><strong className={danger ? accent : ''}>承伤 {received}</strong>
       {healed > 0 && <span>恢复 {healed}</span>}{restored > 0 && <span>敌方恢复 {restored}</span>}
-      {danger && <Warning text="本轮会倒下" />}
+      {danger && <Warning text={partial ? '按当前安排会倒下，还可以再出一张' : '本轮会倒下'} />}
     </div>
     <div className="flex flex-wrap gap-x-3 text-sm tabular-nums text-(--app-text-muted)">
       <span>我方剩 {c.hp + healed - received}</span><span>敌方剩 {c.enemyHp + restored - damage}</span>
@@ -174,10 +174,14 @@ function Round({ hero, act }: DuelProps) {
       if (next) update(next);
     } else choose(pick?.index === index ? undefined : selected);
   }
-  const advice = pick ? '点选上方目标完成对位，或先在下方转化。' :
-    target !== undefined ? '已选' + (target === 2 ? '直击本体' : '对位 ' + (target + 1)) + '，请选择手牌，再点目标可取消。' :
-      complete ? c.round === ROUND_LIMIT ? '最后一轮，请在本轮击败对手。' : '可再选一张手牌留到下轮，或选已出的牌换位。' :
-        '选一张手牌，再点敌招或直击本体。';
+  function advice() {
+    if (pick) return '点选上方目标完成对位，或先在下方转化。';
+    if (target !== undefined) return '已选' + (target === 2 ? '直击本体' : '对位 ' + (target + 1)) + '，请选择手牌，再点目标可取消。';
+    if (!complete) return plays.length ? '再选一张手牌，决定拦截还是直击。' : '选一张手牌，再点敌招或直击本体。';
+    if (c.round === ROUND_LIMIT) return '最后一轮，请在本轮击败对手。';
+    if (!invalid && forecast.damage >= c.enemyHp + forecast.restored) return '本轮将结束战斗，无需留牌。';
+    return keep === undefined ? '可留一张未出的手牌到下轮，或选已出的牌换位。' : '已留一张牌。可选另一张改留，或选已出的牌换位。';
+  }
   return <div className="space-y-3 [overflow-wrap:anywhere]">
     <section aria-label="当前战局" className={panel + ' @container space-y-3 max-sm:p-3 sm:p-4'}>
       <RoundHeader hero={hero} retreat={() => act('retreat')} />
@@ -210,14 +214,15 @@ function Round({ hero, act }: DuelProps) {
           })}
         </div>
         <div role="status" aria-atomic="true" className={muted}>
-          {advice}
+          {advice()}
           {!pick && !complete && target === undefined && instruction(hero, table)}
         </div>
         {pick && <Selection hero={hero} table={table} pick={pick} plan={plan} choose={choose} cancel={cancel} update={update} />}
       </section>
       <section aria-label="出牌预览" className="space-y-2 border-t border-(--app-border-strong) pt-3">
         <div role="status" aria-atomic="true" className="space-y-1">
-          {plays.length > 0 && !invalid && <Outcome hero={hero} forecast={forecast} />}
+          {plays.length === 1 && !invalid && <p className={muted}>按当前安排暂估，还差一张手牌。</p>}
+          {plays.length > 0 && !invalid && <Outcome hero={hero} forecast={forecast} partial={!complete} />}
           {keep !== undefined && <p className={'flex items-center gap-1 text-sm ' + accent}>
             <Bookmark aria-hidden="true" className="size-4 shrink-0" />已留第 {keep + 1} 张 · {table.hand[keep].name}
             {counter && '，下轮用原牌对位' + ATTACKS[counter] + '时防护 +' + heldGuard}

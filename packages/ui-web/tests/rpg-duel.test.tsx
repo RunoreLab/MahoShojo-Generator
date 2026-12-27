@@ -86,6 +86,7 @@ describe('手牌交锋', () => {
     mount(initial());
     click('手牌 3', '留到下回合', '手牌 2', '改留这张', '手牌 1', '对位 1', '手牌 4', '直击本体');
     expect(button('手牌 2').textContent).toContain('已留牌');
+    expect(host.textContent).toContain('已留一张牌。可选另一张改留');
     expect(button('手牌 3').textContent).not.toContain('已留牌');
     expect(button('对位 2').disabled).toBe(true);
     click('交换对位');
@@ -201,10 +202,26 @@ describe('手牌交锋', () => {
     const preview = host.querySelector('[aria-label="出牌预览"]')!;
     expect(preview.textContent).toContain('需要对位魔法');
     expect(preview.textContent).not.toContain('伤害');
-    click('重置选择', '手牌 1', '对位 1', '手牌 4', '直击本体');
+    click('重置选择', '手牌 1', '对位 1');
+    expect(preview.textContent).toContain('按当前安排暂估');
+    expect(preview.textContent).toContain('按当前安排会倒下');
+    expect(preview.textContent).not.toContain('本轮会倒下');
+    click('手牌 4', '直击本体');
+    expect(preview.textContent).not.toContain('暂估');
     expect(preview.textContent).toContain('本轮会倒下');
     expect(preview.textContent).toContain('未能打出直击');
     expect(button('对位 2').textContent).toContain('未拦截');
+  });
+
+  it('已能击败对手时无需留牌，直击改对位后按新方案重新判断', () => {
+    const hero = initial();
+    hero.combat!.enemyHp = 24;
+    mount(hero);
+    click('手牌 1', '对位 1', '手牌 4', '直击本体');
+    expect(host.textContent).toContain('本轮将结束战斗，无需留牌');
+    click('手牌 4', '对位 2');
+    expect(host.textContent).not.toContain('无需留牌');
+    expect(host.textContent).toContain('可留一张未出的手牌到下轮');
   });
 
   it('最后一轮不再预告或允许留牌，牌组按钮使用独立语义', () => {
