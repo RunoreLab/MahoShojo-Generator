@@ -71,6 +71,10 @@ export function cardInfo(card: BattleCard): CardInfo {
   }
   const skill = card.skill;
   if (skill) {
+    if (skill.effect === 'reflect') {
+      if (skill.condition === 'physical') stats.counter = 'physical';
+      stats.hint = skill.condition === 'physical' ? '反射近攻' : skill.condition === 'magic' ? '反射魔法' : '反射近攻或魔法';
+    }
     const info = techniqueInfo(skill);
     stats.cost = info.energy;
     stats.spend = skill.spend;

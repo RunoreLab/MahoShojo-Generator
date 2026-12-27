@@ -1,4 +1,5 @@
 import { settle } from './battle';
+import { riderInfo } from './riders';
 import { ITEMS } from './catalog';
 import { heroStats } from './characters';
 import { cardBonuses, cardScale, cardStats, lessonBonus, type BattleCard, type CardInfo, type CardPlan } from './cards';
@@ -161,8 +162,11 @@ function resolve(hero: Hero, plan: CardPlan, table: Table) {
       lane.success = lane.clash >= enemy.clash;
       const pierce = card.kind === 'pierce' || card.kind === 'dawn' || card.kind === 'web'
         || card.kind === 'signature' && style === 'edge' || enemy.special === 'erase' && disrupted;
-      const reflect = enemy.kind === 'magic' && (card.kind === 'reflect' || card.kind === 'signature' && style === 'mirror');
-      const reflected = reflect ? Math.min(Math.round(incoming * 0.4), cardScale(hero, card.kind === 'signature' ? 6 : card.borrowed ? 2 : 3)) : 0;
+      const reflect = card.skill?.effect === 'reflect' ? enemy.kind !== 'guarding'
+        : enemy.kind === 'magic' && (card.kind === 'reflect' || card.kind === 'signature' && style === 'mirror');
+      const cap = card.kind === 'signature' ? 6 : card.borrowed ? 2 : 3;
+      const reflected = reflect ? Math.round(Math.min(incoming * 0.4, cardScale(hero, cap))
+        * (card.skill ? riderInfo(card.skill).power : 1)) : 0;
       const learned = lessonBonus(hero, card, enemy.kind, foeStats.hp);
       if (learned) notes.push(card.name + '借招增攻 ' + learned);
       const power = stats.attack + (lane.success ? bonuses.attack : 0) + reflected + learned;

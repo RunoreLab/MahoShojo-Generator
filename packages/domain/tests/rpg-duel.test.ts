@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  actionsFor, activeHero, BOSSES, cardStats, cardTable, deckFor, emptyWorld, enemyStats, enlist, getPreset,
+  actionsFor, activeHero, BOSSES, cardStats, cardTable, deckFor, emptyWorld, enemyStats, enlist, generatedCard, getPreset,
   heroStats, parseWorld, playCards, playTurn, PRESETS, previewPlan, startDuel, techniques, type CardPlan,
   type CardPlay, type Combat, type Hero,
 } from '../src/rpg';
@@ -192,6 +192,29 @@ describe('手牌战斗与快照', () => {
     const ward = { ...h, card: { ...h.card, skills: [{ ...skill, rider: 'ward' as const }] } };
     expect(previewPlan(ward, pair()).lanes[0].received).toBe(Math.round(previewPlan(h, pair()).lanes[0].received * 0.82));
     expect(cardStats(ward, cardTable(ward).hand[0]).hint).toContain('18%');
+  });
+
+  it('提炼出的近攻反射按自己的条件生效，附加护身也要支付反射威力', () => {
+    const make = (rider: 'none' | 'ward') => {
+      const skill = { ...getPreset('M03').skills[0], source: '弹开近攻', condition: 'physical' as const, rider };
+      const card = generatedCard({ name: '回身', text: '弹开近攻' }, {
+        style: 'mirror', growth: 'balanced', trait: '反弹近攻', caution: '', skills: [skill],
+      });
+      const start = startDuel({ ...slot('M03', 3), card, techniques: [1] }, { mode: 'tutorial' });
+      const cards = start.combat!.cards!;
+      return load(patch(start, { cards: { ...cards, hand: [5, 2, 4, 9], draw: cards.draw.map(n => n === 5 ? 0 : n) } }));
+    };
+    const flat = make('none');
+    const ward = make('ward');
+    for (const h of [flat, ward]) {
+      const stats = cardStats(h, cardTable(h).hand[0]);
+      expect(stats.counter).toBe('physical');
+      const p = previewPlan(h, pair());
+      expect(p.reason).toBeUndefined();
+      expect(p.lanes[0].damage).toBe(stats.attack + 3 + (h === flat ? 3 : 2));
+      const next = playCards(h, pair());
+      expect(next.combat?.enemyHp).toBe(h.combat!.enemyHp - p.damage);
+    }
   });
 
   it('灼烧每回合只结算一次，重复施加不叠加，清空生命后不会越界', () => {
