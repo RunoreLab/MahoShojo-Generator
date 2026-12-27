@@ -31,6 +31,11 @@ it('renders every registered section, the real result card, and a working modal 
   const results = container.querySelector('#showroom-result-surfaces')!;
   const rpg = results.querySelector('[aria-label="角色历练战斗样板"]')!;
   expect(rpg.textContent).toContain('敌方意图');
+  const preview = rpg.querySelector('[aria-label="阶段配点"]')!;
+  expect(preview.textContent).toContain('1 级 · 坚韧 7');
+  expect(preview.textContent).toContain('15 级 · 强攻 2');
+  expect(preview.textContent).toContain('30 级 · 强攻 8');
+  expect(rpg.textContent).toContain('再减免所受伤害的 18%');
   act(() => rpg.querySelector<HTMLButtonElement>('button[aria-label^="返照"]')!.click());
   expect(rpg.textContent).toContain('第 3 / 18 回合');
   expect(results.querySelector('[data-testid="local-images-panel"]')).not.toBeNull();

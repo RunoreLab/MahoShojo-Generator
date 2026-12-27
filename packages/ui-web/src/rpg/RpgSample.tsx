@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, FilePlus2, RotateCcw } from 'lucide-react';
-import { activeHero, emptyWorld, enlist, getPreset, playTurn, startBattle } from '@mahoshojo/domain/rpg';
+import { activeHero, emptyWorld, enlist, generatedCard, getPreset, playTurn, startBattle } from '@mahoshojo/domain/rpg';
 import { BaseModal } from '../modal';
 import { BattleView, BattleSummary } from './BattleView';
 import { Workshop } from './Workshop';
-import { Action, muted } from './bits';
+import { Portrait } from './picker';
+import { Action, muted, summary } from './bits';
 import type { RpgLibraryProps, RpgSourcePanelProps } from './ports';
 import { createRpgProtection } from './useSession';
 
@@ -17,6 +18,15 @@ const sample = {
   name: '行灯', templateId: '通用角色',
   userAnswers: { 角色介绍: '长街上的守夜人。', 能力体系: { 技能: '点燃灯芯照亮长街。', 代价: '光亮会引来飞蛾。' } },
 };
+
+const sampleDesign = generatedCard({ name: '霜枝', text: '以冰刃反击并获得一层护盾。' }, {
+  style: 'weave', growth: 'balanced', curve: { start: -7, mid: 2, end: 8 },
+  trait: '从守势中练习反击，后期转向主动进攻。', caution: '',
+  skills: [{
+    name: '冰刃', source: '以冰刃反击并获得一层护盾', stage: 'early', effect: 'strike', rider: 'ward',
+    condition: 'afterGuard', lowHp: false, spend: 0, exhaust: false,
+  }],
+});
 
 function SampleLibrary({ modal, children }: RpgLibraryProps) {
   return <>
@@ -53,6 +63,10 @@ export function RpgSample() {
           <Action icon={RotateCcw} onClick={() => setHero(firstRound())}>重置历练样板</Action>
           <Action icon={FilePlus2} onClick={() => setImporting(true)}>体验历练导入</Action>
         </div>
+        <details>
+          <summary className={summary}>查看阶段配点与组合招式样板</summary>
+          <Portrait card={sampleDesign} />
+        </details>
         {hero.combat ? <BattleView hero={hero} act={(id) => setHero(playTurn(hero, id))} />
           : <BattleSummary hero={hero} finish={() => setHero(firstRound())} />}
       </>}

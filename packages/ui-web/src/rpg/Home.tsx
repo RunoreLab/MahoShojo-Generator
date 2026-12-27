@@ -3,12 +3,12 @@ import {
   Backpack, BookOpen, Flame, Check, CirclePlus, Coins, Crown, Feather, Flag, Gem, History, LockKeyhole, Shield, Sparkles, Sword, Swords, Trophy,
 } from 'lucide-react';
 import {
-  BOSSES, BRANCHES, BRANCH_HINTS, GEAR, GROWTH, ITEMS, MAX_LEVEL, MODES, PRESETS, STYLES, TRIAL_REWARDS, TRIALS,
+  BOSSES, BRANCHES, BRANCH_HINTS, GEAR, ITEMS, MAX_LEVEL, MODES, PRESETS, STYLES, TRIAL_REWARDS, TRIALS,
   enemyStats, hasTrial, heroStats, milestones, nextMilestone, opponent, techniqueInfo, techniques, trialGoal, winReward, xpNeeded,
   type Blueprint, type Encounter, type Gear, type Hero, type Item, type Preparation,
 } from '@mahoshojo/domain/rpg';
-import { Action, CardName, Meter, Title, accent, inset, muted, panel, prose, summary } from './bits';
-import { Catalogue } from './picker';
+import { Action, CardName, Meter, Title, accent, growthLabel, inset, muted, panel, prose, summary } from './bits';
+import { Catalogue, GrowthPreview } from './picker';
 
 const tabs = [
   { id: 'challenge', name: '挑战', icon: Swords },
@@ -23,7 +23,7 @@ function PlayerStrip({ hero }: { hero: Hero }) {
   const next = nextMilestone(hero);
   return <section aria-label="当前角色" className={panel + ' grid items-center gap-4 sm:grid-cols-2'}>
     <div className="space-y-2">
-      <CardName card={hero.card} sub={hero.level + ' 级 · ' + STYLES[hero.card.style].name + ' · ' + GROWTH[hero.card.growth]} />
+      <CardName card={hero.card} sub={hero.level + ' 级 · ' + STYLES[hero.card.style].name + ' · ' + growthLabel(hero.card)} />
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm tabular-nums">
         <span className="inline-flex items-center gap-1"><Shield aria-hidden="true" className="size-4" />生命 {stats.hp}</span>
         <span className="inline-flex items-center gap-1"><Sword aria-hidden="true" className="size-4" />攻击 {stats.attack}</span>
@@ -165,6 +165,7 @@ function Growth({ hero, change }: { hero: Hero; change: Prepare }) {
       <p className={prose}>{hasTrial(hero, 10) ? '破晓已解锁。生命降至一半可花费 1 能量和 2 枚印记，穿透对手的护盾。' : '通过 10 级专属试炼可额外习得绝境技「破晓」。'}</p>
     </section>
     <section className={panel + ' space-y-5'}>
+      <GrowthPreview card={hero.card} />
       <Title icon={Sparkles}>成长分支</Title>
       <p className={prose}>达到指定等级时自动启用第一项。随时免费切换，不用重练角色。</p>
       {BRANCHES.map((branch, index) => (

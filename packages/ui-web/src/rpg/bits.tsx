@@ -46,12 +46,16 @@ export function Crest({ card, large = false }: { card: Blueprint; large?: boolea
   </span>;
 }
 
+export function growthLabel(card: Blueprint) {
+  return card.curve ? '自定成长' : GROWTH[card.growth];
+}
+
 export function CardName({ card, sub }: { card: Blueprint; sub?: ReactNode }) {
   return <div className="flex min-w-0 items-center gap-2 sm:gap-3">
     <Crest card={card} />
     <div className="min-w-0 [overflow-wrap:anywhere]">
       <h3 className="text-base font-semibold sm:text-lg">{card.name}</h3>
-      <div className={muted}>{sub ?? [STYLES[card.style].name, GROWTH[card.growth]].join(' · ')}</div>
+      <div className={muted}>{sub ?? [STYLES[card.style].name, growthLabel(card)].join(' · ')}</div>
     </div>
   </div>;
 }

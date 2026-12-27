@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, BookOpen, Check, ChevronDown, ChevronUp, FilePlus2, Search, Sparkles } from 'lucide-react';
 import {
-  baseStats, GROWTH, PRESETS, STYLES, techniqueInfo, techniques, type Blueprint,
+  baseStats, PRESETS, STYLES, techniqueInfo, techniques, type Blueprint,
 } from '@mahoshojo/domain/rpg';
-import { Action, Crest, Title, accent, field, inset, muted, panel, prose, styleIcon, summary } from './bits';
+import { Action, Crest, Title, accent, field, growthLabel, inset, muted, panel, prose, styleIcon, summary } from './bits';
 
 export function SkillList({ card }: { card: Blueprint }) {
   return <ol className="mt-2 space-y-3">
@@ -18,6 +18,25 @@ export function SkillList({ card }: { card: Blueprint }) {
   </ol>;
 }
 
+export function GrowthPreview({ card }: { card: Blueprint }) {
+  const { curve } = card;
+  if (!curve) return null;
+  return <section aria-label="阶段配点" className={inset + ' space-y-2'}>
+    <h3 className="text-sm font-semibold">成长路线 · 未装备饰品</h3>
+    <ol className="grid gap-2 sm:grid-cols-3">
+      {([['start', 1], ['mid', 15], ['end', 30]] as const).map(([stage, level]) => {
+        const stats = baseStats(card, level);
+        const points = curve[stage];
+        return <li key={stage} className="flex flex-wrap items-baseline justify-between gap-1 text-sm tabular-nums sm:block">
+          <strong className={accent}>{level} 级 · {points > 0 ? '强攻' : points < 0 ? '坚韧' : '均衡'}{points ? ' ' + Math.abs(points) : ''}</strong>
+          <span className="flex flex-wrap gap-x-2 sm:mt-1"><span>生命 {stats.hp}</span><span>攻击 {stats.attack}</span></span>
+        </li>;
+      })}
+    </ol>
+    <p className={muted}>每阶段最多偏向一侧 10 点。偏强攻会降低同级生命，偏坚韧会降低同级攻击，阶段之间逐级过渡。</p>
+  </section>;
+}
+
 export function Portrait({ card, children }: { card: Blueprint; children?: ReactNode }) {
   const stats = baseStats(card, 1);
   const style = STYLES[card.style];
@@ -26,12 +45,13 @@ export function Portrait({ card, children }: { card: Blueprint; children?: React
       <Crest card={card} large />
       <div className="min-w-0 text-center [overflow-wrap:anywhere] sm:text-left">
         <p className={'text-sm font-medium ' + accent}>
-          {{ preset: '预设角色', ai: 'AI 提炼', manual: '本地模板' }[card.origin]} · {GROWTH[card.growth]}
+          {{ preset: '预设角色', ai: 'AI 提炼', manual: '本地模板' }[card.origin]} · {growthLabel(card)}
         </p>
         <h2 className="my-1 font-(family-name:--app-font-serif) text-3xl font-bold">{card.name}</h2>
-        <p className={muted}>1 级　生命 {stats.hp}　攻击 {stats.attack}</p>
+        {!card.curve && <p className={muted}>1 级　生命 {stats.hp}　攻击 {stats.attack}</p>}
       </div>
     </div>
+    <GrowthPreview card={card} />
     {card.origin !== 'manual' && <p className={prose}>{card.trait}</p>}
     <div className={inset}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -89,7 +109,7 @@ export function Catalogue({ library, selected, onSelect, onCustom, title, expand
           className="min-h-16 min-w-0 justify-start gap-2 text-left">
           <span className="min-w-0 grow [overflow-wrap:anywhere]">
             <span className="block font-semibold">{card.name}</span>
-            <span className="text-xs text-(--app-text-muted)">{STYLES[card.style].name} · {GROWTH[card.growth]}{defeated?.has(card.id) && ' · 已胜'}</span>
+            <span className="text-xs text-(--app-text-muted)">{STYLES[card.style].name} · {growthLabel(card)}{defeated?.has(card.id) && ' · 已胜'}</span>
           </span>
           {active && <Check aria-hidden="true" className="size-4 shrink-0" />}
         </Action>;
