@@ -1,0 +1,314 @@
+package me.colanns.mahoshojo.mobile
+
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import android.webkit.WebView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.DataInputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * 仅运行于全新安装的专用模拟器验证包。会通过真实页面写入一份预设初战存档和临时直连配置。
+ * 不清库，不接管已有安装。重跑前应由测试环境重新提供干净的 PoC 包。
+ */
+@RunWith(AndroidJUnit4::class)
+class HostWorkflowTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val tauri = context.packageName == "me.colanns.mahoshojo.poc.tauri"
+    private val origin = if (tauri) "https://tauri.localhost" else "https://localhost"
+    private val scheme = if (tauri) "maho-tauri-test" else "maho-capacitor-test"
+    private lateinit var scenario: ActivityScenario<Activity>
+
+    private fun requireCleanEmulator() {
+        assertTrue("仅限 Android 模拟器验证包", tauri || context.packageName == "me.colanns.mahoshojo.poc.capacitor")
+        assertTrue("仅限专用模拟器", Build.HARDWARE in setOf("ranchu", "goldfish", "cutf_cvm"))
+        for (name in listOf("mobile-direct.db", "mobile-cards.db", "mobile-rpg.db")) {
+            assertFalse("已有业务数据库，未进入应用。请使用新安装的专用模拟器验证包。", context.getDatabasePath(name).exists())
+        }
+    }
+
+    private fun findWebView(view: View): WebView? {
+        if (view is WebView) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) findWebView(view.getChildAt(index))?.let { return it }
+        }
+        return null
+    }
+
+    private fun waitUntil(label: String, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 15_000
+        do {
+            if (condition()) return
+            SystemClock.sleep(80)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        throw AssertionError("等待超时：$label")
+    }
+
+    // 只返回状态码。失败时不会把页面正文、输入、生成内容、JS 源码或 URI 写进断言消息。
+    private fun expectPage(label: String, predicate: String) = waitUntil(label) {
+        val answer = ArrayBlockingQueue<String>(1)
+        scenario.onActivity { activity ->
+            val web = findWebView(activity.window.decorView)
+            val url = web?.url
+            if (web == null || url.isNullOrEmpty() || url == "about:blank") {
+                answer.offer("0")
+                return@onActivity
+            }
+            if (url !in setOf(origin, "$origin/", "$origin/index.html")) {
+                answer.offer("-1")
+                return@onActivity
+            }
+            web.evaluateJavascript("""
+                (() => {
+                  if (location.origin !== '$origin' || !window.isSecureContext || self !== top) return -1;
+                  if (!document.body || document.readyState === 'loading') return 0;
+                  const text = document.body.innerText;
+                  if (text.includes('页面未能正常打开') || text.includes('此功能尚未接入')) return -2;
+                  const el = selector => document.querySelector(selector);
+                  const all = selector => Array.from(document.querySelectorAll(selector));
+                  const button = name => all('button').find(b => b.textContent.trim() === name);
+                  const click = b => {
+                    if (!b || b.disabled || !b.getClientRects().length) return false;
+                    b.scrollIntoView({block: 'center'});
+                    b.click();
+                    return true;
+                  };
+                  return ($predicate) ? 1 : 0;
+                })()
+            """.trimIndent()) { answer.offer(it ?: "null") }
+        }
+        when (answer.poll(4, TimeUnit.SECONDS)) {
+            "1" -> true
+            "0" -> false
+            "-1" -> throw AssertionError("非预期 WebView 来源：$label")
+            "-2" -> throw AssertionError("页面加载失败或入口未接入：$label")
+            null -> throw AssertionError("WebView 未响应：$label")
+            else -> throw AssertionError("页面断言脚本未正常执行：$label")
+        }
+    }
+
+    private fun home() = expectPage("可信首页",
+        "document.title === '魔法少女生成器' && all('nav[aria-label=功能] button').length >= 12")
+
+    private fun open(title: String, ready: String) {
+        expectPage("点击 $title", "click(all('nav[aria-label=功能] button').find(b => b.textContent.trim().startsWith('$title')))")
+        expectPage("加载 $title", "document.title === '$title' && el('header button[aria-label=首页]') && ($ready)")
+    }
+
+    private fun backHome() {
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        home()
+    }
+
+    private fun deepLink(path: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://open$path"))
+            .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(context.packageName)
+        val target = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        assertEquals("深链未解析到本包", context.packageName, target?.activityInfo?.packageName)
+        scenario.onActivity { it.startActivity(intent) }
+    }
+
+    private fun visitPages() {
+        home()
+        open("本地卡库", "el('[data-testid=page-local-library] [data-testid=local-cards-empty]') && text.includes('本地库中还没有数据卡')")
+        assertTrue("本地卡库未打开原生存储", context.getDatabasePath("mobile-cards.db").isFile)
+        backHome()
+        open("角色历练", "text.includes('选一位角色，开始第一场战斗') && button('管理存档')")
+        expectPage("以预设开始初战", "click(all('button').find(b => b.textContent.trim().endsWith('开始初战')))")
+        val inBattle = "el('section[aria-label=手牌]') && document.body.textContent.includes('本机自动保存')"
+        expectPage("初战完成本机保存", inBattle)
+        assertTrue("角色历练未打开原生存储", context.getDatabasePath("mobile-rpg.db").isFile)
+        backHome()
+        open("角色历练", inBattle)
+        backHome()
+        for ((title, ready) in listOf(
+            "花名灵感" to "button('换一批') && button('导出本批花名')",
+            "自由生成" to "text.includes('模型直连') && button('生成数据卡')",
+            "角色组队" to "el('textarea[aria-label=\"粘贴队员 JSON\"]') && button('另存队员源 JSON')",
+            "普通战斗" to "text.includes('魔法少女竞技场') && text.includes('打开本地战报') && button('生成普通战报')",
+            "随笔" to "el('textarea') && button('开始生成')",
+            "问卷编辑" to "text.includes('编辑本地问卷') && el('input[type=file]')",
+            "酒馆转换" to "text.includes('酒馆生态') && text.includes('在本地转换 SillyTavern')",
+            "卡牌工坊" to "button('导出工坊存档 JSON') && el('section[aria-label=预览和导出]')",
+            "离线百科" to "text.includes('篇离线条目') && el('a[href^=\"#/encyclopedia/\"]')"
+        )) {
+            open(title, ready)
+            backHome()
+        }
+        deepLink("/rpg?unexpected=1")
+        deepLink("/name")
+        expectPage("运行中接收深链", "document.title === '花名灵感' && button('换一批')")
+        backHome() // 如果非法参数的 /rpg 也被消费，返回将落在战斗页面。
+        val host = if (tauri) "Tauri" else "Capacitor"
+        open("设置", "el('#connection') && el('form input[type=password]') && text.includes('Android · $host')")
+        expectPage("初始连接为空", "!button('删除连接') && !el('form input[type=url]').value")
+    }
+
+    private fun fill(label: String, selector: String, value: String) {
+        expectPage("填写 $label", """
+            (() => {
+              const field = $selector;
+              if (!field || field.disabled) return false;
+              const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set;
+              setter.call(field, ${JSONObject.quote(value)});
+              field.dispatchEvent(new Event('input', {bubbles:true}));
+              return true;
+            })()
+        """.trimIndent())
+    }
+
+    // 让 evaluateJavascript 先回调，再由系统对话框接管。禁止替换 confirm 或绕开接收方确认。
+    private fun confirm(action: String, selector: String, vararg expected: String) {
+        expectPage(action, """
+            (() => {
+              const b = $selector;
+              if (!b || b.disabled) return false;
+              setTimeout(() => b.click(), 100);
+              return true;
+            })()
+        """.trimIndent())
+        waitUntil("$action 的系统确认框") {
+            val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@waitUntil false
+            if (root.packageName?.toString() != context.packageName ||
+                expected.any { root.findAccessibilityNodeInfosByText(it).isEmpty() }) return@waitUntil false
+            val ok = root.findAccessibilityNodeInfosByViewId("android:id/button1").singleOrNull()
+            ok != null && ok.isVisibleToUser && ok.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+    }
+
+    private fun replyWithPartialText(socket: Socket, key: String) {
+        socket.soTimeout = 8_000
+        val input = DataInputStream(socket.getInputStream())
+        val header = StringBuilder()
+        while (!header.endsWith("\r\n\r\n")) {
+            assertTrue("回环请求头过长", header.length < 16_384)
+            header.append(input.readUnsignedByte().toChar())
+        }
+        val lines = header.toString().split("\r\n")
+        assertTrue("回环接口路径错误", lines.first() == "POST /host/v1/chat/completions HTTP/1.1")
+        val headers = lines.drop(1).filter { ':' in it }
+            .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
+        assertTrue("未收到测试用凭据", headers["authorization"] == "Bearer $key")
+        val length = headers["content-length"]?.toIntOrNull() ?: 0
+        assertTrue("回环请求正文长度异常", length in 1..4096)
+        val bytes = ByteArray(length)
+        input.readFully(bytes)
+        val request = JSONObject(bytes.toString(Charsets.UTF_8))
+        assertEquals("host-sse", request.getString("model"))
+        assertTrue(request.getBoolean("stream"))
+        val messages = request.getJSONArray("messages")
+        assertEquals(1, messages.length())
+        assertEquals("灯下的猫", messages.getJSONObject(0).getString("content"))
+        // 不发结束帧，只有用户点击停止后才应关闭这个连接。
+        val sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":\"回环片段🌙\"}}]}\r\n\r\n"
+        socket.getOutputStream().apply { write(sse.toByteArray()); flush() }
+        expectPage("显示流式片段", "text.includes('回环片段🌙') && button('停止生成')")
+        expectPage("点击停止", "click(button('停止生成'))")
+        expectPage("取消保留片段", "text.includes('已停止') && text.includes('回环片段🌙') && button('重新生成')")
+        try {
+            assertEquals("用户停止后仍有上游数据", -1, input.read())
+        } catch (_: SocketException) {
+            // 对端复位同样表示连接已关闭。读取超时仍会导致测试失败。
+        }
+    }
+
+    private fun assertKeyNotLogged(key: String, marker: String) {
+        val finish = "$marker-finish"
+        Log.i("MahoHostTest", finish)
+        val output = instrumentation.uiAutomation.executeShellCommand("logcat -d --pid=" + Process.myPid() + " -v raw")
+        var startSeen = false
+        var finishSeen = false
+        var leaked = false
+        ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().useLines { lines ->
+            lines.forEach { line ->
+                if (line.contains("$marker-start")) startSeen = true
+                if (line.contains(finish)) finishSeen = true
+                if (line.contains(key)) leaked = true
+            }
+        }
+        assertTrue("未能核验当前进程日志的完整起止标识", startSeen && finishSeen)
+        assertFalse("测试用密钥出现在应用进程日志中", leaked)
+    }
+
+    private fun directWorkflow(server: ServerSocket) {
+        val key = "fake-android-" + UUID.randomUUID()
+        val marker = "host-sample-" + UUID.randomUUID()
+        val base = "http://127.0.0.1:" + server.localPort + "/host/v1"
+        Log.i("MahoHostTest", "$marker-start")
+        val field = "all('section[aria-labelledby=connection] label')"
+        fill("连接名称", "$field.find(l => l.textContent.includes('连接名称')).querySelector('input')", "设备端测试")
+        fill("本机接口", "el('form input[type=url]')", base)
+        fill("模型名称", "$field.find(l => l.textContent.includes('模型 ID')).querySelector('input')", "host-sse")
+        fill("专用假密钥", "el('form input[type=password]')", key)
+        expectPage("明文连接必须单独确认", """
+            text.includes('HTTP 会明文传输密钥和内容') &&
+            el('form input[type=checkbox]:required:not(:checked)') && !el('form').checkValidity()
+        """.trimIndent())
+        expectPage("仅同意测试回环地址", "click(el('form input[type=checkbox]'))")
+        expectPage("保存测试连接", "el('form').checkValidity() && click(button('保存连接'))")
+        expectPage("保存后密钥不回显",
+            "text.includes('密钥已保存在本机') && !el('form input[type=password]').value && !text.includes('$key')")
+        expectPage("进入随笔", "click(button('打开随笔与最近一次生成'))")
+        expectPage("随笔载入测试连接", "text.includes('设备端测试 · host-sse') && el('textarea')")
+        fill("随笔输入", "el('textarea')", "灯下的猫")
+        confirm("向回环服务生成", "button('开始生成')", base, "host-sse", "HTTP 明文")
+        server.soTimeout = 10_000
+        server.accept().use { replyWithPartialText(it, key) }
+        confirm("离开未保存随笔", "el('header button[aria-label=返回]')", "本页输入和未导出的内容")
+        expectPage("只清理本次测试创建的连接",
+            "el('form input[type=url]')?.value === '$base' && text.includes('设备端测试') && !el('form input[type=password]').value")
+        confirm("删除测试连接", "button('删除连接')", "删除此连接和本机保存的密钥")
+        expectPage("删除成功", "text.includes('已删除连接和密钥') && !button('删除连接')")
+        assertKeyNotLogged(key, marker)
+    }
+
+    @Test(timeout = 180_000L)
+    fun launchRoutesNativeStorageDeepLinksBackAndLoopbackGeneration() {
+        requireCleanEmulator()
+        val launcher = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: throw AssertionError("当前测试包没有真实启动入口")
+        ActivityScenario.launch<Activity>(launcher).use { active ->
+            scenario = active
+            visitPages()
+            val automation = instrumentation.uiAutomation
+            val info = automation.serviceInfo
+            val oldFlags = info.flags
+            try {
+                info.flags = oldFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                automation.serviceInfo = info
+                ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { directWorkflow(it) }
+            } finally {
+                info.flags = oldFlags
+                automation.serviceInfo = info
+            }
+        }
+    }
+}
