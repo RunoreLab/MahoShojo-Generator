@@ -1,0 +1,113 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as bridge from '../src/platform/bridge';
+import {
+  currentRequest, describeDirectError, followDirect, generateDirect, parseProfile, readProfile, removeProfile, saveProfile,
+} from '../src/platform/direct';
+
+const profile = {
+  id: 'f745c890-135b-43b7-8a0a-9e194aa2367e', name: 'Local', baseUrl: 'http://127.0.0.1:8421/v1',
+  model: 'synthetic', hasKey: true, allowPublicHttp: false,
+};
+const id = 'aea932d1-249d-4fa3-8597-6a6b20d93661';
+const messages = [{ role: 'user' as const, content: '短文' }];
+const prompt = vi.fn(() => true);
+beforeEach(() => {
+  vi.stubGlobal('window', { confirm: prompt });
+  prompt.mockReturnValue(true);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+describe('直连配置和请求所有权', () => {
+  it('读取和保存使用公开投影，调用者无法取得凭据或含密钥的扩展字段', async () => {
+    const extra = { profile: { ...profile, apiKey: 'fixture', secretRef: 'internal' } };
+    const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValue(extra);
+    expect(await readProfile()).toEqual(profile);
+    const { model, name, baseUrl, allowPublicHttp } = profile;
+    expect(await saveProfile({ name, baseUrl, model, allowPublicHttp, apiKey: '' })).toEqual(profile);
+    expect(() => parseProfile({ ...profile, hasKey: undefined })).toThrow();
+    invoke.mockResolvedValueOnce({ profile: null });
+    await removeProfile(profile.id);
+    expect(invoke).toHaveBeenLastCalledWith('directDelete', { profileId: profile.id });
+  });
+
+  it('确认前绑定当前连接。拒绝发送、配置变化或操作已取消时都不会派发', async () => {
+    const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValue({ profile });
+    const abort = new AbortController();
+    await expect(generateDirect(messages, abort.signal, undefined, { id })).rejects.toThrow('连接已更换');
+    prompt.mockReturnValue(false);
+    await expect(generateDirect(messages, abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(prompt).toHaveBeenCalledWith(expect.stringContaining(profile.baseUrl));
+    expect(prompt).toHaveBeenCalledWith(expect.stringContaining('明文'));
+    abort.abort();
+    await expect(generateDirect(messages, abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(invoke.mock.calls.map(call => call[0])).toEqual(['directProfile', 'directProfile']);
+  });
+
+  it('一个明确操作只发一次，请求 ID 与 UTF-16 分块游标贯穿到结束', async () => {
+    let requestId: string | undefined;
+    const invoke = vi.spyOn(bridge, 'mobile').mockImplementation(async (operation, payload) => {
+      if (operation === 'directProfile') return { profile };
+      if (operation === 'directStart') {
+        requestId = (payload as { requestId: string }).requestId;
+        return { requestId };
+      }
+      if (operation === 'directPoll') {
+        return (payload as { offset: number }).offset === 0
+          ? { requestId, text: '潮🌊', status: 'running' }
+          : { requestId, text: '声', status: 'completed' };
+      }
+      throw new Error('意外请求');
+    });
+    const onText = vi.fn();
+    expect(await generateDirect(messages, new AbortController().signal, onText, profile)).toBe('潮🌊声');
+    expect(onText.mock.calls).toEqual([['潮🌊'], ['声']]);
+    expect(invoke.mock.calls).toEqual([
+      ['directProfile'], ['directStart', { requestId, profileId: profile.id, messages }],
+      ['directPoll', { requestId, offset: 0 }], ['directPoll', { requestId, offset: 3 }],
+    ]);
+  });
+
+  it('派发回执到达前用户停止，只取消该请求一次', async () => {
+    const abort = new AbortController();
+    const invoke = vi.spyOn(bridge, 'mobile').mockImplementation(async (op, payload) => {
+      if (op === 'directProfile') return { profile };
+      if (op === 'directStart') abort.abort();
+      return { requestId: (payload as { requestId: string }).requestId };
+    });
+    await expect(generateDirect(messages, abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(invoke.mock.calls.map(call => call[0])).toEqual(['directProfile', 'directStart', 'directCancel']);
+    expect(invoke.mock.calls[2][1]).toEqual({ requestId: (invoke.mock.calls[1][1] as { requestId: string }).requestId });
+  });
+
+  it('派发结果不确定时不重放，底层异常不直接展示', async () => {
+    const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValueOnce({ profile }).mockRejectedValueOnce(new Error('secret'));
+    const result = await generateDirect(messages, new AbortController().signal).catch(describeDirectError);
+    expect(result).not.toContain('secret');
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('停止查看不会停止原始任务，重读失败尾帧能保留正文', async () => {
+    const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValueOnce({ requestId: id })
+      .mockResolvedValueOnce({ requestId: id, status: 'failed', text: '未完', error: '连接已断开' });
+    const onText = vi.fn();
+    expect(await currentRequest()).toBe(id);
+    await expect(followDirect(id, new AbortController().signal, onText)).rejects.toThrow('连接已断开');
+    expect(onText).toHaveBeenCalledWith('未完');
+    await expect(followDirect(id, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+    expect(invoke.mock.calls.map(call => call[0])).toEqual(['directCurrent', 'directPoll']);
+  });
+
+  it.each([{ requestId: profile.id, text: '串线', status: 'running' },
+    { requestId: id, text: 'x'.repeat(16385), status: 'running' },
+    { requestId: id, text: '', status: 'unknown' },
+  ])('拒绝不属于该任务或格式无效的分块 %#', async frame => {
+    vi.spyOn(bridge, 'mobile').mockResolvedValue(frame);
+    const append = vi.fn();
+    await expect(followDirect(id, new AbortController().signal, append)).rejects.toThrow('异常');
+    expect(append).not.toHaveBeenCalled();
+  });
+});

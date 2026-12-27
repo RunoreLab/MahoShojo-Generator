@@ -1,0 +1,139 @@
+import { mobile, MobileError } from './bridge';
+
+export type DirectMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+export interface DirectProfile {
+  id: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  hasKey: boolean;
+  allowPublicHttp: boolean;
+}
+
+function isId(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(raw);
+}
+
+function invalid(): never {
+  throw new MobileError('直连状态异常，请先查看最近一次生成。系统不会自动重发。');
+}
+
+export function parseProfile(value: unknown): DirectProfile {
+  if (!value || typeof value !== 'object') invalid();
+  const { id, name, baseUrl, model, hasKey, allowPublicHttp } = value as Record<string, unknown>;
+  if (!isId(id) || typeof name !== 'string' || !name || typeof model !== 'string' || !model ||
+      typeof baseUrl !== 'string' || !/^https?:\/\//.test(baseUrl) ||
+      typeof hasKey !== 'boolean' || typeof allowPublicHttp !== 'boolean') invalid();
+  return { id, name, baseUrl, model, hasKey, allowPublicHttp };
+}
+
+export async function readProfile() {
+  const { profile } = await mobile('directProfile');
+  return profile === null ? null : parseProfile(profile);
+}
+
+export async function saveProfile(input: Omit<DirectProfile, 'id' | 'hasKey'> & { apiKey: string }) {
+  const { profile } = await mobile('directSave', input);
+  return parseProfile(profile);
+}
+
+export async function removeProfile(profileId: string) {
+  if ((await mobile('directDelete', { profileId })).profile !== null) invalid();
+}
+
+export async function currentRequest() {
+  const { requestId } = await mobile('directCurrent');
+  if (requestId !== null && !isId(requestId)) invalid();
+  return requestId;
+}
+
+export async function cancelDirect(requestId: string) {
+  if ((await mobile('directCancel', { requestId })).requestId !== requestId) invalid();
+}
+
+const interrupted = () => new DOMException('已停止生成。', 'AbortError');
+
+function nextPoll(signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    function done() {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    }
+    const timer = setTimeout(done, 120);
+    signal.addEventListener('abort', done, { once: true });
+    if (signal.aborted) done();
+  });
+}
+
+// 查看已有请求只按 UTF-16 游标取回内存中的结果。离开查看页不会触发取消或重新派发。
+export async function followDirect(requestId: string, signal: AbortSignal, onText?: (chunk: string) => void) {
+  let text = '';
+  for (;;) {
+    if (signal.aborted) throw interrupted();
+    const frame = await mobile('directPoll', { requestId, offset: text.length });
+    if (signal.aborted) throw interrupted();
+    if (frame.requestId !== requestId || typeof frame.text !== 'string' ||
+        frame.text.length > 16384 || text.length + frame.text.length > 4 * 1024 * 1024 ||
+        !['running', 'completed', 'cancelled', 'failed'].includes(String(frame.status))) invalid();
+    if (frame.text) {
+      text += frame.text;
+      onText?.(frame.text);
+    }
+    if (frame.status === 'completed') {
+      if (!text.trim()) invalid();
+      return text;
+    }
+    if (frame.status === 'cancelled') throw interrupted();
+    if (frame.status === 'failed') {
+      throw new MobileError(typeof frame.error === 'string' && frame.error.length <= 200
+        ? frame.error : '生成中断，服务商可能已处理本次请求。');
+    }
+    if (frame.text.length < 16383) await nextPoll(signal);
+  }
+}
+
+export async function generateDirect(
+  messages: DirectMessage[],
+  signal: AbortSignal,
+  onText?: (chunk: string) => void,
+  expectedProfile?: Pick<DirectProfile, 'id'>,
+) {
+  if (signal.aborted) throw interrupted();
+  const profile = await readProfile();
+  if (!profile) throw new MobileError('请先在设置中添加模型连接。');
+  if (expectedProfile && expectedProfile.id !== profile.id) {
+    throw new MobileError('模型连接已更换，请检查当前设置后重新确认。');
+  }
+  const hint = profile.baseUrl.startsWith('http:') ? '\n当前连接为 HTTP 明文，传输内容可能被读取。' : '';
+  if (signal.aborted || !window.confirm(
+    '将本次输入、选中的资料和提示词直接发送到\n' + profile.baseUrl +
+    '\n模型为 ' + profile.model + '，费用由该服务商结算。' + hint + '\n确认发送？',
+  )) throw interrupted();
+  if (signal.aborted) throw interrupted();
+
+  // 先等待 dispatch 回执，再处理派发期间的取消，防止先取消了一个尚不存在的请求。
+  const requestId = crypto.randomUUID();
+  const started = await mobile('directStart', { requestId, profileId: profile.id, messages });
+  if (started.requestId !== requestId) invalid();
+  let cancellation: Promise<boolean> | undefined;
+  const cancel = () => {
+    cancellation ??= cancelDirect(requestId).then(() => true, () => false);
+  };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    if (signal.aborted) cancel();
+    return await followDirect(requestId, signal, onText);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    if (cancellation && !await cancellation) {
+      throw new MobileError('未能确认停止，请在最近一次生成中检查。服务商可能已计费。');
+    }
+  }
+}
+
+export function describeDirectError(error: unknown) {
+  if (error instanceof MobileError) return error.message;
+  if (error instanceof DOMException && error.name === 'AbortError') return '已停止。本机保留已收到的内容，已发出的请求可能计费。';
+  return '未能确认本次请求的结果，请先查看最近一次生成。';
+}
