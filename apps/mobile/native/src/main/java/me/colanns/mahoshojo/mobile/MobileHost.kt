@@ -85,7 +85,8 @@ object MobileHost {
             }
             return
         }
-        if (op == "exportFile" || op == "shareFile") {
+        if (op == "exportFile" || op == "shareFile" || op == "pendingExport" ||
+            op == "retryExport" || op == "discardExport") {
             val owner = activity as? MobileOwner
             if (owner == null) reply(failure("请重新打开页面"))
             else activity.runOnUiThread { owner.filesHost.begin(op, payload, reply) }

@@ -5,7 +5,8 @@ export type Operation =
   | 'cardGet' | 'cardList' | 'cardInsert' | 'cardPut' | 'cardDelete' | 'cardRestore' | 'cardPurge'
   | 'rpgRead' | 'rpgWrite'
   | 'directProfile' | 'directSave' | 'directDelete' | 'directStart' | 'directPoll' | 'directCurrent' | 'directCancel'
-  | 'homeReady' | 'takeLink' | 'exportFile' | 'shareFile';
+  | 'homeReady' | 'takeLink' | 'exportFile' | 'shareFile'
+  | 'pendingExport' | 'retryExport' | 'discardExport';
 type AndroidRequest = { operation: Operation; payload: object };
 const plugin = registerPlugin<{ execute: (args: AndroidRequest) => Promise<unknown> }>('Maho');
 
