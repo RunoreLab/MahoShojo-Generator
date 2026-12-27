@@ -45,7 +45,7 @@ export default function Settings({ navigate }: { navigate: (href: string) => voi
   async function apply(remove: boolean) {
     if (saving || profile === undefined) return;
     const question = remove ? '删除此连接和本机保存的密钥？' :
-      profile?.hasKey && !draft.apiKey ? '本次没有填写密钥，将删除旧密钥并以无密钥方式连接。确定保存？' : '';
+      (profile?.hasKey || profile?.keyUnavailable) && !draft.apiKey ? '本次没有填写密钥，将删除旧密钥并以无密钥方式连接。确定保存？' : '';
     if (question && !window.confirm(question)) return;
     setMessage('');
     setError('');
@@ -73,7 +73,10 @@ export default function Settings({ navigate }: { navigate: (href: string) => voi
     <section aria-labelledby="connection" className="rounded-2xl border border-(--app-border) bg-(--app-surface) p-4 shadow-sm">
       <h1 className="flex items-center gap-2 text-lg font-semibold" id="connection"><KeyRound size={20} aria-hidden />模型连接</h1>
       <p className="mt-1 text-sm text-(--app-text-muted)">支持一个 OpenAI 兼容接口。生成由本机直连该服务，费用按服务商规则结算。</p>
-      {profile && <p className="mt-3 flex items-center gap-2 text-sm">
+      {profile?.keyUnavailable && <p role="alert" className="mt-3 text-sm text-(--app-accent-strong)">
+        暂时无法读取此连接的密钥，已暂停发送。请重新填写密钥并保存，或删除连接。
+      </p>}
+      {profile && !profile.keyUnavailable && <p className="mt-3 flex items-center gap-2 text-sm">
         <ShieldCheck size={18} className="shrink-0" aria-hidden />{profile.name} · {profile.hasKey ? '密钥已保存在本机' : '无密钥'}
       </p>}
       {profile !== undefined && <form onSubmit={event => { event.preventDefault(); void apply(false); }} autoComplete="off">

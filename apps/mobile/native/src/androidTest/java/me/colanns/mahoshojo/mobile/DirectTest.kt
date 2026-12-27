@@ -168,6 +168,39 @@ class DirectTest {
         }
     }
 
+    @Test fun missingOrDamagedCredentialStopsDispatchButDoesNotTrapTheProfile() {
+        for (damaged in listOf(false, true)) {
+            val id = save(canary)
+            val ref = context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null).use { db ->
+                db.rawQuery("SELECT api_key_ref FROM profile", null).use {
+                    assertTrue(it.moveToFirst())
+                    it.getString(0)
+                }
+            }
+            if (damaged) {
+                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(ref.toByteArray())
+                val file = context.noBackupFilesDir.resolve("mobile-vault-v1")
+                    .resolve(digest.joinToString("") { "%02x".format(it) })
+                assertTrue(file.isFile)
+                file.writeBytes(byteArrayOf(1, 2, 3))
+            } else Vault(context).delete(ref)
+            val view = direct.call("directProfile", JSONObject()).getJSONObject("profile")
+            assertEquals(id, view.getString("id"))
+            assertFalse(view.getBoolean("hasKey"))
+            assertTrue(view.getBoolean("keyUnavailable"))
+            assertFalse(view.toString().contains(canary) || view.toString().contains(ref))
+            expectRefused { start(id) }
+            assertTrue(direct.call("directCurrent", JSONObject()).isNull("requestId"))
+            if (damaged) {
+                direct.call("directDelete", JSONObject().put("profileId", id))
+                assertTrue(direct.call("directProfile", JSONObject()).isNull("profile"))
+            } else {
+                assertNotEquals(id, save(canary))
+                assertTrue(direct.call("directProfile", JSONObject()).getJSONObject("profile").getBoolean("hasKey"))
+            }
+        }
+    }
+
     @Test fun realSseKeepsKeyInNativeAndPreventsReplayAfterRestart() {
         val profile = save(canary)
         val first = start(profile)

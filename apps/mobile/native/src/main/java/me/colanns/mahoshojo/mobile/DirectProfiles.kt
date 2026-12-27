@@ -114,7 +114,11 @@ internal class DirectProfiles(context: Context, dbName: String) :
     fun view(): JSONObject {
         val profile = load()
         val projection = profile?.projection()
-        if (profile?.hasKey == true) projection?.put("hasKey", vault.has(profile.ref))
+        if (profile?.hasKey == true) {
+            // 旧密文损坏或 Keystore 暂时不可用时仍允许用户管理配置，不得降级为无密钥请求。
+            val available = try { vault.has(profile.ref) } catch (_: VaultError) { false }
+            if (!available) projection?.put("hasKey", false)?.put("keyUnavailable", true)
+        }
         return JSONObject().put("profile", projection ?: JSONObject.NULL)
     }
 
@@ -123,7 +127,8 @@ internal class DirectProfiles(context: Context, dbName: String) :
 
     fun key(profile: MobileProfile): String? {
         if (!profile.hasKey) return null
-        return vault.read(profile.ref) ?: throw DirectError("本机凭据已不可用，请重新保存连接。")
+        val value = try { vault.read(profile.ref) } catch (_: VaultError) { null }
+        return value ?: throw DirectError("本机凭据已不可用，请重新保存连接。")
     }
 
     fun save(input: JSONObject): JSONObject {

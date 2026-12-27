@@ -34,6 +34,16 @@ describe('直连配置和请求所有权', () => {
     expect(invoke).toHaveBeenLastCalledWith('directDelete', { profileId: profile.id });
   });
 
+  it('密钥暂不可用时保留配置管理能力，不得静默切换为无密钥发送', async () => {
+    const unavailable = { ...profile, hasKey: false, keyUnavailable: true };
+    const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValue({ profile: unavailable });
+    expect(await readProfile()).toEqual(unavailable);
+    expect(() => parseProfile({ ...profile, keyUnavailable: true })).toThrow();
+    await expect(generateDirect(messages, new AbortController().signal)).rejects.toThrow('密钥不可用');
+    expect(prompt).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.map(call => call[0])).toEqual(['directProfile', 'directProfile']);
+  });
+
   it('确认前绑定当前连接。拒绝发送、配置变化或操作已取消时都不会派发', async () => {
     const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValue({ profile });
     const abort = new AbortController();

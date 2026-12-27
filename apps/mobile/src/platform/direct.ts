@@ -7,6 +7,7 @@ export interface DirectProfile {
   baseUrl: string;
   model: string;
   hasKey: boolean;
+  keyUnavailable?: true;
   allowPublicHttp: boolean;
 }
 
@@ -20,11 +21,12 @@ function invalid(): never {
 
 export function parseProfile(value: unknown): DirectProfile {
   if (!value || typeof value !== 'object') invalid();
-  const { id, name, baseUrl, model, hasKey, allowPublicHttp } = value as Record<string, unknown>;
+  const { id, name, baseUrl, model, hasKey, allowPublicHttp, keyUnavailable } = value as Record<string, unknown>;
   if (!isId(id) || typeof name !== 'string' || !name || typeof model !== 'string' || !model ||
       typeof baseUrl !== 'string' || !/^https?:\/\//.test(baseUrl) ||
       typeof hasKey !== 'boolean' || typeof allowPublicHttp !== 'boolean') invalid();
-  return { id, name, baseUrl, model, hasKey, allowPublicHttp };
+  if (keyUnavailable !== undefined && (keyUnavailable !== true || hasKey)) invalid();
+  return { id, name, baseUrl, model, hasKey, allowPublicHttp, ...(keyUnavailable ? { keyUnavailable: true as const } : {}) };
 }
 
 export async function readProfile() {
@@ -32,7 +34,7 @@ export async function readProfile() {
   return profile === null ? null : parseProfile(profile);
 }
 
-export async function saveProfile(input: Omit<DirectProfile, 'id' | 'hasKey'> & { apiKey: string }) {
+export async function saveProfile(input: Omit<DirectProfile, 'id' | 'hasKey' | 'keyUnavailable'> & { apiKey: string }) {
   const { profile } = await mobile('directSave', input);
   return parseProfile(profile);
 }
@@ -102,6 +104,7 @@ export async function generateDirect(
   if (signal.aborted) throw interrupted();
   const profile = await readProfile();
   if (!profile) throw new MobileError('请先在设置中添加模型连接。');
+  if (profile.keyUnavailable) throw new MobileError('本机密钥不可用，请到设置重新填写或删除连接。');
   if (expectedProfile && expectedProfile.id !== profile.id) {
     throw new MobileError('模型连接已更换，请检查当前设置后重新确认。');
   }
