@@ -63,6 +63,22 @@ export default function App() {
   useColorModePreference();
   useMotionPreference();
   useReadingPreferences();
+  // 根节点反映实际生效的外观，包括设置页变更和跟随系统的切换。
+  useEffect(() => {
+    if (runtime() === 'browser') return;
+    const root = document.documentElement;
+    let last: string | undefined;
+    const sync = () => {
+      const mode = root.dataset.colorMode;
+      if ((mode !== 'light' && mode !== 'dark') || mode === last) return;
+      last = mode;
+      void mobile('barTheme', { dark: mode === 'dark' }).catch(() => { last = undefined; });
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ['data-color-mode'] });
+    sync();
+    return () => observer.disconnect();
+  }, []);
   const history = useRef<Visit[]>([{ route: '/', y: 0 }]);
   const [route, setRoute] = useState('/');
   const path = new URL(route, 'https://localhost').pathname;

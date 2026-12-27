@@ -2,11 +2,15 @@ package me.colanns.mahoshojo.mobile
 
 import android.app.Activity
 import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.Build
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
@@ -19,8 +23,28 @@ interface MobileOwner {
     val links: MobileLinks
 }
 
+// 系统栏下的留白与 UI 的 --app-surface 同色。只收亮暗枚举，不向页面开放窗口控制。
+@Suppress("DEPRECATION")
+private fun applyBars(activity: Activity, dark: Boolean) {
+    val window = activity.window
+    val root = activity.findViewById<android.view.View>(android.R.id.content)
+    val color = if (dark) Color.rgb(15, 23, 42) else Color.WHITE
+    root.setBackgroundColor(color)
+    if (Build.VERSION.SDK_INT < 35) {
+        window.statusBarColor = color
+        window.navigationBarColor = color
+    }
+    WindowCompat.getInsetsController(window, root).apply {
+        isAppearanceLightStatusBars = !dark
+        isAppearanceLightNavigationBars = !dark
+    }
+}
+
 fun bindMobileView(activity: AppCompatActivity, webView: WebView) {
     (activity as MobileOwner).links.bind(webView)
+    WindowCompat.setDecorFitsSystemWindows(activity.window, false)
+    val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    applyBars(activity, mode == Configuration.UI_MODE_NIGHT_YES)
     webView.settings.apply {
         allowFileAccess = false
         javaScriptCanOpenWindowsAutomatically = false
@@ -68,6 +92,15 @@ object MobileHost {
         val payload = request.optJSONObject("payload")
         if (payload == null || op == null || request.length() != 2) {
             reply(failure("无效的移动端请求"))
+            return
+        }
+        if (op == "barTheme") {
+            val dark = payload.opt("dark")
+            if (dark !is Boolean || payload.length() != 1) return reply(failure("无效的外观设置"))
+            activity.runOnUiThread {
+                if (!activity.isDestroyed && !activity.isFinishing) applyBars(activity, dark)
+                reply(success(JSONObject()))
+            }
             return
         }
         if (op == "homeReady" && payload.length() == 0) {
