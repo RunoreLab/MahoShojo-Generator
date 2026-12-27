@@ -93,6 +93,27 @@ describe('直连配置和请求所有权', () => {
     expect(invoke.mock.calls[2][1]).toEqual({ requestId: (invoke.mock.calls[1][1] as { requestId: string }).requestId });
   });
 
+  it.each(['回执丢失', '回执错配', '取消未确认'])('派发期间停止且%s，仍按原 ID 停止一次', async mode => {
+    const abort = new AbortController();
+    let idFromStart: string | undefined;
+    const invoke = vi.spyOn(bridge, 'mobile').mockImplementation(async (op, payload) => {
+      if (op === 'directProfile') return { profile };
+      if (op === 'directStart') {
+        idFromStart = (payload as { requestId: string }).requestId;
+        abort.abort();
+        if (mode === '回执错配') return { requestId: profile.id };
+        throw new Error('unknown');
+      }
+      if (op === 'directCancel' && mode !== '取消未确认') return { requestId: idFromStart };
+      throw new Error('unknown');
+    });
+    const result = generateDirect(messages, abort.signal);
+    if (mode === '取消未确认') await expect(result).rejects.toThrow('未能确认停止');
+    else await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(invoke.mock.calls.map(call => call[0])).toEqual(['directProfile', 'directStart', 'directCancel']);
+    expect(invoke.mock.calls[2][1]).toEqual({ requestId: idFromStart });
+  });
+
   it('派发结果不确定时不重放，底层异常不直接展示', async () => {
     const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValueOnce({ profile }).mockRejectedValueOnce(new Error('secret'));
     const result = await generateDirect(messages, new AbortController().signal).catch(describeDirectError);
