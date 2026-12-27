@@ -83,7 +83,7 @@ private const val CREATE_RPG = """CREATE TABLE rpg_storage (
 )"""
 
 // Android 默认的损坏处理会删除数据库。此处保留原文件，让上层提示恢复。
-private class RpgDatabase(context: Context, name: String) : SQLiteOpenHelper(
+internal class RpgDatabase(context: Context, name: String) : SQLiteOpenHelper(
     context, name, null, RPG_SCHEMA, DatabaseErrorHandler { unavailable() }
 ) {
     override fun onCreate(db: SQLiteDatabase) {
@@ -131,10 +131,9 @@ private fun snapshot(db: SQLiteDatabase): JSONObject {
     return result.put("document", document)
 }
 
-class LocalStore internal constructor(context: Context, name: String) : AutoCloseable {
+class LocalStore internal constructor(private val helper: RpgDatabase) : AutoCloseable {
+    internal constructor(context: Context, name: String) : this(RpgDatabase(context.applicationContext, name))
     constructor(context: Context) : this(context, "mobile-rpg.db")
-
-    private val helper = RpgDatabase(context.applicationContext, name)
 
     override fun close() = helper.close()
 
