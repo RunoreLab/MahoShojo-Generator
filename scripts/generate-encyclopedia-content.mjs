@@ -20,7 +20,7 @@
  * 里的 typed catalog，由本脚本**校验引用完整性**而不是生成它——把目录元数据改成从 Markdown
  * frontmatter 推导，是一次独立的格式迁移，不属于 D3.0。
  *
- * 用法：`node scripts/generate-encyclopedia-content.mjs [--target web|desktop] [--check|--check-output]`
+ * 用法：`node scripts/generate-encyclopedia-content.mjs [--target web|desktop|mobile] [--check|--check-output]`
  * `--check` 只读校验源；`--check-output` 另校验已生成文件；缺省生成两个宿主。
  */
 
@@ -86,6 +86,7 @@ const TARGETS = [
   // `shared` 是两端都要的资源；Web 另外还要它首页功能卡的那一批。
   { app: 'apps/web', label: 'Web', keys: ['shared', 'web'] },
   { app: 'apps/desktop', label: 'Desktop', keys: ['shared'] },
+  { app: 'apps/mobile', label: 'Android 验证包', keys: ['shared'], optIn: true },
 ];
 
 const SYNC_MANIFEST = path.join(CONTENT_ROOT, 'sync-manifest.json');
@@ -367,7 +368,7 @@ const collectBrandProblems = async (brandFiles, referencedByCatalog, manifest) =
 };
 
 export async function generate({ check = false, checkOutput = false, target = 'all', outputRoot = root } = {}) {
-  if (!['all', 'web', 'desktop'].includes(target)) throw new Error(`未知同步目标：${target}`);
+  if (!['all', 'web', 'desktop', 'mobile'].includes(target)) throw new Error(`未知同步目标：${target}`);
   const problems = [];
   const entries = await readCatalogEntries();
   const manifest = await readManifest();
@@ -409,7 +410,8 @@ export async function generate({ check = false, checkOutput = false, target = 'a
     return;
   }
 
-  for (const { app, label, keys } of TARGETS) {
+  for (const { app, label, keys, optIn } of TARGETS) {
+    if (target === 'all' && optIn) continue;
     if (target !== 'all' && app !== `apps/${target}`) continue;
     const publicRoot = path.join(outputRoot, app, 'public');
 
