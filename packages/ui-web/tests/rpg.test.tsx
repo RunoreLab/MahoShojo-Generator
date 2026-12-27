@@ -303,6 +303,8 @@ describe('双端历练页面', () => {
     expect(host.textContent).toContain('站方还可能使用 AI 审核');
     await click('发送摘录并生成一次');
     expect(generate).toHaveBeenCalledWith({ name: '行灯', text: '灯芯化为火焰' }, expect.any(AbortSignal));
+    expect(host.textContent).toContain('这次生成仅返回了旧版方案');
+    expect(host.textContent).not.toContain('不消耗模型额度');
     expect(read().library[0]).toMatchObject({ name: '行灯', origin: 'ai' });
     expect(JSON.stringify(read())).not.toMatch(/secret|私有问卷/);
     await click('使用方案并开始初战');
@@ -337,6 +339,8 @@ describe('双端历练页面', () => {
     generate.mockResolvedValueOnce({ ...draft, curve: { start: -5, mid: 0, end: 4 } });
     await click('查看新版提炼选项');
     await click('发送摘录并生成一次');
+    expect(host.textContent).toContain('下次可直接复用，无需再次调用模型');
+    expect(host.textContent).not.toContain('这次生成仅返回了旧版方案');
     expect(read().library).toHaveLength(2);
     expect(read().library[1]).toEqual(original);
     await selectCard();

@@ -97,7 +97,8 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
         return;
       }
       apply((world) => remember(world, card));
-      setNotice('已提炼成长方案。请对照出处检查技能和代价。');
+      setNotice(card.id === legacyKey ? '这次生成仅返回了旧版方案，没有阶段配点和组合招式。'
+        : '已提炼成长方案。请对照出处检查技能和代价。');
     } catch (e) {
       if (active.current !== controller) return;
       setError(controller.signal.aborted ? '已停止等待。请求可能已经发出，再次生成可能重复计费。'
@@ -166,13 +167,13 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
             <Action icon={Feather} disabled={busy} selected={method === 'manual'} onClick={() => setMethod('manual')}>本地模板</Action>
           </div>
           {method === 'ai' && previous && <div className={inset + ' space-y-2'}>
-            <p className={prose}>本机已有旧版方案，可直接复用，不消耗模型额度。重新提炼可设计阶段配点和组合招式，旧方案仍会保留。</p>
+            <p className={prose}>本机已有旧版方案，直接复用无需再次调用模型。也可另行提炼阶段配点和组合招式，旧方案仍会保留。</p>
             <Action icon={WandSparkles} disabled={busy} onClick={() => { setError(''); setRedesign(!redesign); }}>
               {redesign ? '返回旧版方案' : '查看新版提炼选项'}
             </Action>
           </div>}
           {method === 'ai' ? existing ?
-            current && <Feedback>本机已有相同资料的方案，直接复用，不消耗模型额度。</Feedback> :
+            current && <Feedback>这份资料的方案已保存在本机。下次可直接复用，无需再次调用模型。</Feedback> :
             <>
               <div className={inset + ' space-y-2'}>
                 <strong className="text-sm [overflow-wrap:anywhere]">接收方 · {provider?.label ?? '正在读取模型设置'}</strong>
