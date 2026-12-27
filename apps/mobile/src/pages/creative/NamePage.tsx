@@ -47,7 +47,7 @@ export default function NamePage({ download }: CreativePageProps) {
         {batch.map(flower => {
           const active = selected.some(item => item.name === flower.name);
           return <li key={flower.name}>
-            <Button className="h-full w-full flex-col break-words px-2 py-4" variant={active ? 'primary' : 'neutral'}
+            <Button className="h-full w-full flex-col break-words px-2 py-4" variant={active ? 'primary' : 'secondary'}
               disabled={busy} aria-pressed={active}
               onClick={() => setSelected(active ? selected.filter(item => item.name !== flower.name) : [...selected, flower])}>
               <span className="inline-flex items-center gap-2 text-base font-semibold">

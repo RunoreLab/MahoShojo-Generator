@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebView
+import androidx.core.view.WindowCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -108,7 +109,8 @@ class HostWorkflowTest {
                 })()
             """.trimIndent()) { answer.offer(it ?: "null") }
         }
-        when (answer.poll(4, TimeUnit.SECONDS)) {
+        // 首次初始化 WebView 在干净模拟器、低 I/O 带宽时可能跨越几秒。只等当前回调，不能重复点击。
+        when (answer.poll(15, TimeUnit.SECONDS)) {
             "1" -> true
             "0" -> false
             "-1" -> throw AssertionError("非预期 WebView 来源：$label")
@@ -173,6 +175,20 @@ class HostWorkflowTest {
         val host = if (tauri) "Tauri" else "Capacitor"
         open("设置", "el('#connection') && el('form input[type=password]') && text.includes('Android · $host')")
         expectPage("初始连接为空", "!button('删除连接') && !el('form input[type=url]').value")
+        for ((title, mode) in listOf("深色" to "dark", "浅色" to "light")) {
+            expectPage("切换$title", "click(button('$title'))")
+            expectPage("页面$title 生效", "document.documentElement.dataset.colorMode === '$mode'")
+            waitUntil("系统栏跟随$title") {
+                var applied = false
+                scenario.onActivity { activity ->
+                    val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                    applied = bars.isAppearanceLightStatusBars == (mode == "light") &&
+                        bars.isAppearanceLightNavigationBars == (mode == "light")
+                }
+                applied
+            }
+        }
+        expectPage("恢复跟随系统", "click(button('跟随系统'))")
     }
 
     private fun fill(label: String, selector: String, value: String) {

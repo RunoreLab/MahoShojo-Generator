@@ -30,6 +30,8 @@ private fun applyBars(activity: Activity, dark: Boolean) {
     val root = activity.findViewById<android.view.View>(android.R.id.content)
     val color = if (dark) Color.rgb(15, 23, 42) else Color.WHITE
     root.setBackgroundColor(color)
+    // API 29+ 的三键导航会在应用底色上再叠一层旧主题遮罩。图标和实色留白已由此处配对控制。
+    window.isNavigationBarContrastEnforced = false
     if (Build.VERSION.SDK_INT < 35) {
         window.statusBarColor = color
         window.navigationBarColor = color
