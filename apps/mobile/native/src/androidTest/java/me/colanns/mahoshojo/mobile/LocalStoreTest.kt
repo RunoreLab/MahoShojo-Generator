@@ -94,6 +94,26 @@ class LocalStoreTest {
         }
     }
 
+    @Test fun databaseFullDoesNotOverwriteOrAdvanceThePreviousSave() {
+        val previous = """{"stage":3,"character":"小锦"}"""
+        val helper = RpgDatabase(context, name)
+        LocalStore(helper).use { store ->
+            store.write(0, previous)
+            // 只限制本次临时数据库可分配的页数，不消耗设备剩余空间。
+            val db = helper.writableDatabase
+            val limit = db.setMaximumSize(db.pageSize * 16)
+            assertTrue(limit in 1L..(512L * 1024))
+            val larger = JSONObject().put("text", "a".repeat(768 * 1024)).toString()
+            failure("rpg-unavailable") { store.write(1, larger) }
+        }
+        LocalStore(context, name).use { reopened ->
+            val snapshot = reopened.read()
+            assertEquals(1L, snapshot.getLong("revision"))
+            assertEquals(previous, snapshot.getString("document"))
+            assertEquals(2L, reopened.write(1, """{"stage":4}""").getLong("revision"))
+        }
+    }
+
     private fun legacy(value: String) {
         context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
             db.execSQL("CREATE TABLE rpg_storage(singleton INTEGER PRIMARY KEY, document TEXT)")
