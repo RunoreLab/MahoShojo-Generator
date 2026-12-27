@@ -117,7 +117,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         label: '角色历练',
         href: '/rpg',
-        description: '本机回合战斗，培养角色、习得招式并挑战首领',
+        description: '看穿敌招，分配手牌，战后借招组牌。进度保存在本机',
         isTopbarCovered: true,
       },
       {
