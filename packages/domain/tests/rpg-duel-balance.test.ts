@@ -65,7 +65,9 @@ function choose(hero: Hero, strategy: Strategy): CardPlan {
   return answer;
 }
 
-function simulate(card: Blueprint, seed: number, level: number, enemy: Encounter, strategy: Strategy) {
+type Setup = (hero: Hero) => Hero;
+
+function simulate(card: Blueprint, seed: number, level: number, enemy: Encounter, strategy: Strategy, setup?: Setup) {
   const h = activeHero(enlist(emptyWorld(), card, 'sim', Math.imul(seed, 2654435761) >>> 0))!;
   h.level = level;
   if (seed % 2) h.branches = ['b', 'b', 'b'];
@@ -73,7 +75,7 @@ function simulate(card: Blueprint, seed: number, level: number, enemy: Encounter
   if (enemy.mode === 'master') h.records = [10, 20, 30].map(l => ({
     mode: 'trial', foeId: 'trial-' + l, name: '试炼', firstLevel: l, wins: 1, losses: 0, fastest: 8, highest: l,
   }));
-  let hero = startDuel(h, enemy);
+  let hero = startDuel(setup ? setup(h) : h, enemy);
   let direct = 0;
   let signature = 0;
   while (hero.combat) {
@@ -85,13 +87,14 @@ function simulate(card: Blueprint, seed: number, level: number, enemy: Encounter
   return { ...hero.result!, direct, signature };
 }
 
-function sample(encounters: Encounter[], levels: number[], seeds: number, strategy: Strategy = 'tactic', heroes = PRESETS.slice(0, 6)) {
+function sample(encounters: Encounter[], levels: number[], seeds: number, strategy: Strategy = 'tactic',
+  heroes = PRESETS.slice(0, 6), setup?: Setup) {
   let rounds = 0, total = 0, direct = 0, signature = 0;
   const counts = heroes.map((card, h) => {
     let won = 0;
     for (const level of levels) for (const target of encounters) for (let seed = 1; seed <= seeds; seed++) {
       const key = 1000003 * (h + 1) + 4999 * (level + 1) + 131 * encounters.indexOf(target) + seed;
-      const r = simulate(card, key, level, target, strategy);
+      const r = simulate(card, key, level, target, strategy, setup);
       rounds += r.rounds;
       total++;
       direct += r.direct;
@@ -137,6 +140,28 @@ describe('牌组实战对照 · 不消耗金币和道具', () => {
     expect(tactic.direct).toBeGreaterThan(0.05);
     expect(tactic.direct).toBeLessThan(0.7);
   }, 90000);
+
+  it('同一借招换掉不同底牌，仍能保留角色的招牌打法', () => {
+    const binding = (index: number): Setup => hero => {
+      const teacher = PRESETS.find(p => p.id === 'M01')!;
+      const won: Hero = { ...hero, records: [{
+        mode: 'duel', foeId: teacher.id, name: teacher.name, firstLevel: 1, wins: 1, losses: 0, highest: 1, fastest: 5,
+      }] };
+      const id = 'borrow-M01-1';
+      const learned = prepareDeck(won, { kind: 'learn', id, price: 0 });
+      return prepareDeck(learned, { kind: 'replace', index, id });
+    };
+    const run = (name: string, setup?: Setup) => report(name, sample(
+      (full ? PRESETS : representatives).map(card => ({ mode: 'duel', card, offset: 1 })),
+      [3, 12, 22, 27], full ? 3 : 1, 'tactic', representatives, setup,
+    ));
+    const base = run('穿刺与掩护');
+    for (const pair of [run('丝线束缚与掩护', binding(3)), run('穿刺与丝线束缚', binding(4))]) {
+      expect(Math.abs(pair.rate - base.rate)).toBeLessThan(0.15);
+      expect(pair.signature).toBeGreaterThan(base.signature * 0.75);
+      expect(Math.min(...pair.counts)).toBeGreaterThan(0);
+    }
+  }, 60000);
 
   it('每种流派都有过关路径，普通和极限首领有风险', () => {
     const roster = full ? PRESETS : representatives;
