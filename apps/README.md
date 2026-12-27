@@ -12,12 +12,8 @@ Phase 2.5C 已激活 Hono API 的 source、manifest、测试和构建边界；Ad
 - `d1-gateway`：已激活的 D1 网关 Cloudflare Worker，详见 [`d1-gateway/README.md`](./d1-gateway/README.md)；
 - `arena-room`：仅保留为未来可选的独立 Room/Cloudflare adapter 名称；现行 v1 首发是 `apps/api` Hono + Redis，
   不要求创建该应用或使用 Durable Object；
-- `desktop`、`mobile`：桌面端与移动端应用边界。
+- `desktop` 按 [Desktop Tauri V1 运行时与本地安全边界决策](../docs/decisions/2026-09-30_160000_DesktopTauriV1运行时与本地安全边界决策.md) 运行独立本地客户端，不加载远端主页面、不内嵌服务器运行时，详见 [`desktop/README.md`](./desktop/README.md)。
+- `mobile` 已激活 Android 验证工作区。Tauri Mobile 与 Capacitor 共用离线页面和本机操作协议，分别打包、存储和验收。正式运行时与发行仍待确定，见 [`mobile/README.md`](./mobile/README.md) 和 [Android 实施计划](../docs/plans/2026-12-27_233700_Android客户端实施计划.md)。
 
-除 `apps/web`、`apps/api`、`apps/d1-gateway` 与 `apps/admin` 边界外，README 或空目录仍只表示
-路线图占位。Mobile 尚未激活。Desktop 已进入骨架激活过程：它按
-[Desktop Tauri V1 运行时与本地安全边界决策](../docs/decisions/2026-09-30_160000_DesktopTauriV1运行时与本地安全边界决策.md)
-成为独立本地 client runtime，不加载远端页面、不内嵌服务器运行时，详见
-[`desktop/README.md`](./desktop/README.md)；只读骨架通过门禁不等于 Direct AI、本地库或发行已交付。
 应用之间不得直接导入彼此内部源码，共享能力应经
 `packages/*` 或版本化协议边界提供。仓库根只保留 workspace 编排、统一门禁与跨 runtime route/migration tooling。
