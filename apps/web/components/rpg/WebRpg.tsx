@@ -1,14 +1,17 @@
 'use client';
 
-import { lazy, useEffect, useRef } from 'react';
+import { lazy, useEffect, useMemo, useRef } from 'react';
 import { downloadBlob, useUnsavedPageGuard } from '@mahoshojo/ui-web/client';
-import { createRpgProtection, isRpgBusy, needsRpgGuard, RpgPage } from '@mahoshojo/ui-web/rpg';
+import { createRpgProtection, isRpgBusy, needsRpgGuard, RpgArtProvider, RpgPage } from '@mahoshojo/ui-web/rpg';
+import { createWebImageHost } from '@/lib/local-library/image-assets';
 import { rpgStorage } from '@/lib/rpg/storage';
 
+const Generator = lazy(() => import('./RpgArtGenerator').then((m) => ({ default: m.RpgArtGenerator })));
 const SourcePanel = lazy(() => import('./RpgSourcePanel').then((m) => ({ default: m.RpgSourcePanel })));
 const Library = lazy(() => import('./RpgSourcePanel').then((m) => ({ default: m.RpgLibrary })));
 
 export function WebRpg() {
+  const images = useMemo(() => createWebImageHost(), []);
   const protection = useRef(createRpgProtection());
   const confirmLeave = useUnsavedPageGuard(() => needsRpgGuard(protection.current),
     '仍有未保存的历练资料或进度，确认放弃并离开？', () => !isRpgBusy(protection.current));
@@ -30,6 +33,8 @@ export function WebRpg() {
     navigation.addEventListener('navigate', onNavigate);
     return () => navigation.removeEventListener('navigate', onNavigate);
   }, [confirmLeave]);
-  return <RpgPage storage={rpgStorage} SourcePanel={SourcePanel} Library={Library} protection={protection}
-    download={(name, text) => downloadBlob(new Blob([text], { type: 'application/json' }), name)} />;
+  return <RpgArtProvider host={images} protection={protection} Generator={Generator}>
+    <RpgPage storage={rpgStorage} SourcePanel={SourcePanel} Library={Library} protection={protection}
+      download={(name, text) => downloadBlob(new Blob([text], { type: 'application/json' }), name)} />
+  </RpgArtProvider>;
 }
