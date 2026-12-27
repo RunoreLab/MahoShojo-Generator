@@ -17,8 +17,21 @@ for (const suffix of ['', '-androidTest']) {
   const result = adb('install', file);
   if (!result.includes('Success')) throw new Error('无法安装验证包');
 }
-const result = adb('shell', 'am', 'instrument', '-w', pkg + '.test/androidx.test.runner.AndroidJUnitRunner');
-console.log(result);
-if (!/^OK \([1-9]\d* tests?\)\s*$/m.test(result) || /INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed/.test(result)) {
-  throw new Error('设备测试未通过');
+function instrument(...args) {
+  const result = adb('shell', 'am', 'instrument', '-w', ...args, pkg + '.test/androidx.test.runner.AndroidJUnitRunner');
+  console.log(result);
+  const count = result.match(/^OK \(([1-9]\d*) tests?\)\s*$/m);
+  if (!count || /INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed/.test(result)) {
+    throw new Error('设备测试未通过');
+  }
+  return Number(count[1]);
 }
+
+// 宿主流程在独立进程运行，必须真实进入主界面。Tauri 关闭最后一个窗口会直接结束应用进程，
+// 此场景让 Android 收到 instrumentation 结果后再统一清理，仍严格检查崩溃和失败。
+const hostTest = 'me.colanns.mahoshojo.mobile.HostWorkflowTest';
+const nativeTests = instrument('-e', 'notClass', hostTest);
+const options = runtime === 'tauri' ? ['-e', 'waitForActivitiesToComplete', 'false'] : [];
+const hostTests = instrument('-e', 'class', hostTest, ...options);
+if (hostTests !== 1) throw new Error('未按预期完成宿主流程');
+console.log(runtime + ' 已通过 ' + (nativeTests + hostTests) + ' 项设备测试');

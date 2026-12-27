@@ -58,5 +58,9 @@ describe('Android 验证渠道', () => {
     expect(runner).toContain("'list', 'packages'");
     expect(runner).not.toMatch(/uninstall|'clear'|'-r'|'-d'/);
     expect(runner).toContain('INSTRUMENTATION_FAILED');
+    expect(runner).toContain('Process crashed');
+    expect(runner).toContain("instrument('-e', 'notClass', hostTest)");
+    expect(runner).toContain("instrument('-e', 'class', hostTest, ...options)");
+    expect(runner).toContain('hostTests !== 1');
   });
 });
