@@ -28,7 +28,11 @@ describe('Android 验证渠道', () => {
     const upload = steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact'));
     expect(build).toBeGreaterThan(0);
     expect(steps[build].run).toContain('android:build "$HOST_RUNTIME" debug');
+    expect(steps[build].run).toContain('android:build "$HOST_RUNTIME" optimized');
     expect(test).toBeGreaterThan(build);
+    const device = steps[test].run ?? '';
+    expect(device).toMatch(/airplane-mode enable[^]*Active default network: none[^]*android:test/);
+    expect(device).toMatch(/android:test[^]*install -r .*optimized\.apk"[^]*measure-poc\.mjs emulator-5574 --smoke "\$HOST_RUNTIME"/);
     expect(upload).toBeGreaterThan(test);
     expect(steps[upload].with?.path).toMatch(/^apps\/mobile\/artifacts\/.*\/debug\/$/);
     expect(job.strategy['fail-fast']).toBe(false);

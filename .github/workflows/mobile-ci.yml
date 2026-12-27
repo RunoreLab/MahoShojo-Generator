@@ -107,6 +107,7 @@ jobs:
       - name: 构建验证包并核对测试证书、ABI 和对齐
         run: |
           pnpm --filter @mahoshojo/mobile run android:build "$HOST_RUNTIME" debug
+          pnpm --filter @mahoshojo/mobile run android:build "$HOST_RUNTIME" optimized
           git diff --exit-code -- apps/mobile/src-tauri/Cargo.lock pnpm-lock.yaml
       - name: 在干净模拟器验证本机数据、页面和直连取消
         shell: bash
@@ -127,7 +128,18 @@ jobs:
           adb -s emulator-5574 shell input keyevent KEYCODE_WAKEUP
           adb -s emulator-5574 shell wm dismiss-keyguard
           adb -s emulator-5574 shell svc power stayon true
+          # 仅操作本步骤创建的全新 AVD。先断开所有默认网络，再进行首次安装与启动。
+          adb -s emulator-5574 shell cmd connectivity airplane-mode enable
+          adb -s emulator-5574 shell svc wifi disable
+          adb -s emulator-5574 shell svc data disable
+          for i in {1..15}; do
+            if adb -s emulator-5574 shell dumpsys connectivity | grep -F 'Active default network: none'; then break; fi
+            sleep 1
+          done
+          adb -s emulator-5574 shell dumpsys connectivity | grep -F 'Active default network: none'
           pnpm --filter @mahoshojo/mobile run android:test "$HOST_RUNTIME" emulator-5574
+          adb -s emulator-5574 install -r "apps/mobile/artifacts/$HOST_RUNTIME/optimized/maho-poc-$HOST_RUNTIME-optimized.apk"
+          node apps/mobile/scripts/measure-poc.mjs emulator-5574 --smoke "$HOST_RUNTIME"
       - name: 保存短期调试包与 SHA-256
         uses: actions/upload-artifact@v7
         with:
