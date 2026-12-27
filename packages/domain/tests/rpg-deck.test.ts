@@ -6,6 +6,9 @@ import {
   prepareDeck, replacementOptions, validDeck,
 } from '../src/rpg/deck';
 import { deckStateSchema } from '../src/rpg/deck-state';
+import { cardStats, lessonBonus } from '../src/rpg/cards';
+import { previewPlan } from '../src/rpg/duel';
+import { cardTable, startDuel } from '../src/rpg/table';
 import { startBattle } from '../src/rpg/encounters';
 import { parseWorld } from '../src/rpg/save';
 import { activeHero, emptyWorld, type Hero } from '../src/rpg/state';
@@ -78,6 +81,42 @@ describe('历练牌组与学习', () => {
     expect(availableLessons(won(1, third, 'C01')).every(o => !o.price)).toBe(true);
   });
 
+  it('借招奖励来自教师流派，只在对位时生效，同一人的终结起势与普通攻击有不同用途', () => {
+    const h = restore(replace(learn(won(1), 'borrow-M01-1'), 3, 'borrow-M01-1'));
+    const fight = startDuel(h, { mode: 'tutorial' });
+    const c = fight.combat!;
+    const piles = c.cards!;
+    const before = { ...fight, combat: { ...c, cards: {
+      ...piles, hand: [10, ...piles.hand.slice(1)], draw: piles.draw.map(x => x === 10 ? piles.hand[0] : x),
+    } } };
+    const after = restore({ ...before, combat: { ...before.combat, guarded: true } });
+    const pair = [{ index: 0, target: 0 }, { index: 1, target: 1 }];
+    const base = previewPlan(before, { plays: pair });
+    const counter = previewPlan(after, { plays: pair });
+    expect(counter.damage - base.damage).toBe(2);
+    expect(counter.notes).toContain('丝线束缚借招增攻 2');
+    const direct = { plays: [{ index: 0, target: 2 }, pair[1]] };
+    expect(previewPlan(before, direct).damage).toBe(previewPlan(after, direct).damage);
+    const [strike, , stance] = learningOffers(won(1, slot(), 'M05'), 'M05');
+    expect(cardStats(h, strike.card)).toMatchObject({ spend: 0, counter: 'physical' });
+    expect(stance.card.kind).toBe('strong');
+    expect(cardStats(h, stance.card)).toMatchObject({ spend: 1, guard: 0 });
+    expect(cardTable(after).hand[0]).toMatchObject({ id: 'borrow-M01-1', borrowed: 'weave' });
+  });
+
+  it('六类借招条件响应当轮已公开的信息', () => {
+    const fight = startDuel(slot(), { mode: 'tutorial' });
+    const c = fight.combat!;
+    const active = { ...fight, combat: { ...c, hp: 50, enemyHp: 50, marks: 2, guarded: true } };
+    for (const teacher of PRESETS.slice(0, 6)) {
+      const { card } = learningOffers(won(1, slot(), teacher.id), teacher.id)[0];
+      expect(lessonBonus(fight, card, 'physical', 100)).toBe(0);
+      const target = teacher.style === 'edge' ? 'guarding' : 'magic';
+      expect(lessonBonus(active, card, target, 100)).toBe(2);
+      expect(cardStats(active, card).hint).toContain('对位攻击 +2');
+    }
+  });
+
   it('每个预设都能零金币学全，所有借招只保留受控的牌种，不能照搬终结技或技能参数', () => {
     let hero = slot();
     for (const foe of PRESETS) {
@@ -85,7 +124,7 @@ describe('历练牌组与学习', () => {
       const offers = learningOffers(hero, foe.id);
       expect(offers).toHaveLength(techniques(foe).length);
       for (const { card } of offers) {
-        expect(card).toMatchObject({ borrowed: true, source: foe.name });
+        expect(card).toMatchObject({ borrowed: foe.style, source: foe.name });
         expect(card.kind).not.toBe('finish');
         expect(card).not.toHaveProperty('skill');
         expect(card).not.toHaveProperty('slot');

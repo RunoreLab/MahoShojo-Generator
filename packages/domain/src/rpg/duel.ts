@@ -1,7 +1,7 @@
 import { settle } from './battle';
 import { ITEMS } from './catalog';
 import { heroStats } from './characters';
-import { cardBonuses, cardScale, cardStats, type BattleCard, type CardInfo, type CardPlan } from './cards';
+import { cardBonuses, cardScale, cardStats, lessonBonus, type BattleCard, type CardInfo, type CardPlan } from './cards';
 import { clamp, CONDITIONS, enemyStats, meetsCondition, nextSeed, ROUND_LIMIT, trialGoal } from './encounters';
 import { cardTable, deal, type EnemyCard } from './table';
 import type { Combat, Hero } from './state';
@@ -163,7 +163,9 @@ function resolve(hero: Hero, plan: CardPlan, table: Table) {
         || card.kind === 'signature' && style === 'edge' || enemy.special === 'erase' && disrupted;
       const reflect = enemy.kind === 'magic' && (card.kind === 'reflect' || card.kind === 'signature' && style === 'mirror');
       const reflected = reflect ? Math.min(Math.round(incoming * 0.4), cardScale(hero, card.kind === 'signature' ? 6 : card.borrowed ? 2 : 3)) : 0;
-      const power = stats.attack + (lane.success ? bonuses.attack : 0) + reflected;
+      const learned = lessonBonus(hero, card, enemy.kind, foeStats.hp);
+      if (learned) notes.push(card.name + '借招增攻 ' + learned);
+      const power = stats.attack + (lane.success ? bonuses.attack : 0) + reflected + learned;
       const guard = enemy.kind === 'guarding' && !pierce ? 0.4 : 1;
       lane.damage = hit(power * guard * (1 - (enemy.resist ?? 0)) * bonus);
       const block = stats.guard + (lane.success ? bonuses.guard : 0);

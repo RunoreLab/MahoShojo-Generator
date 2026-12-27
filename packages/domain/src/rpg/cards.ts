@@ -1,16 +1,16 @@
-import type { RpgTechnique } from '@mahoshojo/contracts/rpg';
+import type { RpgStyle, RpgTechnique } from '@mahoshojo/contracts/rpg';
 import { STYLES } from './catalog';
 import { riderInfo } from './riders';
 import { heroStats } from './characters';
 import { CONDITIONS } from './encounters';
 import { techniqueInfo } from './moves';
-import type { Hero, IntentKind, Item } from './state';
+import type { Combat, Hero, IntentKind, Item } from './state';
 
 export type CardKind = RpgTechnique['effect'] | 'basic' | 'strong' | 'intercept' | 'dispel'
   | 'signature' | 'dawn' | 'web';
 export type BattleCard = {
   id: string; name: string; kind: CardKind; skill?: RpgTechnique;
-  slot?: number; borrowed?: boolean; source?: string;
+  slot?: number; borrowed?: RpgStyle; source?: string;
 };
 export type CardPlay = {
   index: number; target: number; as?: 'basic' | 'strong' | 'guard' | 'signature' | 'dawn' | 'web';
@@ -63,7 +63,11 @@ export function cardInfo(card: BattleCard): CardInfo {
   if (card.kind === 'dawn') return { ...stats, cost: 1, spend: 2 };
   if (card.borrowed) {
     stats.attack = Math.max(1, stats.attack - 1);
-    stats.hint += ' · 借招';
+    if (card.kind === 'guard') stats.guard -= 2;
+    if (card.kind === 'strong') {
+      stats.attack += 3;
+      stats.spend = 1;
+    }
   }
   const skill = card.skill;
   if (skill) {
@@ -94,6 +98,26 @@ export function cardBonuses(hero: Hero) {
   return { attack: cardScale(hero, 3), guard: blockScale(hero, 5), direct: cardScale(hero, 7) };
 }
 
+// A borrowed move earns a small bonus for reading its teacher's preferred opening.
+// Evaluate the starting position for both lanes, even if the first card spends marks or heals.
+const openings: Record<RpgStyle, {
+  hint: string;
+  applies: (c: Combat, target: IntentKind, hp: number, enemyHp: number) => boolean;
+}> = {
+  mirror: { hint: '迎击魔法', applies: (_, target) => target === 'magic' },
+  weave: { hint: '上轮防御', applies: c => c.guarded },
+  edge: { hint: '迎击防守', applies: (_, target) => target === 'guarding' },
+  bloom: { hint: '自己生命不高于一半', applies: (c, _, hp) => c.hp * 2 <= hp },
+  ember: { hint: '对手生命不高于一半', applies: (c, _, _hp, enemyHp) => c.enemyHp * 2 <= enemyHp },
+  echo: { hint: '本轮开始时有至少 2 枚印记', applies: c => c.marks >= 2 },
+};
+
+export function lessonBonus(hero: Hero, card: BattleCard, target: IntentKind, enemyHp: number) {
+  const c = hero.combat;
+  return c && card.borrowed && openings[card.borrowed].applies(c, target, heroStats(hero).hp, enemyHp)
+    ? cardScale(hero, 2) : 0;
+}
+
 export function cardStats(hero: Hero, card: BattleCard): CardInfo {
   const style = hero.card.style;
   const special = card.kind === 'signature';
@@ -117,6 +141,9 @@ export function cardStats(hero: Hero, card: BattleCard): CardInfo {
       }
     }
     stats.hint += ' · 冷却 2 轮';
+  }
+  if (card.borrowed) {
+    stats.hint += ' · ' + openings[card.borrowed].hint + '时，对位攻击 +' + cardScale(hero, 2);
   }
   if (card.kind === 'guard' && hero.gear === 'lamp') stats.guard = Math.max(0, stats.guard - 2);
   return { ...stats, attack: cardScale(hero, stats.attack), guard: blockScale(hero, stats.guard) };

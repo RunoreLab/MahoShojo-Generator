@@ -27,10 +27,10 @@ const initialSlots = (): DeckState['slots'] => ['intercept', 'dispel', 'strong',
 const lessons = PRESETS.flatMap(foe => techniques(foe).map(s => ({
   foeId: foe.id,
   card: {
-    id: 'borrow-' + foe.id + '-' + s.slot, source: foe.name, borrowed: true,
-    // A finisher's timing can be learned, not the opponent's once-per-battle power.
+    id: 'borrow-' + foe.id + '-' + s.slot, source: foe.name, borrowed: foe.style,
+    // An opening stance uses one mark and can interrupt like a strong attack.
     name: s.effect === 'finish' ? s.name + '·起势' : s.name,
-    kind: s.effect === 'finish' ? 'strike' : s.effect,
+    kind: s.effect === 'finish' ? 'strong' : s.effect,
   } satisfies BattleCard,
 })));
 const byId = new Map(lessons.map(l => [l.card.id, l]));
