@@ -1,12 +1,11 @@
 import { SafeJsonValueSchema } from '@mahoshojo/contracts/json-value';
 import { inferDataCardTemplate } from '@mahoshojo/domain/data-cards';
 import { parseDataCardByTemplate } from '@mahoshojo/domain/data-card-schemas';
-import { collectLocalLibraryArchive, localLibraryRecordBytes } from '@mahoshojo/local-library/archive-export';
+import { localLibraryRecordBytes } from '@mahoshojo/local-library/archive-export';
 import {
   applyLocalLibraryArchiveImport, inspectLocalLibraryArchive, LocalLibraryArchiveImportError,
   type LocalLibraryArchiveImportPlan, type LocalLibraryArchiveImportTarget,
 } from '@mahoshojo/local-library/archive-import';
-import { LocalLibraryArchiveTooLargeError, packLocalLibraryArchive } from '@mahoshojo/local-library/archive-pack';
 import { sha256DigestOfBytes, stripLocalCardTransportMeta } from '@mahoshojo/local-library/digest';
 import { saveImportedUnsignedCard } from '@mahoshojo/local-library/imported-unsigned-card';
 import type { LocalCardRecordV1 } from '@mahoshojo/local-library/record';
@@ -15,9 +14,11 @@ import type { LocalArchiveHost } from '@mahoshojo/ui-web/local-archive';
 
 import { MobileError } from './bridge';
 import { checkedCard } from './cards';
-import { exportFile, MAX_FILE_BYTES } from './files';
+import { MAX_FILE_BYTES } from './files';
+import { backupCards, cardPages, MAX_CARD_BYTES, type BackupProgress } from './archive-backup';
 
-export const MAX_CARD_BYTES = 1024 * 1024;
+export { MAX_CARD_BYTES, type BackupProgress };
+export const STALE_IMPORT = '本机卡库已变化，之前的导入数量不再准确。请重新选择文件预检。';
 const archiveLimits = { maxTotalBytes: MAX_FILE_BYTES, maxManifestBytes: MAX_FILE_BYTES };
 const archiveTooLarge = '归档文件与解压后的总量都不能超过 8 MiB。';
 const cardTooLarge = '单张数据卡含记录信息不能超过 1 MiB。';
@@ -25,7 +26,6 @@ const webPackageMessage = '归档包含 Web 包。手机版目前只支持数据
 
 export function describeLibraryError(error: unknown) {
   if (error instanceof MobileError) return error.message;
-  if (error instanceof LocalLibraryArchiveTooLargeError) return archiveTooLarge;
   if (error instanceof LocalLibraryArchiveImportError) {
     switch (error.code) {
       case 'archive-budget-exceeded': return archiveTooLarge;
@@ -85,12 +85,27 @@ export async function inspectJsonCard(bytes: Uint8Array): Promise<LocalCardRecor
   }
 }
 
+// 只比较本包涉及的 ID，避免另一张无关卡片的变化使预检失效。墓碑也占用 ID。
+async function ensureSameConflicts(cards: CardRepository, plan: LocalLibraryArchiveImportPlan) {
+  const incoming = new Set(plan.manifest.cards.map(entry => entry.cardId));
+  if (!incoming.size) return;
+  const expected = new Set(plan.existingCardIds.filter(id => incoming.has(id)));
+  for await (const page of cardPages(cards)) {
+    for (const { id } of page) {
+      if (incoming.has(id) && !expected.delete(id)) throw new MobileError(STALE_IMPORT);
+    }
+  }
+  if (expected.size) throw new MobileError(STALE_IMPORT);
+}
+
 export function createMobileArchiveHost(
   cards: CardRepository,
   pick: LocalArchiveHost['pickArchiveBytes'],
   setBusy: (busy: boolean) => void,
   reload: () => void,
-): LocalArchiveHost {
+  onBackup: (progress: BackupProgress | null) => void = () => {},
+): LocalArchiveHost & { cancelBackup(): void } {
+  let activeBackup: AbortController | undefined;
   const inspected = new WeakMap<LocalLibraryArchiveImportPlan, string>();
   const run = async <T>(task: () => Promise<T>): Promise<T> => {
     setBusy(true);
@@ -103,31 +118,17 @@ export function createMobileArchiveHost(
       await cards.list({ limit: 1 });
       return null;
     },
+    cancelBackup() { activeBackup?.abort(); },
     runExport: progress => run(async () => {
-      progress?.({ kind: 'indeterminate' });
-      let total = 0;
-      const collected = await collectLocalLibraryArchive({
-        async listCards(cursor) {
-          const page = await cards.list({ cursor, includeDeleted: true, limit: 20 });
-          for (const record of page.items) {
-            const length = localLibraryRecordBytes(record).byteLength;
-            if (length > MAX_CARD_BYTES) throw new MobileError(cardTooLarge);
-            total += length;
-            if (total > MAX_FILE_BYTES) throw new MobileError(archiveTooLarge);
-          }
-          return page;
-        },
-        listWebPackages: async () => ({ items: [] }),
-        readWebPackageArchive: rejectPackage,
-      });
-      const packed = await packLocalLibraryArchive(collected.manifest, collected.read, {
-        maxTotalBytes: MAX_FILE_BYTES, maxOutputBytes: MAX_FILE_BYTES,
-      });
-      const location = 'mahoshojo-cards-' + collected.manifest.exportedAt.slice(0, 10) + '.zip';
-      if (!await exportFile(location, packed.bytes, 'application/zip')) {
-        throw new MobileError('未保存归档，导出已取消或未完成。');
+      if (activeBackup) throw new MobileError('已有备份正在进行。');
+      activeBackup = new AbortController();
+      try {
+        progress?.({ kind: 'indeterminate' });
+        return await backupCards(cards, activeBackup.signal, onBackup);
+      } finally {
+        activeBackup = undefined;
+        onBackup(null);
       }
-      return { location: '系统所选位置', byteLength: packed.bytes.byteLength, entryCount: collected.manifest.cards.length };
     }),
     pickArchiveBytes: () => run(pick),
     inspectArchive: archive => run(async () => {
@@ -147,6 +148,7 @@ export function createMobileArchiveHost(
       if (archive.byteLength > MAX_FILE_BYTES || inspected.get(plan) !== await sha256DigestOfBytes(archive)) {
         throw new MobileError('文件与预检结果不符，请重新选择归档。');
       }
+      await ensureSameConflicts(cards, plan);
       try {
         const report = await applyLocalLibraryArchiveImport({ cards, packages }, archive, plan, archiveLimits);
         inspected.delete(plan);
