@@ -86,6 +86,14 @@ describe('角色历练 Hosted 默认组合与真实 SDK 出站', () => {
     expect(JSON.stringify(body)).not.toMatch(/fixture-(system|custom)-key|3cd4ecba/);
   });
 
+  it('经过 SDK、来源复核和安全处理后保留新设计，旧投影不含扩展键', async () => {
+    const draftV2 = { ...draft, curve: { start: -8, mid: -4, end: 6 }, skills: [{ ...skill, rider: 'none' }] };
+    const { service, fetcher } = setup(() => completion(draftV2));
+    const response = await service(request());
+    expect(await response.json()).toEqual({ draft, draftV2 });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it('自备通道主动设定更低上限时予以保留', async () => {
     const { service, fetcher } = setup();
     const response = await service(request({

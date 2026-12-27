@@ -1,4 +1,4 @@
-import { RPG_GENERATION_CONFIG, validateRpgDraft } from '@mahoshojo/ai-core/rpg';
+import { RPG_GENERATION_CONFIG, readHostedRpgDraft, validateRpgDraft } from '@mahoshojo/ai-core/rpg';
 import {
   RpgBlueprintRequestSchema, RpgDraftSchema, type RpgBlueprintRequest, type RpgDraft, type RpgSource,
 } from '@mahoshojo/contracts/rpg';
@@ -24,10 +24,7 @@ const hostedFamily: DesktopHostedJsonGenerationFamily<RpgBlueprintRequest, RpgIn
   cardNoun: '成长方案',
   jsonRouteId: 'generate-rpg-blueprint',
   buildHostedBody: ({ requestId, source }) => ({ requestId, source }),
-  normalizeHostedJsonCard: (data, { source }) => {
-    const draft = data && typeof data === 'object' && 'draft' in data ? data.draft : null;
-    return { cardKind: 'rpg', card: validateRpgDraft(draft, source) };
-  },
+  normalizeHostedJsonCard: (data, { source }) => ({ cardKind: 'rpg', card: readHostedRpgDraft(data, source) }),
 };
 
 export async function executeRpgGeneration(

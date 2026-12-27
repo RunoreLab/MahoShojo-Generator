@@ -13,6 +13,12 @@ const system = { profileId: '', providerTarget: { kind: 'system' } } as const;
 const signal = () => new AbortController().signal;
 
 describe('Desktop 角色历练生成', () => {
+  it('优先载入 Hosted 的阶段配点，保留旧版响应兼容', async () => {
+    const draftV2 = { ...draft, curve: { start: 2, mid: -6, end: -8 } };
+    const invoke = vi.fn(async () => ({ status: 200, body: { draft, draftV2 } }));
+    expect(await executeRpgGeneration({ ...system, invoke }, source, intent, signal())).toEqual(draftV2);
+  });
+
   it('系统模型和托管 BYOK 只发送固定业务字段，密钥由原生端注入', async () => {
     const invoke = vi.fn(async () => ({ status: 200, body: { draft } }));
     const onHostedDispatchSettled = vi.fn();

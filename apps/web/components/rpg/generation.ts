@@ -1,5 +1,5 @@
 import { AI_PROVIDER_PRESETS, SYSTEM_PROVIDER_OPTION } from '@mahoshojo/ai-core/provider-catalog';
-import { RpgEvidenceError, validateRpgDraft } from '@mahoshojo/ai-core/rpg';
+import { RpgEvidenceError, readHostedRpgDraft } from '@mahoshojo/ai-core/rpg';
 import { RpgBlueprintRequestSchema, type RpgDraft, type RpgSource } from '@mahoshojo/contracts/rpg';
 import { buildCustomProviderRequestPayload, type UserAIProviderConfig } from '@/lib/ai/custom-provider';
 import { authStorage, AuthIdentityChangedError } from '@/lib/auth';
@@ -79,7 +79,7 @@ export async function generateWebRpgDraft(
       throw new Error(resolveApiErrorMessage({ payload, fallback: '成长方案生成失败，请稍后再试。' }));
     }
     try {
-      return validateRpgDraft(payload && typeof payload === 'object' && 'draft' in payload ? payload.draft : null, input.source);
+      return readHostedRpgDraft(payload, input.source);
     } catch (error) {
       if (error instanceof RpgEvidenceError) throw error;
       throw new Error('成长方案格式不符合规则，未写入本地存档。');

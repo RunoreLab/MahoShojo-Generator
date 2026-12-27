@@ -45,6 +45,12 @@ describe('角色历练 Hosted 请求边界', () => {
     expect(calls).toEqual(['resolve', 'reserve', 'safety', 'generate']);
   });
 
+  it('为严格校验原 draft 的旧客户端投影，附带经过审核的新设计', async () => {
+    const draftV2 = { ...draft, curve: { start: -8, mid: 0, end: 8 } };
+    const { service } = setup({ generate: async () => completeStep(draftV2) });
+    expect(await (await service(request())).json()).toEqual({ draft, draftV2 });
+  });
+
   it('限制声明和实际字节大小，拒绝非法 JSON、缺失 UUID、越权字段和任意端点', async () => {
     const { calls, service } = setup();
     for (const [req, status] of [

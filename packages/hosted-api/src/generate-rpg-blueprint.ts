@@ -1,4 +1,4 @@
-import { RpgBlueprintRequestSchema, type RpgDraft } from '@mahoshojo/contracts/rpg';
+import { RpgBlueprintRequestSchema, rpgBlueprintResponse, type RpgDraft } from '@mahoshojo/contracts/rpg';
 import { z } from 'zod/v3';
 import {
   CustomProviderRequestSchema,
@@ -87,7 +87,7 @@ export const createGenerateRpgBlueprintService = <Provider>(
     request.signal.throwIfAborted();
     if (safety) return safety;
     const draft = await dependencies.generate(request, input.value, provider.value);
-    return draft.completed ? jsonResponse({ draft: draft.value }, 200) : draft.response;
+    return draft.completed ? jsonResponse(rpgBlueprintResponse(draft.value), 200) : draft.response;
   };
 
   return async (request) => {

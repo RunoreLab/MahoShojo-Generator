@@ -45,6 +45,15 @@ describe('角色历练的 Web 模型调用', () => {
     expect(RpgBlueprintRequestSchema.parse(JSON.parse(String(init!.body))).source).toEqual(source);
     expect(cooldown).toHaveBeenCalledOnce();
   });
+  it('优先载入新版成长设计，异常时不自动换用旧版', async () => {
+    const draftV2 = { ...draft, curve: { start: -7, mid: 0, end: 9 } };
+    fetcher.mockResolvedValueOnce(Response.json({ draft, draftV2 }));
+    expect(await generate()).toEqual(draftV2);
+    fetcher.mockResolvedValueOnce(Response.json({ draft, draftV2: { ...draftV2, curve: {} } }));
+    await expect(generate()).rejects.toThrow('格式');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it('自备密钥仅在用户选择的预设通道发送，配置缺损不回退到站方模型', async () => {
     fetcher.mockResolvedValueOnce(Response.json({ draft }));
     const first = generate(custom);

@@ -6,6 +6,7 @@ import {
   RpgEvidenceError,
   buildRpgPrompt,
   parseRpgDraft,
+  readHostedRpgDraft,
   validateRpgDraft,
 } from '../src/rpg';
 import { StructuredJsonParseError } from '../src/structured-json';
@@ -43,6 +44,18 @@ describe('角色历练 AI 转换', () => {
       promptBuilder: buildRpgPrompt, schema: RpgDraftSchema, systemPrompt: RPG_SYSTEM_PROMPT,
       promptMessageMode: 'system-user', structuredOutput: 'text-json',
     });
+  });
+
+  it('按卡面设计三个阶段和副效果，直连与托管共用严格校验，坏结果不降级', () => {
+    const enhanced = { ...draft, curve: { start: -9, mid: 2, end: 8 }, skills: [{ ...skill, rider: 'none' }] };
+    const prompt = buildRpgPrompt(source);
+    for (const key of ['curve', 'start', 'mid', 'end', 'rider', 'none', 'ward', 'mend']) expect(prompt).toContain(key);
+    expect(parseRpgDraft(JSON.stringify(enhanced), source)).toEqual(enhanced);
+    expect(readHostedRpgDraft({ draft, draftV2: enhanced }, source)).toEqual(enhanced);
+    expect(readHostedRpgDraft({ draft }, source)).toEqual(draft);
+    expect(() => readHostedRpgDraft({ draft, draftV2: null }, source)).toThrow();
+    expect(() => readHostedRpgDraft({ draft, draftV2: { ...enhanced, attack: 100 } }, source)).toThrow();
+    expect(() => readHostedRpgDraft({ draft, draftV2: { ...enhanced, skills: [{ ...skill, source: '虚构' }] } }, source)).toThrow(RpgEvidenceError);
   });
 
   it('可修复代码围栏，允许没有战斗技能的卡', () => {
