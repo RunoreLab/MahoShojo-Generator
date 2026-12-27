@@ -27,7 +27,7 @@ describe('真机回环验证服务', () => {
       { headers: { ...headers, Authorization: 'Bearer invalid-credential' }, body },
       { headers: { ...headers, Origin: 'https://example.invalid' }, body },
       { headers, body: 'not-json' },
-      { headers, body: 'a'.repeat(1025) },
+      { headers, body: 'a'.repeat(8193) },
     ]) expect((await fetch(url, { method: 'POST', ...request })).status).toBe(400);
     expect(logs).toEqual(Array(5).fill('拒绝不符合夹具的请求'));
   });
