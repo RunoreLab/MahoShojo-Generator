@@ -16,10 +16,11 @@ export function HandCard({ hero, card, index, selected, assigned, kept, deckLabe
   deckLabel?: string; onClick: () => void; onKeyDown?: KeyboardEventHandler<HTMLButtonElement>;
 }) {
   const stats = cardStats(hero, card);
-  const tag = deckLabel ?? (assigned ? assigned.target === 2 ? '直击' : '对位 ' + (assigned.target + 1) : kept ? '已留牌' : selected ? '已选中' : '');
+  const tag = deckLabel ?? (assigned ? assigned.target === 2 ? '直击' : '对位 ' + (assigned.target + 1)
+    : kept ? '已留牌' : selected ? '已选中' : card.held ? '上轮留牌' : '');
   const ability = stats.counter ? '对' + ATTACKS[stats.counter] + ' +2' : '';
   const label = [(deckLabel ? '牌组 ' : '手牌 ') + (index + 1) + ' · ' + card.name, selected && '已选中', tag !== '已选中' && tag, '攻击 ' + stats.attack, '防护 ' + stats.guard, '交锋 ' + stats.clash,
-    ability, costLabel(stats), stats.hint].filter(Boolean).join('，');
+    card.held && tag !== '上轮留牌' && '上轮留牌', ability, costLabel(stats), stats.hint].filter(Boolean).join('，');
   return <Button aria-label={label} aria-pressed={deckLabel ? undefined : selected} aria-haspopup={deckLabel ? 'dialog' : undefined} onClick={onClick} onKeyDown={onKeyDown}
     className={'flex h-full min-w-0 scroll-mt-20 scroll-mb-20 [overflow-wrap:anywhere] flex-col items-stretch justify-start gap-0 overflow-hidden whitespace-normal rounded-xl border bg-(--app-surface-strong) p-0 text-left text-(--app-text) shadow-(--app-shadow-sm) hover:border-(--app-accent-strong) hover:bg-(--app-surface) focus-visible:ring-(--app-accent-strong) forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-solid ' +
       (selected ? 'border-(--app-accent-strong) ring-2 ring-(--app-accent-strong) forced-colors:outline-2' :

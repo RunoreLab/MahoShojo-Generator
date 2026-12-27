@@ -5,7 +5,7 @@ import {
   type Blueprint, type CardPlan, type CardPlay, type Encounter, type Hero,
 } from '../src/rpg';
 
-type Strategy = 'attack' | 'match' | 'tactic';
+type Strategy = 'attack' | 'match' | 'tactic' | 'noKeep';
 
 // A greedy player can only see today's cards and the one public forecast.
 // No access to the deck order, the opponent RNG, or the next hand.
@@ -45,7 +45,7 @@ function choose(hero: Hero, strategy: Strategy): CardPlan {
       const needs = c.mode === 'trial' && c.triggerCount + Number(signature) < trialGoal(c.level);
       let score = damage - restored;
       if (strategy === 'match') score += attack * (preview.lanes.filter(l => l.success).length + Number(signature)) - received * 0.4;
-      if (strategy === 'tactic') {
+      if (strategy === 'tactic' || strategy === 'noKeep') {
         score += (healed - received) * 0.95;
         if (signature) score += attack * (c.mode === 'trial' ? 3 : 0.15);
         if (needs && hero.card.style === 'weave' && !c.guarded &&
@@ -122,6 +122,10 @@ describe('牌组实战对照 · 不消耗金币和道具', () => {
     const normal = run(0, 'match');
     const tactic = run(0, 'tactic');
     const hard = run(2, 'tactic');
+    if (full) {
+      expect(tactic.rate).toBeGreaterThan(run(0, 'noKeep').rate);
+      expect(hard.rate).toBeGreaterThan(run(2, 'noKeep').rate);
+    }
     expect(normal.rate).toBeGreaterThan(rush.rate + 0.15);
     expect(tactic.rate).toBeGreaterThan(0.6);
     expect(tactic.rate).toBeLessThan(1);

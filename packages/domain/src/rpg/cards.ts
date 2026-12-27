@@ -10,7 +10,7 @@ export type CardKind = RpgTechnique['effect'] | 'basic' | 'strong' | 'intercept'
   | 'signature' | 'dawn' | 'web';
 export type BattleCard = {
   id: string; name: string; kind: CardKind; skill?: RpgTechnique;
-  slot?: number; borrowed?: RpgStyle; source?: string;
+  slot?: number; borrowed?: RpgStyle; source?: string; held?: boolean;
 };
 export type CardPlay = {
   index: number; target: number; as?: 'basic' | 'strong' | 'guard' | 'signature' | 'dawn' | 'web';
@@ -99,7 +99,7 @@ function blockScale(hero: Hero, n: number) {
 }
 
 export function cardBonuses(hero: Hero) {
-  return { attack: cardScale(hero, 3), guard: blockScale(hero, 5), direct: cardScale(hero, 7) };
+  return { attack: cardScale(hero, 3), guard: blockScale(hero, 5), heldGuard: blockScale(hero, 2), direct: cardScale(hero, 7) };
 }
 
 // A borrowed move earns a small bonus for reading its teacher's preferred opening.

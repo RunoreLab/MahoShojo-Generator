@@ -24,7 +24,7 @@ export function deal(piles: CardPiles, keep?: number): CardPiles {
     }
     hand.push(draw.pop()!);
   }
-  return { seed, hand, draw, discard };
+  return { seed, hand, draw, discard, ...(keep === undefined ? {} : { held: true }) };
 }
 
 export function startDuel(hero: Hero, target: Encounter): Hero {
@@ -73,7 +73,7 @@ export function cardTable(hero: Hero) {
   const c = hero.combat;
   if (!c?.cards) throw new Error('当前没有手牌战斗。');
   const deck = deckFor(hero);
-  const { hand, draw, discard } = c.cards;
+  const { hand, draw, discard, held } = c.cards;
   const lead = mainCard(intentFor(hero));
   const side = flank(c);
   if (c.mode === 'tutorial' && c.round === 1) {
@@ -104,7 +104,8 @@ export function cardTable(hero: Hero) {
   const items = (Object.keys(ITEMS) as Item[]).filter(id => !c.usedItem && hero.bag[id] > 0)
     .map(id => ({ id, ...ITEMS[id] }));
   return {
-    hand: hand.map(i => deck[i]), draw: draw.length, discard: discard.length, conversions, items,
+    hand: hand.map((i, index) => held && index === 0 ? { ...deck[i], held: true } : deck[i]),
+    draw: draw.length, discard: discard.length, conversions, items,
     enemies: [lead, side], next: scripted ? mainCard(foreseen) : flank(future),
   };
 }

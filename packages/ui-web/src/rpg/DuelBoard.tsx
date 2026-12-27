@@ -156,6 +156,7 @@ export function DuelReference({ hero }: { hero: Hero }) {
         <li>点选手牌可临时转成普通攻击、防御或符合条件的技能。{STYLES[hero.card.style].skill}是你的招牌技。{STYLES[hero.card.style].hint}</li>
         <li>能量、印记在每轮结算后各回 1 点，上限 3 点。本轮要用的资源需提前攒够。招牌技和破晓只能对位。</li>
         <li>可以留一张未打出的牌。其余手牌进弃牌堆，下一轮补至四张。牌堆抽空时重新洗入弃牌。</li>
+        <li>上轮留牌按原招对位它针对的类型时，防护额外 +{bonus.heldGuard}。转化或直击时没有这项加成。</li>
         <li>道具每场限用一件，独占一轮。第 {ROUND_LIMIT} 回合仍未取胜则挑战失败。战后生命自动恢复。</li>
       </ul>
     </details>

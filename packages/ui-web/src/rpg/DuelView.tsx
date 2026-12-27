@@ -86,7 +86,9 @@ function Selection({ hero, table, pick, plan, choose, cancel, update }: {
       <span>攻 {stats.attack} · 防 {stats.guard} · 交锋 {stats.clash}{stats.counter && '，对' + ATTACKS[stats.counter] + ' +2'}</span>
       <span>{costLabel(stats)}</span>
     </div>
-    <p className={prose}>{stats.hint} {card.borrowed && card.source && '借招 · ' + card.source}</p>
+    <p className={prose}>{stats.hint} {card.borrowed && card.source && '借招 · ' + card.source}
+      {card.held && stats.counter && ' · 上轮留牌，对位' + ATTACKS[stats.counter] + '时防护 +' + cardBonuses(hero).heldGuard}
+    </p>
     <div className="flex flex-wrap gap-2">
       {pick.as && <Action icon={Undo2} size="sm" onClick={() => choose({ index })}>还原手牌</Action>}
       {table.conversions.map(c => {
@@ -99,7 +101,7 @@ function Selection({ hero, table, pick, plan, choose, cancel, update }: {
       {assigned ? <Action icon={X} size="sm" onClick={() => update({ ...plan, plays: plan.plays.filter(p => p.index !== index) })}>撤下此牌</Action> :
         <Action icon={Bookmark} size="sm" selected={plan.keep === index} disabled={hero.combat!.round === ROUND_LIMIT}
           onClick={() => update(plan.keep === index ? { plays: plan.plays } : { ...plan, keep: index })}>
-          {plan.keep === index ? '取消留牌' : plan.keep !== undefined ? '改留这张' : '留到下回合'}
+          {plan.keep === index ? '取消留牌' : pick.as ? '保留原牌' : plan.keep !== undefined ? '改留这张' : '留到下回合'}
         </Action>}
       <Action icon={X} size="sm" onClick={cancel}>取消选择</Action>
     </div>
@@ -128,11 +130,12 @@ function instruction(hero: Hero, table: Table) {
 function Round({ hero, act }: DuelProps) {
   const c = hero.combat!;
   const table = cardTable(hero);
-  const { direct } = cardBonuses(hero);
+  const { direct, heldGuard } = cardBonuses(hero);
   const [plan, setPlan] = useState<CardPlan>({ plays: [] });
   const [pick, choose] = useState<Picked>();
   const [target, aim] = useState<number>();
   const { plays, keep } = plan;
+  const counter = keep === undefined ? undefined : cardStats(hero, table.hand[keep]).counter;
   const hand = useRef<HTMLDivElement>(null);
   const targets = useRef<HTMLDivElement>(null);
   const forecast = previewPlan(hero, plan);
@@ -217,6 +220,7 @@ function Round({ hero, act }: DuelProps) {
           {plays.length > 0 && !invalid && <Outcome hero={hero} forecast={forecast} />}
           {keep !== undefined && <p className={'flex items-center gap-1 text-sm ' + accent}>
             <Bookmark aria-hidden="true" className="size-4 shrink-0" />已留第 {keep + 1} 张 · {table.hand[keep].name}
+            {counter && '，下轮用原牌对位' + ATTACKS[counter] + '时防护 +' + heldGuard}
           </p>}
           {invalid && <Warning text={invalid} />}
         </div>

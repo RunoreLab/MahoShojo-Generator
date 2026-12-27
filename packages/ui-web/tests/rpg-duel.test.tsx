@@ -102,6 +102,21 @@ describe('手牌交锋', () => {
     expect(commit).toHaveBeenCalledWith({ plays: [{ index: 0, target: 0 }, { index: 3, target: 2 }], keep: 1 });
   });
 
+  it('提前预告留牌的克制加防，续战时标明原牌及实际对位奖励', () => {
+    const hero = initial();
+    mount(hero);
+    click('手牌 3', '留到下回合');
+    expect(host.textContent).toContain('下轮用原牌对位魔法时防护 +2');
+    mount(playCards(hero, { ...firstPlay, keep: 2 }));
+    expect(button('手牌 1').getAttribute('aria-label')).toContain('上轮留牌');
+    click('手牌 1');
+    expect(host.textContent).toContain('上轮留牌，对位魔法时防护 +2');
+    click('对位 1');
+    expect(host.textContent).toContain('折光留牌防护 +2');
+    click('手牌 1', '转为返照', '对位 1');
+    expect(host.textContent).not.toContain('折光留牌防护');
+  });
+
   it('不满足条件的招牌技可查看原因，条件满足后转化随所选手牌结算', () => {
     const hero = initial();
     mount(hero);

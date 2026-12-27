@@ -75,12 +75,35 @@ describe('手牌战斗与快照', () => {
     expect(a.combat!.cards!.hand).not.toEqual(b.combat!.cards!.hand);
   });
 
+  it('上轮留牌按原招克制敌人时额外加防，直击、转化或不克制时没有加成', () => {
+    const hero = load(playCards(tutorial(), { ...pair(), keep: 2 }));
+    const cards = hero.combat!.cards!;
+    const plain = load(patch(hero, { cards: { ...cards, held: undefined } }));
+    expect(cardTable(hero).hand.filter(card => card.held).map(card => card.name)).toEqual(['折光']);
+    expect(cardTable(hero).enemies[0].kind).toBe('magic');
+    const plan = pair(undefined, 'guard');
+    const prepared = previewPlan(hero, plan);
+    expect(prepared.reason).toBeUndefined();
+    expect(prepared.notes).toContain('折光留牌防护 +2');
+    expect(prepared.received).toBe(previewPlan(plain, plan).received - 2);
+    const after = load(playCards(hero, plan));
+    expect(after.combat!.hp).toBe(hero.combat!.hp - prepared.received);
+    expect(cardTable(after).hand.some(card => card.held)).toBe(false);
+    for (const other of [pair('signature'), { plays: [{ index: 0, target: 2 }, { index: 1, target: 1 }] }]) {
+      expect(previewPlan(hero, other)).toEqual(previewPlan(plain, other));
+    }
+    const third = load(playCards(hero, { plays: [{ index: 1, target: 0 }, { index: 2, target: 1 }], keep: 0 }));
+    expect(cardTable(third).enemies[1].kind).toBe('guarding');
+    const offType = { plays: [{ index: 0, target: 1 }, { index: 1, target: 0 }] };
+    expect(previewPlan(third, offType).notes.join('')).not.toContain('留牌防护');
+  });
+
   it('保存时拒绝错位、缺失、重复的实体牌与损坏的随机状态', () => {
     const h = tutorial();
     const cards = h.combat!.cards!;
     for (const bad of [
       { hand: [0, 0, 1, 2] }, { hand: [0, 2, 4, 12] }, { seed: -1 }, { draw: cards.draw.slice(1) },
-      { discard: [0] }, { hand: [1, 2] }, { hand: [cards.draw[0], ...cards.hand.slice(1)] },
+      { held: true as const }, { discard: [0] }, { hand: [1, 2] }, { hand: [cards.draw[0], ...cards.hand.slice(1)] },
     ]) expect(() => load(patch(h, { cards: { ...cards, ...bad } }))).toThrow();
     expect(actionsFor(h)).toEqual([]);
     expect(() => playTurn(h, 'basic')).toThrow('手牌');

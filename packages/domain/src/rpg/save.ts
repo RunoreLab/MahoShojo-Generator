@@ -53,7 +53,7 @@ function validHero(slot: Hero) {
   if (!c) return true;
   if (c.cards) {
     const positions = [...c.cards.hand, ...c.cards.draw, ...c.cards.discard];
-    if (positions.length !== 12 || !unique(positions)) return false;
+    if (positions.length !== 12 || !unique(positions) || (c.cards.held && c.round === 1)) return false;
   }
   return validEncounter(c.mode, c.foe.id, c.level) && (c.mode === 'trial' || validBlueprint(c.foe))
     && c.hp <= heroStats(slot).hp && c.enemyHp <= enemyStats(c).hp && c.triggerCount < c.round

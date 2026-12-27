@@ -158,7 +158,8 @@ function resolve(hero: Hero, plan: CardPlan, table: Table) {
     if (play) {
       const { stats, card } = play;
       effects(card);
-      lane.clash = stats.clash + (stats.counter === enemy.kind ? 2 : 0);
+      const counters = stats.counter === enemy.kind;
+      lane.clash = stats.clash + (counters ? 2 : 0);
       lane.success = lane.clash >= enemy.clash;
       const pierce = card.kind === 'pierce' || card.kind === 'dawn' || card.kind === 'web'
         || card.kind === 'signature' && style === 'edge' || enemy.special === 'erase' && disrupted;
@@ -172,7 +173,9 @@ function resolve(hero: Hero, plan: CardPlan, table: Table) {
       const power = stats.attack + (lane.success ? bonuses.attack : 0) + reflected + learned;
       const guard = enemy.kind === 'guarding' && !pierce ? 0.4 : 1;
       lane.damage = hit(power * guard * (1 - (enemy.resist ?? 0)) * bonus);
-      const block = stats.guard + (lane.success ? bonuses.guard : 0);
+      const prepared = card.held && counters ? bonuses.heldGuard : 0;
+      if (prepared) notes.push(card.name + '留牌防护 +' + prepared);
+      const block = stats.guard + (lane.success ? bonuses.guard : 0) + prepared;
       incoming = Math.max(0, incoming - Math.round(block * (enemy.skill?.effect === 'pierce' ? 0.5 : 1)));
       if (card.skill?.rider === 'ward') incoming = Math.round(incoming * 0.82);
     }

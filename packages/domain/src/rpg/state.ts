@@ -27,6 +27,7 @@ const logs = z.array(z.string().max(480)).max(22);
 
 const cardIndex = int(11);
 const piles = z.object({
+  held: z.literal(true).optional(), // Only the first card can come from the previous hand.
   seed, hand: z.array(cardIndex).length(4), draw: z.array(cardIndex).max(8), discard: z.array(cardIndex).max(8),
 }).strict();
 export type CardPiles = z.infer<typeof piles>;
