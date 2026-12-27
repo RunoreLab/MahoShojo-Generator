@@ -1,18 +1,30 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Library } from 'lucide-react';
-import { Button } from '@mahoshojo/ui-web/card-library';
-import type { RpgProvider, RpgSourcePanelProps } from '@mahoshojo/ui-web/rpg/ports';
+import { mapPublicDataCardRowToSourceData } from '@mahoshojo/ui-web/card-library';
+import type { RpgLibraryProps, RpgProvider, RpgSourcePanelProps } from '@mahoshojo/ui-web/rpg/ports';
 import AiProviderSelector, { type UserAIProviderConfig } from '@/components/AiProviderSelector';
 import BattleDataModal from '@/components/BattleDataModal';
 import { ARENA_PROVIDER_COOLDOWN_BASE_KEY, resolveArenaProviderCooldownConfig } from '@/components/arena/utils/providerCooldown';
 import { useProviderModeCooldown } from '@/lib/cooldown';
 import { describeRpgProvider, generateWebRpgDraft } from './generation';
 
-export function RpgSourcePanel({ onSelectCard, onProvider, busy }: RpgSourcePanelProps) {
-  const [open, setOpen] = useState(false);
-  const [settingsOpened, setSettingsOpened] = useState(false);
+async function readRandomCharacter(signal: AbortSignal) {
+  const response = await fetch('/api/random-public-card?type=character', { signal });
+  if (!response.ok) throw new Error(response.status === 404 ? '暂时没有可匹配的公开角色。' : '无法获取随机公开角色，请重试。');
+  const result = await response.json() as { success?: boolean; card?: Record<string, unknown> };
+  signal.throwIfAborted();
+  const card = result?.card;
+  if (result?.success !== true || card?.type !== 'character' || (card.is_public !== true && card.is_public !== 1)
+    || card.review_status !== 'approved' || card.deleted_at != null) throw new Error('未能读取公开角色，请重新匹配。');
+  return mapPublicDataCardRowToSourceData(card);
+}
+
+export function RpgLibrary({ modal, children }: RpgLibraryProps) {
+  return <>{children(readRandomCharacter)}<BattleDataModal {...modal} /></>;
+}
+
+export function RpgSourcePanel({ onProvider, showAvailability }: RpgSourcePanelProps) {
   const [config, setConfig] = useState<UserAIProviderConfig | null>(null);
   const pending = useRef(false);
   const { isCooldown, remainingTime, startCooldown } = useProviderModeCooldown({
@@ -43,23 +55,5 @@ export function RpgSourcePanel({ onSelectCard, onProvider, busy }: RpgSourcePane
     return () => onProvider(null);
   }, [onProvider, provider]);
 
-  return <>
-    <fieldset className="min-w-0 space-y-3" disabled={busy}>
-      <Button onClick={() => setOpen(true)} variant="neutral">
-        <Library size={16} aria-hidden />从角色卡库选择
-      </Button>
-      <details className="text-sm" onToggle={event => { if (event.currentTarget.open) setSettingsOpened(true); }}>
-        <summary className="cursor-pointer font-medium text-(--app-accent-strong)">模型与凭据</summary>
-        <AiProviderSelector onConfigChange={setConfig} showAvailability={settingsOpened} label="成长方案生成模型" />
-      </details>
-    </fieldset>
-    <BattleDataModal isOpen={open && !busy} onClose={() => setOpen(false)}
-      initialTab="local" selectedType="character" allowedTypes={['character']} allowDeckImport={false}
-      selectionMode="single" titleOverride="选择历练角色卡"
-      onSelectCard={(_, context) => {
-        if (busy || pending.current || context.signal?.aborted) return false;
-        if (!context.rawSourceData) throw new Error('卡库未能读取角色原文，请重新选择或导入 JSON。');
-        onSelectCard(context.rawSourceData);
-      }} />
-  </>;
+  return <AiProviderSelector onConfigChange={setConfig} showAvailability={showAvailability} label="成长方案生成模型" />;
 }

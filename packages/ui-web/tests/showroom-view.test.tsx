@@ -50,6 +50,24 @@ it('renders every registered section, the real result card, and a working modal 
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 });
 
+it('历练样板用生产导入页预览自定义卡，并从本地模板开始战斗', async () => {
+  act(() => root.render(<ShowroomView />));
+  const rpg = container.querySelector('[aria-label="角色历练战斗样板"]')!;
+  const click = async (label: string) => {
+    await act(async () => [...rpg.querySelectorAll('button')].find(node => node.textContent === label)!.click());
+  };
+  await click('体验历练导入');
+  expect(rpg.textContent).toContain('本地导入（上传 / 粘贴）');
+  await click('随机匹配角色');
+  expect(rpg.querySelector<HTMLInputElement>('[aria-label="角色名"]')?.value).toBe('行灯');
+  expect(rpg.textContent).toContain('光亮会引来飞蛾。');
+  expect([...rpg.querySelectorAll('button')].find(node => node.textContent === '发送摘录并生成一次')?.disabled).toBe(true);
+  await click('本地模板');
+  await click('使用方案并开始初战');
+  expect(rpg.textContent).toContain('敌方意图');
+  expect(rpg.textContent).toContain('行灯');
+});
+
 it('模型选择器样板在模拟生成更新时保留长菜单与活动项', () => {
   vi.useFakeTimers();
   try {

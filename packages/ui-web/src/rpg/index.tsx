@@ -14,7 +14,7 @@ import { Workshop } from './Workshop';
 import { Action, Feedback, accent, muted, panel, prose } from './bits';
 import { createHeroId } from './heroId';
 import { NewHero } from './picker';
-import type { RpgSourcePanelProps } from './ports';
+import type { RpgLibraryProps, RpgSourcePanelProps } from './ports';
 import { useSession, type Protection } from './useSession';
 
 export { createRpgProtection, isRpgBusy, needsRpgGuard, type RpgProtection } from './useSession';
@@ -24,6 +24,7 @@ type Page = 'play' | 'saves' | 'new' | 'custom-hero' | 'custom-enemy';
 export interface RpgPageProps {
   storage: RpgStorage;
   SourcePanel: ComponentType<RpgSourcePanelProps>;
+  Library: ComponentType<RpgLibraryProps>;
   protection: Protection;
   download: DownloadSave;
 }
@@ -38,7 +39,7 @@ function replay(hero: Hero, library: Blueprint[]): Encounter | undefined {
   if (card) return { mode: 'duel', card, offset: r.level - r.previousLevel };
 }
 
-export function RpgPage({ storage, protection, SourcePanel, download }: RpgPageProps) {
+export function RpgPage({ storage, protection, SourcePanel, Library, download }: RpgPageProps) {
   const { data, apply, saving, failed, error, raw, reload, retry, setError } = useSession(storage, protection);
   const [page, setPage] = useState<Page>('play');
   const [tab, setTab] = useState<Tab>('challenge');
@@ -128,7 +129,7 @@ export function RpgPage({ storage, protection, SourcePanel, download }: RpgPageP
         {current === 'new' && <NewHero library={data.library} onChoose={create} onCustom={() => go('custom-hero')} />}
         {current === 'saves' && <Archive world={data} apply={apply} download={download}
           create={() => go('new')} exit={() => go('play')} />}
-        {custom && <Workshop SourcePanel={SourcePanel} protection={protection} library={data.library}
+        {custom && <Workshop Library={Library} SourcePanel={SourcePanel} protection={protection} library={data.library}
           target={page === 'custom-hero' ? 'hero' : 'enemy'} apply={apply} notifyBusy={setGenerating}
           exit={() => go(page === 'custom-hero' ? 'new' : 'play')} onChoose={page === 'custom-hero' ? create : selectOpponent} />}
         {current === 'play' && hero && (hero.combat ?

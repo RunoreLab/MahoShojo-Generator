@@ -1,20 +1,60 @@
-import { useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BookOpen, FilePlus2, RotateCcw } from 'lucide-react';
 import { activeHero, emptyWorld, enlist, getPreset, playTurn, startBattle } from '@mahoshojo/domain/rpg';
+import { BaseModal } from '../modal';
 import { BattleView, BattleSummary } from './BattleView';
-import { Action } from './bits';
+import { Workshop } from './Workshop';
+import { Action, muted } from './bits';
+import type { RpgLibraryProps, RpgSourcePanelProps } from './ports';
+import { createRpgProtection } from './useSession';
 
-function firstRound() {
-  const slot = activeHero(enlist(emptyWorld(), getPreset('M03'), 'showroom', 2026))!;
+function firstRound(card = getPreset('M03')) {
+  const slot = activeHero(enlist(emptyWorld(), card, 'showroom', 2026))!;
   return playTurn(startBattle(slot, { mode: 'tutorial' }), 'basic');
+}
+
+const sample = {
+  name: '行灯', templateId: '通用角色',
+  userAnswers: { 角色介绍: '长街上的守夜人。', 能力体系: { 技能: '点燃灯芯照亮长街。', 代价: '光亮会引来飞蛾。' } },
+};
+
+function SampleLibrary({ modal, children }: RpgLibraryProps) {
+  return <>
+    {children(async () => sample)}
+    <BaseModal isOpen={modal.isOpen} onClose={modal.onClose} title="样板卡库">
+      <Action icon={BookOpen} onClick={() => {
+        modal.onSelectCard?.(sample, { selectionId: 'local:sample', storageLocation: 'local', rawSourceData: sample });
+        modal.onClose();
+      }}>载入行灯</Action>
+    </BaseModal>
+  </>;
+}
+
+function SampleModel({ onProvider }: RpgSourcePanelProps) {
+  useEffect(() => {
+    onProvider({ hosted: true, label: '样板通道', unavailable: '样板间不联网，请选本地模板。',
+      async generate() { throw new Error('样板间不联网。'); } });
+    return () => onProvider(null);
+  }, [onProvider]);
+  return <p className={muted}>样板间不读取凭据，也不会调用模型。</p>;
 }
 
 /** A live, deterministic demonstration without storage or a provider. */
 export function RpgSample() {
   const [hero, setHero] = useState(firstRound);
+  const [importing, setImporting] = useState(false);
+  const protection = useRef(createRpgProtection());
   return <section aria-label="角色历练战斗样板" className="space-y-3">
-    <Action icon={RotateCcw} onClick={() => setHero(firstRound())}>重置历练样板</Action>
-    {hero.combat ? <BattleView hero={hero} act={(id) => setHero(playTurn(hero, id))} />
-      : <BattleSummary hero={hero} finish={() => setHero(firstRound())} />}
+    {importing ? <Workshop Library={SampleLibrary} SourcePanel={SampleModel} protection={protection} target="hero" library={[]}
+      exit={() => setImporting(false)} apply={() => {}} notifyBusy={() => {}}
+      onChoose={card => { setHero(firstRound(card)); setImporting(false); }} />
+      : <>
+        <div className="flex flex-wrap gap-2">
+          <Action icon={RotateCcw} onClick={() => setHero(firstRound())}>重置历练样板</Action>
+          <Action icon={FilePlus2} onClick={() => setImporting(true)}>体验历练导入</Action>
+        </div>
+        {hero.combat ? <BattleView hero={hero} act={(id) => setHero(playTurn(hero, id))} />
+          : <BattleSummary hero={hero} finish={() => setHero(firstRound())} />}
+      </>}
   </section>;
 }

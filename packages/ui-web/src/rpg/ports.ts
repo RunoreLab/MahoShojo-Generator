@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+import type { CardLibraryModalProps } from '../card-library/CardLibraryModal';
 import type { RpgDraft, RpgSource } from '@mahoshojo/contracts/rpg';
 
 export interface RpgProvider {
@@ -8,7 +10,13 @@ export interface RpgProvider {
 }
 
 export interface RpgSourcePanelProps {
-  onSelectCard: (data: unknown) => void;
+  showAvailability: boolean;
   onProvider: (provider: RpgProvider | null) => void;
-  busy: boolean;
+}
+
+export type RandomCharacterReader = (signal: AbortSignal) => Promise<unknown>;
+
+export interface RpgLibraryProps {
+  modal: Omit<CardLibraryModalProps, 'host'>;
+  children: (readRandom: RandomCharacterReader) => ReactNode;
 }

@@ -1,30 +1,28 @@
-import { Component, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, BookOpen, Feather, FileJson, PenLine, Sparkles, Square, WandSparkles } from 'lucide-react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { ArrowLeft, ArrowRight, BookOpen, Feather, Sparkles, Square, WandSparkles } from 'lucide-react';
 import { RpgSourceSchema, type RpgGrowth, type RpgStyle } from '@mahoshojo/contracts/rpg';
 import {
   generatedCard, GROWTH, manualCard, MAX_CARDS, remember, reviewCard, sourceId, STYLES, STYLE_IDS, type Blueprint,
 } from '@mahoshojo/domain/rpg';
-import type { RpgProvider, RpgSourcePanelProps } from './ports';
-import { Action, Feedback, Title, field, inset, muted, panel, prose, summary } from './bits';
+import { CollapsibleSection } from '../creator/CollapsibleSection';
+import type { RpgLibraryProps, RpgProvider, RpgSourcePanelProps } from './ports';
+import { ImportPanels, OptionalSource, useCardRead } from './ImportPanels';
+import { ExtraFields } from './ExtraFields';
+import { Action, Feedback, Title, field, inset, muted, prose } from './bits';
 import { Portrait } from './picker';
 import { errorMessage, type Apply, type Protection } from './useSession';
 
-class OptionalSource extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  render() {
-    if (this.state.failed) return <Feedback error>卡库或模型设置暂时无法加载。仍可从文件或手写资料创建本地模板。</Feedback>;
-    return <Suspense fallback={<p className={muted}>正在加载卡库和模型设置…</p>}>{this.props.children}</Suspense>;
-  }
-}
-
-export function Workshop({ SourcePanel, protection, target, library, apply, exit, onChoose, notifyBusy }: {
-  SourcePanel: ComponentType<RpgSourcePanelProps>; protection: Protection; library: Blueprint[]; target: 'hero' | 'enemy';
+export function Workshop({ Library, SourcePanel, protection, target, library, apply, exit, onChoose, notifyBusy }: {
+  Library: ComponentType<RpgLibraryProps>; SourcePanel: ComponentType<RpgSourcePanelProps>; protection: Protection; library: Blueprint[]; target: 'hero' | 'enemy';
   apply: Apply; exit: () => void; onChoose: (card: Blueprint) => void; notifyBusy: (busy: boolean) => void;
 }) {
   const [name, setName] = useState('');
   const [text, setText] = useState('');
-  const [json, setJson] = useState('');
+  const [customFields, setCustomFields] = useState<string[]>([]);
+  const [pasteDirty, setPasteDirty] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(true);
+  const [settingsOpened, setSettingsOpened] = useState(false);
+  const incoming = useCardRead();
   const [style, setStyle] = useState<RpgStyle>('weave');
   const [growth, setGrowth] = useState<RpgGrowth>('balanced');
   const [provider, setProvider] = useState<RpgProvider | null>(null);
@@ -33,23 +31,21 @@ export function Workshop({ SourcePanel, protection, target, library, apply, exit
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const active = useRef<AbortController | null>(null);
-  const fileToken = useRef(0);
+  const review = useRef<HTMLDivElement>(null);
   const source = RpgSourceSchema.safeParse({ name, text });
   const key = source.success ? sourceId(source.data) : undefined;
   const existing = key ? library.find((card) => card.id === key) : undefined;
   const template = name.trim() ? manualCard({ name, text: text.trim() || name }, style, growth) : undefined;
   const chosen = method === 'manual' ? template : existing;
   const full = library.length >= MAX_CARDS && !library.some((card) => card.id === chosen?.id);
-  const dirty = Boolean(json || ((name || text) && !existing));
+  const dirty = Boolean(pasteDirty || ((name || text) && !existing));
 
   useEffect(() => {
     protection.current.editing = dirty;
   }, [dirty, protection]);
   useEffect(() => {
     const guard = protection.current;
-    const files = fileToken;
     return () => {
-      files.current++;
       active.current?.abort();
       active.current = null;
       guard.generating = false;
@@ -58,39 +54,27 @@ export function Workshop({ SourcePanel, protection, target, library, apply, exit
   }, [protection]);
 
   function loadCard(data: unknown) {
-    if (active.current || protection.current.writing) return;
-    fileToken.current++;
-    try {
-      const draft = reviewCard(data);
-      setName(draft.source.name);
-      setText(draft.source.text);
-      setJson('');
-      setError('');
-      setNotice(draft.truncated ? '资料较长，已截取部分内容。请检查能力、限制和代价是否完整。' : '已在本机提取角色资料，可以继续编辑。');
-    } catch (e) { setError(errorMessage(e, '无法读取该角色卡。')); }
-  }
-
-  function parseJson(raw: string) {
-    if (raw.length > 2 * 1024 * 1024) { setError('角色卡过大，请改用下方的名字和设定摘录。'); return; }
-    try { loadCard(JSON.parse(raw)); }
-    catch { setError('无法解析角色卡，请检查 JSON 格式。'); }
-  }
-
-  async function readFile(file?: File) {
-    if (!file || active.current) return;
-    if (file.size > 2 * 1024 * 1024) { setError('角色卡超过 2 MiB，请改用名字和设定摘录。'); return; }
-    const token = ++fileToken.current;
-    try {
-      const raw = await file.text();
-      if (fileToken.current === token) parseJson(raw);
-    } catch { if (fileToken.current === token) setError('读取文件失败，请改为粘贴角色卡。'); }
+    if (active.current || protection.current.writing) throw new Error('请等待当前操作完成。');
+    const draft = reviewCard(data);
+    edit();
+    setName(draft.source.name);
+    setText(draft.source.text);
+    setCustomFields(draft.customFields);
+    setReviewOpen(true);
+    const message = draft.source.text ? '已在本机提取角色资料，可以继续编辑。'
+      : draft.customFields.length ? '发现自定义设定，请在下方选取要加入摘录的内容。'
+      : '未找到可提取的设定，请填写摘录，或直接使用本地模板。';
+    setNotice(message + (draft.truncated ? '资料较长，已截取部分内容。请检查能力、限制和代价是否完整。' : ''));
+    if (review.current && review.current.getBoundingClientRect().top > window.innerHeight * 0.75) {
+      review.current.scrollIntoView?.({ block: 'start' });
+    }
   }
 
   async function generate() {
     if (active.current || protection.current.writing || protection.current.unsaved || !source.success || !provider || provider.unavailable || existing || full) return;
     const controller = new AbortController();
     active.current = controller;
-    fileToken.current++;
+    incoming.cancel();
     protection.current.generating = true;
     setBusy(true);
     notifyBusy(true);
@@ -118,7 +102,7 @@ export function Workshop({ SourcePanel, protection, target, library, apply, exit
   }
 
   function edit() {
-    fileToken.current++;
+    incoming.cancel();
     setError('');
     setNotice('');
   }
@@ -131,36 +115,39 @@ export function Workshop({ SourcePanel, protection, target, library, apply, exit
       }}>返回选择</Action>
     </div>
     <div className="grid items-start gap-4 lg:grid-cols-2">
-      <section className={panel + ' space-y-4'}>
-        <OptionalSource><SourcePanel onSelectCard={loadCard} onProvider={setProvider} busy={busy} /></OptionalSource>
-        <details>
-          <summary className={summary}>粘贴或打开角色卡 JSON</summary>
-          <div className="space-y-2">
-            <label className="block text-sm">从本机读取角色卡
-              <input aria-label="从本机读取角色卡" className={field + ' mt-1'} type="file" accept=".json,application/json" disabled={busy}
-                onChange={(e) => { void readFile(e.target.files?.[0]); e.target.value = ''; }} />
-            </label>
-            <label className="block text-sm">粘贴角色卡 JSON
-              <textarea aria-label="粘贴角色卡 JSON" className={field + ' mt-1'} rows={4} value={json} disabled={busy} maxLength={2097152}
-                onChange={(e) => { edit(); setJson(e.target.value); }} />
-            </label>
-            <Action icon={FileJson} disabled={busy || !json.trim()} onClick={() => parseJson(json)}>提取名字与设定</Action>
-          </div>
-        </details>
-        <Title icon={PenLine}>检查或填写资料</Title>
-        <p className={prose}>也可以直接填写名字和自然语言设定。保留能力的限制、代价和已失去的部分，删去不愿发送的信息。</p>
-        <label className="block text-sm font-medium">角色名
-          <input aria-label="角色名" className={field + ' mt-1'} maxLength={60} value={name} disabled={busy}
-            onChange={(e) => { edit(); setName(e.target.value); }} />
-        </label>
-        <label className="block text-sm font-medium">设定摘录 · {text.length} / 6000
-          <textarea aria-label="设定摘录" rows={9} maxLength={6000} className={field + ' mt-1'} value={text} disabled={busy}
-            onChange={(e) => { edit(); setText(e.target.value); }} />
-        </label>
-        {notice && <Feedback>{notice}</Feedback>}
-      </section>
       <div className="min-w-0 space-y-4">
-        <section className={panel + ' space-y-4'}>
+        <ImportPanels Library={Library} busy={busy} incoming={incoming} onSelectCard={loadCard} onDirtyChange={setPasteDirty} />
+        <div ref={review} className="scroll-mt-20">
+          <CollapsibleSection title="📝 检查或填写资料" open={reviewOpen} onOpenChange={setReviewOpen} keepMounted
+            description={<span className="[overflow-wrap:anywhere]">
+              {name.trim() || '可直接填写角色名和设定'} · 摘录 {text.length} / 6000
+              {customFields.length > 0 && ' · 自定义设定 ' + customFields.length + ' 条'}
+            </span>}
+            contentClassName="space-y-3">
+            <p className={prose}>保留能力的限制、代价和已失去的部分，删去不愿发送的信息。</p>
+            <label className="block text-sm font-medium">角色名
+              <input aria-label="角色名" className={field + ' mt-1'} maxLength={60} value={name} disabled={busy}
+                onChange={(e) => { edit(); setName(e.target.value); }} />
+            </label>
+            <label className="block text-sm font-medium">设定摘录 · {text.length} / 6000
+              <textarea aria-label="设定摘录" rows={9} maxLength={6000} className={field + ' mt-1'} value={text} disabled={busy}
+                onChange={(e) => { edit(); setText(e.target.value); }} />
+            </label>
+            {notice && <Feedback>{notice}</Feedback>}
+            <ExtraFields fields={customFields} text={text} disabled={busy} onChange={value => { edit(); setText(value); }} />
+          </CollapsibleSection>
+        </div>
+      </div>
+      <div className="min-w-0 space-y-4">
+        <CollapsibleSection title="🔑 模型与凭据" descriptionClassName="[overflow-wrap:anywhere]" description={provider?.label ?? '仅 AI 提炼需要模型'}
+          defaultOpen={false} keepMounted disabled={busy} onOpenChange={open => { if (open) setSettingsOpened(true); }}>
+          <OptionalSource label="模型设置">
+            <fieldset className="min-w-0" disabled={busy}>
+              <SourcePanel onProvider={setProvider} showAvailability={settingsOpened} />
+            </fieldset>
+          </OptionalSource>
+        </CollapsibleSection>
+        <CollapsibleSection title="✨ 成长方案" keepMounted disabled={busy} contentClassName="space-y-4">
           <div className="flex flex-wrap gap-2">
             <Action icon={WandSparkles} disabled={busy} selected={method === 'ai'} onClick={() => setMethod('ai')}>AI 提炼</Action>
             <Action icon={Feather} disabled={busy} selected={method === 'manual'} onClick={() => setMethod('manual')}>本地模板</Action>
@@ -169,9 +156,9 @@ export function Workshop({ SourcePanel, protection, target, library, apply, exit
             <Feedback>本机已有相同资料的方案，直接复用，不消耗模型额度。</Feedback> :
             <>
               <div className={inset + ' space-y-2'}>
-                <strong className="text-sm">接收方 · {provider?.label ?? '正在读取模型设置'}</strong>
+                <strong className="text-sm [overflow-wrap:anywhere]">接收方 · {provider?.label ?? '正在读取模型设置'}</strong>
                 <p className={prose}>
-                  点击下方按钮才会发送角色名和摘录。
+                  点击下方按钮才会发送角色资料，内容限于角色名和设定摘录。其余自定义设定仅在本机显示。
                   {provider && (provider.hosted
                     ? '经项目服务生成时，站方还可能使用 AI 审核这份资料。'
                     : '桌面端将资料直接交给所选服务，不经过项目服务器。')}
@@ -199,12 +186,12 @@ export function Workshop({ SourcePanel, protection, target, library, apply, exit
             </>}
           {full && <Feedback error>本机方案已满，请先在存档中整理。</Feedback>}
           {error && <Feedback error>{error}</Feedback>}
-        </section>
-        {chosen && <Portrait card={chosen}>
-          <Action icon={ArrowRight} main className="w-full" disabled={busy || full} onClick={() => onChoose(chosen)}>
-            {target === 'hero' ? '使用方案并开始初战' : '选为对手'}
-          </Action>
-        </Portrait>}
+          {chosen && <Portrait card={chosen}>
+            <Action icon={ArrowRight} main className="w-full" disabled={busy || full} onClick={() => onChoose(chosen)}>
+              {target === 'hero' ? '使用方案并开始初战' : '选为对手'}
+            </Action>
+          </Portrait>}
+        </CollapsibleSection>
       </div>
     </div>
   </div>;

@@ -8,7 +8,7 @@ import {
 import type { RpgStorage } from '@mahoshojo/domain/rpg/storage';
 import type { RpgDraft } from '@mahoshojo/contracts/rpg';
 import { RpgPage, createRpgProtection, needsRpgGuard } from '../src/rpg';
-import type { RpgSourcePanelProps, RpgProvider } from '../src/rpg/ports';
+import type { RandomCharacterReader, RpgLibraryProps, RpgSourcePanelProps, RpgProvider } from '../src/rpg/ports';
 
 let root: Root;
 let host: HTMLDivElement;
@@ -21,12 +21,18 @@ const draft: RpgDraft = {
   skills: [{ ...getPreset('M06').skills[1], name: '点灯', source: '灯芯', stage: 'early' }],
 };
 const source = { name: '行灯', content: '灯芯化为火焰', signature: 'secret', userAnswers: ['私有问卷'] };
-function Panel({ onSelectCard, onProvider }: RpgSourcePanelProps) {
+const readRandom = vi.fn<RandomCharacterReader>();
+let modal: RpgLibraryProps['modal'];
+function Library(props: RpgLibraryProps) {
+  modal = props.modal;
+  return <>{props.children(readRandom)}</>;
+}
+function Panel({ onProvider, showAvailability }: RpgSourcePanelProps) {
   useEffect(() => {
     onProvider({ label: '测试通道', hosted, generate });
     return () => onProvider(null);
   }, [onProvider]);
-  return <button type="button" onClick={() => onSelectCard(source)}>载入行灯</button>;
+  return <input aria-label="模型连接" data-availability={showAvailability} />;
 }
 
 function storageOf(initial?: World) {
@@ -43,7 +49,7 @@ function storageOf(initial?: World) {
   return { storage, read: () => parseWorld(document!) };
 }
 const mount = async (storage: RpgStorage) => {
-  await act(async () => root.render(<RpgPage storage={storage} SourcePanel={Panel} download={download} protection={protection} />));
+  await act(async () => root.render(<RpgPage storage={storage} Library={Library} SourcePanel={Panel} download={download} protection={protection} />));
 };
 const button = (label: string) => {
   const match = Array.from(host.querySelectorAll('button')).find((b) =>
@@ -52,6 +58,21 @@ const button = (label: string) => {
   return match;
 };
 const click = async (label: string) => { await act(async () => button(label).click()); };
+const selectCard = async () => {
+  await click('浏览本机角色库');
+  await act(async () => {
+    modal.onSelectCard!({ _cardId: 'private' }, { selectionId: 'local:1', storageLocation: 'local', rawSourceData: source });
+    modal.onClose();
+  });
+};
+const section = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(b => b.textContent?.includes(name))!;
+const fill = async (label: string, text: string) => {
+  const node = host.querySelector<HTMLInputElement | HTMLTextAreaElement>('[aria-label="' + label + '"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(node), 'value')!.set!.call(node, text);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
 const readText = (label: string) => host.querySelector<HTMLInputElement>('[aria-label="' + label + '"]')!.value;
 
 beforeEach(() => {
@@ -62,6 +83,7 @@ beforeEach(() => {
   protection = { current: createRpgProtection() };
   hosted = true;
   generate.mockReset().mockResolvedValue(draft);
+  readRandom.mockReset().mockResolvedValue(source);
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -113,11 +135,150 @@ describe('双端历练页面', () => {
     await click('战绩');
     expect(host.querySelector('progress[aria-label="预设首胜"]')?.getAttribute('value')).toBe('1');
   });
+  it('复用竞技场分区，在线和本机卡库均为单选，折叠保留输入并按需读取模型可用性', async () => {
+    const { storage } = storageOf();
+    await mount(storage);
+    await click('导入角色卡');
+    for (const title of ['在线角色库 / 随机匹配', '本地导入（上传 / 粘贴）', '检查或填写资料', '成长方案']) {
+      expect(section(title).getAttribute('aria-expanded')).toBe('true');
+    }
+    const settings = section('模型与凭据');
+    const connection = host.querySelector<HTMLInputElement>('[aria-label="模型连接"]')!;
+    expect(settings.getAttribute('aria-expanded')).toBe('false');
+    expect(connection.dataset.availability).toBe('false');
+    await act(async () => settings.click());
+    await fill('模型连接', '测试连接');
+    expect(connection.dataset.availability).toBe('true');
+    await act(async () => settings.click());
+    await act(async () => settings.click());
+    expect(readText('模型连接')).toBe('测试连接');
+    await click('浏览在线角色库');
+    expect(modal).toMatchObject({ isOpen: true, initialTab: 'public', selectionMode: 'single', selectedType: 'character', allowDeckImport: false });
+    const controller = new AbortController();
+    controller.abort();
+    expect(modal.onSelectCard!({}, { selectionId: 'cloud:1', storageLocation: 'cloud', signal: controller.signal, rawSourceData: source })).toBe(false);
+    expect(readText('角色名')).toBe('');
+    await act(async () => modal.onClose());
+    await click('浏览本机角色库');
+    expect(modal.initialTab).toBe('local');
+    await act(async () => modal.onClose());
+    expect(generate).not.toHaveBeenCalled();
+    expect(readRandom).not.toHaveBeenCalled();
+    expect(storage.write).not.toHaveBeenCalled();
+  });
+  it('单卡粘贴失败保留草稿和离开保护，导入后展开资料，仅将玩家选取的自定义设定加入摘录', async () => {
+    const { storage, read } = storageOf();
+    await mount(storage);
+    await click('导入角色卡');
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(input.multiple).toBe(false);
+    await click('展开角色粘贴区域（手机端推荐）');
+    await fill('粘贴角色卡 JSON', '{');
+    await click('从文本添加角色');
+    expect(host.textContent).toContain('请检查 JSON 格式');
+    expect(readText('粘贴角色卡 JSON')).toBe('{');
+    expect(needsRpgGuard(protection.current)).toBe(true);
+    await act(async () => section('本地导入').click());
+    await act(async () => section('本地导入').click());
+    expect(readText('粘贴角色卡 JSON')).toBe('{');
+    await fill('粘贴角色卡 JSON', '[{},{}]');
+    await click('从文本添加角色');
+    expect(readText('粘贴角色卡 JSON')).toBe('[{},{}]');
+    await fill('粘贴角色卡 JSON', JSON.stringify({
+      name: '远灯', templateId: '通用角色', arena_history: ['历史记录'],
+      userAnswers: { 能力体系: { 技能: '灯芯可以燃烧', 代价: '消耗油脂' }, 角色介绍: '不想发送的背景' },
+    }));
+    await act(async () => section('检查或填写资料').click());
+    await click('从文本添加角色');
+    expect(section('检查或填写资料').getAttribute('aria-expanded')).toBe('true');
+    expect(readText('粘贴角色卡 JSON')).toBe('');
+    expect(readText('角色名')).toBe('远灯');
+    expect(readText('设定摘录')).toBe('');
+    expect(host.textContent).toContain('发现自定义设定');
+    expect(host.textContent).not.toContain('历史记录');
+    expect(button('发送摘录并生成一次').disabled).toBe(true);
+    expect(generate).not.toHaveBeenCalled();
+    await fill('搜索自定义设定', '灯芯');
+    await click('加入摘录');
+    const excerpt = readText('设定摘录');
+    expect(excerpt).toContain('灯芯可以燃烧');
+    expect(excerpt).toContain('消耗油脂');
+    expect(excerpt).not.toContain('不想发送的背景');
+    await act(async () => section('检查或填写资料').click());
+    expect(section('检查或填写资料').textContent).toContain('自定义设定 2 条');
+    await click('发送摘录并生成一次');
+    expect(generate).toHaveBeenCalledWith({ name: '远灯', text: excerpt }, expect.any(AbortSignal));
+    expect(JSON.stringify(read())).not.toMatch(/历史记录|不想发送的背景/);
+  });
+  it('随机匹配和粘贴共用原文处理，手写时丢弃晚到响应，切换后清理上一张卡的候选字段', async () => {
+    await mount(storageOf().storage);
+    await click('导入角色卡');
+    readRandom.mockResolvedValueOnce({ name: '归鸟', userAnswers: { 技能: '回旋' } });
+    await click('随机匹配角色');
+    expect(readText('角色名')).toBe('归鸟');
+    expect(host.textContent).toContain('回旋');
+    let finish!: (raw: unknown) => void;
+    readRandom.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await click('随机匹配角色');
+    const signal = readRandom.mock.calls.at(-1)![0];
+    expect(button('匹配中...').disabled).toBe(true);
+    await fill('角色名', '手写角色');
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish(source));
+    expect(readText('角色名')).toBe('手写角色');
+    await click('随机匹配角色');
+    expect(readText('角色名')).toBe(source.name);
+    expect(readText('设定摘录')).toBe(source.content);
+    expect(host.textContent).not.toContain('回旋');
+    expect(generate).not.toHaveBeenCalled();
+  });
+  it('随机匹配失败保留资料，转向粘贴或离开时取消在途读取', async () => {
+    await mount(storageOf().storage);
+    await click('导入角色卡');
+    await selectCard();
+    readRandom.mockRejectedValueOnce(new Error('当前没有公开角色'));
+    await click('随机匹配角色');
+    expect(host.textContent).toContain('当前没有公开角色');
+    expect(readText('设定摘录')).toBe(source.content);
+    readRandom.mockImplementation(() => new Promise(() => {}));
+    await click('随机匹配角色');
+    const first = readRandom.mock.calls.at(-1)![0];
+    await click('展开角色粘贴区域（手机端推荐）');
+    await fill('粘贴角色卡 JSON', '{}');
+    expect(first.aborted).toBe(true);
+    await click('随机匹配角色');
+    const second = readRandom.mock.calls.at(-1)![0];
+    await act(async () => root.render(null));
+    expect(second.aborted).toBe(true);
+    expect(generate).not.toHaveBeenCalled();
+  });
+  it('上传保留自定义设定，切换到卡库后忽略上次未完成的读取，拒绝过大的文件', async () => {
+    await mount(storageOf().storage);
+    await click('导入角色卡');
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const upload = async (file: Pick<File, 'size' | 'text'>) => {
+      Object.defineProperty(input, 'files', { value: [file], configurable: true });
+      await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    };
+    const text = vi.fn(async () => JSON.stringify({ name: '提灯', userAnswers: { 能力体系: { 代价: '一滴灯油' } } }));
+    await upload({ size: 2097153, text });
+    expect(text).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('超过 2 MiB');
+    await upload({ size: 120, text });
+    expect(readText('角色名')).toBe('提灯');
+    expect(host.textContent).toContain('一滴灯油');
+    let finish!: (raw: string) => void;
+    await upload({ size: 120, text: () => new Promise(resolve => { finish = resolve; }) });
+    await selectCard();
+    await act(async () => finish(await text()));
+    expect(readText('角色名')).toBe(source.name);
+    expect(generate).not.toHaveBeenCalled();
+  });
   it('预览资料，按玩家指令生成一次，已存的同卡对手直接复用', async () => {
     const { storage, read } = storageOf();
     await mount(storage);
     await click('导入角色卡');
-    await click('载入行灯');
+    await selectCard();
     expect(readText('角色名')).toBe('行灯');
     expect(readText('设定摘录')).toBe('灯芯化为火焰');
     expect(needsRpgGuard(protection.current)).toBe(true);
@@ -132,7 +293,7 @@ describe('双端历练页面', () => {
     await click('确认撤退');
     await click('选择下一场');
     await click('导入角色卡');
-    await click('载入行灯');
+    await selectCard();
     expect(host.textContent).toContain('直接复用');
     await click('选为对手');
     await click('挑战行灯');
@@ -143,7 +304,7 @@ describe('双端历练页面', () => {
     hosted = false;
     await mount(storageOf().storage);
     await click('导入角色卡');
-    await click('载入行灯');
+    await selectCard();
     expect(host.textContent).toContain('桌面端将资料直接交给所选服务');
     expect(host.textContent).not.toContain('站方还可能使用 AI 审核');
     expect(generate).not.toHaveBeenCalled();
@@ -156,9 +317,12 @@ describe('双端历练页面', () => {
     }));
     await mount(storage);
     await click('导入角色卡');
-    await click('载入行灯');
+    await selectCard();
     await act(async () => { const send = button('发送摘录并生成一次'); send.click(); send.click(); });
     expect(protection.current.generating).toBe(true);
+    expect(section('成长方案').disabled).toBe(true);
+    expect(button('随机匹配角色').disabled).toBe(true);
+    expect(modal.onSelectCard!({}, { selectionId: 'cloud:1', storageLocation: 'cloud', rawSourceData: source })).toBe(false);
     await click('停止等待');
     expect(host.textContent).toContain('重复计费');
     expect(readText('设定摘录')).toBe(source.content);
@@ -174,7 +338,7 @@ describe('双端历练页面', () => {
     storage.write.mockRejectedValueOnce(new Error('版本冲突'));
     await mount(storage);
     await click('导入角色卡');
-    await click('载入行灯');
+    await selectCard();
     await click('发送摘录并生成一次');
     expect(host.textContent).toContain('版本冲突');
     expect(needsRpgGuard(protection.current)).toBe(true);
@@ -194,7 +358,7 @@ describe('双端历练页面', () => {
     storage.write.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await mount(storage);
     await click('导入角色卡');
-    await click('载入行灯');
+    await selectCard();
     await click('发送摘录并生成一次');
     expect(protection.current.writing).toBe(true);
     await click('发送摘录并生成一次');

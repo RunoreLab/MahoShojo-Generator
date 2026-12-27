@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Library } from 'lucide-react';
 import { RpgSourceSchema, type RpgDraft } from '@mahoshojo/contracts/rpg';
-import { Button, CardLibraryModal } from '@mahoshojo/ui-web/card-library';
+import { CardLibraryModal, mapPublicDataCardRowToSourceData } from '@mahoshojo/ui-web/card-library';
 import { useProviderModeCooldown } from '@mahoshojo/ui-web/cooldown';
-import type { RpgProvider, RpgSourcePanelProps } from '@mahoshojo/ui-web/rpg/ports';
+import type { RpgLibraryProps, RpgProvider, RpgSourcePanelProps } from '@mahoshojo/ui-web/rpg/ports';
 import { useDesktopCardLibraryHost } from '../../platform/card-library-host';
 import { useDesktopCloudSession } from '../account/use-desktop-cloud-session';
 import { resolveDesktopAiTargetForState, type ResolvedDesktopAiTarget } from '../ai-config/desktop-ai-config';
 import { DesktopAiProviderPanel } from '../ai-config/desktop-ai-provider-panel';
 import { useDesktopAiConfig } from '../ai-config/use-desktop-ai-config';
+import { readDesktopMemberRandomCharacter } from '../arena/room-member-source-data';
 import { executeRpgGeneration } from './generation';
 
 function describeRecipient(target: ResolvedDesktopAiTarget): string {
@@ -21,9 +21,18 @@ function describeRecipient(target: ResolvedDesktopAiTarget): string {
   return name ? '客户端直连 ' + name : '客户端直连';
 }
 
-export function RpgSourcePanel({ onSelectCard, onProvider, busy }: RpgSourcePanelProps) {
-  const [open, setOpen] = useState(false);
+export function RpgLibrary({ modal, children }: RpgLibraryProps) {
   const host = useDesktopCardLibraryHost();
+  return <>
+    {children(async signal => {
+      const { row } = await readDesktopMemberRandomCharacter(invoke, host.online, signal);
+      return mapPublicDataCardRowToSourceData(row);
+    })}
+    <CardLibraryModal host={host} {...modal} />
+  </>;
+}
+
+export function RpgSourcePanel({ onProvider }: RpgSourcePanelProps) {
   const { state, store } = useDesktopAiConfig();
   const { state: cloud, store: cloudStore } = useDesktopCloudSession();
   const target = useMemo(() => resolveDesktopAiTargetForState(state), [state]);
@@ -98,25 +107,7 @@ export function RpgSourcePanel({ onSelectCard, onProvider, busy }: RpgSourcePane
     return () => onProvider(null);
   }, [onProvider, provider]);
 
-  return <>
-    <fieldset className="min-w-0 space-y-3" disabled={busy}>
-      <Button onClick={() => setOpen(true)} variant="neutral">
-        <Library size={16} aria-hidden />从角色卡库选择
-      </Button>
-      <details className="text-sm">
-        <summary className="cursor-pointer font-medium text-(--app-accent-strong)">模型与凭据</summary>
-        <DesktopAiProviderPanel generationMode="non-stream" showConnectionTest={false}
-          copy={{ serverOutput: { stream: '流式输出', nonStream: '成长方案' }, payloadNoun: '名字与设定摘录',
-            emptyProfilesHint: '请选择模型连接。', serverFootnote: '项目服务仅接收预览过的角色资料。' }} />
-      </details>
-    </fieldset>
-    <CardLibraryModal host={host} isOpen={open && !busy} onClose={() => setOpen(false)}
-      initialTab="local" selectedType="character" allowedTypes={['character']} allowDeckImport={false}
-      selectionMode="single" titleOverride="选择历练角色卡"
-      onSelectCard={(_, context) => {
-        if (busy || context.signal?.aborted) return false;
-        if (!context.rawSourceData) throw new Error('卡库未能读取角色原文，请重新选择或导入 JSON。');
-        onSelectCard(context.rawSourceData);
-      }} />
-  </>;
+  return <DesktopAiProviderPanel generationMode="non-stream" showConnectionTest={false}
+    copy={{ serverOutput: { stream: '流式输出', nonStream: '成长方案' }, payloadNoun: '名字与设定摘录',
+      emptyProfilesHint: '请选择模型连接。', serverFootnote: '项目服务仅接收预览过的角色资料。' }} />;
 }

@@ -26,7 +26,7 @@ async function open(initial: World) {
   });
   const storage = { read: async () => ({ revision: 1, document: saved }), write };
   await act(async () => root.render(<RpgPage storage={storage} protection={{ current: createRpgProtection() }}
-    SourcePanel={() => null} download={vi.fn()} />));
+    Library={() => null} SourcePanel={() => null} download={vi.fn()} />));
   await click('管理存档');
   return { write, read: () => parseWorld(saved) };
 }

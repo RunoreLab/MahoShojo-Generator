@@ -8,7 +8,7 @@ export interface ArenaCharacterDatabaseSelectorProps {
   loginLink?: ReactNode;
   onOpenCharacterModal: () => void;
   onRandomMatchCharacter: () => void;
-  isAuthenticated: boolean;
+  isAuthenticated?: boolean;
   isGenerating: boolean;
   isMatching: 'character' | 'scenario' | null;
   combatantCount: number;
@@ -54,7 +54,7 @@ export function ArenaCharacterDatabaseSelector({
           {isMatching === 'character' ? '匹配中...' : '随机匹配角色'}
         </button>
       </div>
-      {!isAuthenticated && (
+      {!isAuthenticated && loginLink && (
         <div className="battle-lite-subtle-text mt-2 flex items-center px-2 text-xs">
           {loginLink}
         </div>

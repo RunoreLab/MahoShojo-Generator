@@ -6,6 +6,7 @@ import { createRpgProtection, isRpgBusy, needsRpgGuard, RpgPage } from '@mahosho
 import { rpgStorage } from '@/lib/rpg/storage';
 
 const SourcePanel = lazy(() => import('./RpgSourcePanel').then((m) => ({ default: m.RpgSourcePanel })));
+const Library = lazy(() => import('./RpgSourcePanel').then((m) => ({ default: m.RpgLibrary })));
 
 export function WebRpg() {
   const protection = useRef(createRpgProtection());
@@ -29,6 +30,6 @@ export function WebRpg() {
     navigation.addEventListener('navigate', onNavigate);
     return () => navigation.removeEventListener('navigate', onNavigate);
   }, [confirmLeave]);
-  return <RpgPage storage={rpgStorage} SourcePanel={SourcePanel} protection={protection}
+  return <RpgPage storage={rpgStorage} SourcePanel={SourcePanel} Library={Library} protection={protection}
     download={(name, text) => downloadBlob(new Blob([text], { type: 'application/json' }), name)} />;
 }

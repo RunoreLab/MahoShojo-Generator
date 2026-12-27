@@ -5,6 +5,7 @@ import { downloadTextFile } from '../platform/download-text-file';
 import { useLeaveGuard } from './useLeaveGuard';
 
 const SourcePanel = lazy(() => import('../features/rpg/RpgSourcePanel').then((m) => ({ default: m.RpgSourcePanel })));
+const Library = lazy(() => import('../features/rpg/RpgSourcePanel').then((m) => ({ default: m.RpgLibrary })));
 
 export function DesktopRpg() {
   const protection = useRef(createRpgProtection());
@@ -16,6 +17,6 @@ export function DesktopRpg() {
   );
   return <>
     {guard.message && <p role="alert" className="p-4 text-(--app-accent-strong)">{guard.message}</p>}
-    {guard.ready && <RpgPage storage={rpgStorage} SourcePanel={SourcePanel} protection={protection} download={downloadTextFile} />}
+    {guard.ready && <RpgPage storage={rpgStorage} SourcePanel={SourcePanel} Library={Library} protection={protection} download={downloadTextFile} />}
   </>;
 }

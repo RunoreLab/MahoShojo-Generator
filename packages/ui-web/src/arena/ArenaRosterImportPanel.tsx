@@ -5,13 +5,16 @@ import { DisclosureButton } from '../creator/CollapsibleSection';
 export type ArenaRosterImportPanelProps = Readonly<ArenaInputLifecyclePorts & {
   disabled?: boolean;
   limitReached?: boolean;
+  multiple?: boolean;
+  pasteMaxLength?: number;
   onUpload(files: FileList): Promise<void>;
   onPaste(text: string): Promise<void>;
   onError?(error: unknown, source: 'upload' | 'paste'): void;
   afterUpload?: ReactNode;
 }>;
 /** Local form lifecycle only. Parsing, budgets and optional persistence belong to the host adapter. */
-export function ArenaRosterImportPanel({ disabled = false, limitReached = false, onUpload, onPaste: paste, onError, afterUpload, onDirtyChange, onBusyChange }: ArenaRosterImportPanelProps) {
+export function ArenaRosterImportPanel({ disabled = false, limitReached = false, multiple = true, pasteMaxLength,
+  onUpload, onPaste: paste, onError, afterUpload, onDirtyChange, onBusyChange }: ArenaRosterImportPanelProps) {
   const [isPasteVisible, setIsPasteVisible] = useState(false);
   const [pastedJson, setPastedJson] = useState('');
   const runWithBusy = useArenaInputLifecycle(pastedJson.length > 0, { onDirtyChange, onBusyChange });
@@ -42,8 +45,9 @@ export function ArenaRosterImportPanel({ disabled = false, limitReached = false,
         <input
           ref={inputRef}
           id="file-upload"
+          aria-label="上传自己的 .json 设定文件"
           type="file"
-          multiple
+          multiple={multiple}
           accept=".json"
           onChange={onFileChange}
           disabled={disabled}
@@ -63,9 +67,11 @@ export function ArenaRosterImportPanel({ disabled = false, limitReached = false,
         {isPasteVisible && (
           <div className="input-group mt-2">
             <textarea
+              aria-label="粘贴角色卡 JSON"
+              maxLength={pasteMaxLength}
               value={pastedJson}
               onChange={(e) => setPastedJson(e.target.value)}
-              placeholder="在此处粘贴一个或多个角色设定文件(.json)内容..."
+              placeholder={multiple ? '在此处粘贴一个或多个角色设定文件(.json)内容...' : '在此处粘贴一张角色卡的 JSON 内容…'}
               className="input-field resize-y h-32"
               disabled={disabled}
             />
