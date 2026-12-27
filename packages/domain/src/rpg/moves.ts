@@ -1,4 +1,5 @@
 import type { RpgTechnique } from '@mahoshojo/contracts/rpg';
+import { riderInfo } from './riders';
 import { ITEMS, STYLES } from './catalog';
 import { hasTrial, heroStats, techniques } from './characters';
 import { CONDITIONS, meetsCondition, type Intent } from './encounters';
@@ -38,11 +39,17 @@ export function techniqueInfo(skill: RpgTechnique) {
     skill.spend ? '消耗 ' + skill.spend + ' 枚印记' : '',
     skill.exhaust ? '下回合禁用技能' : '',
   ].filter(Boolean);
-  const power = base.power + bonus;
+  const rider = riderInfo(skill);
+  const power = (base.power + bonus) * rider.power;
+  const reflect = base.reflect && base.reflect * rider.power;
   const cooldown = skill.effect === 'finish' ? 3 : 2;
-  const description = [base.name, base.reflect ? '反射至多 160% 攻击' + (power ? '，额外威力 ' + Math.round(power * 100) + '%' : '') : '威力 ' + Math.round(power * 100) + '%',
-    ...requirements].join(' · ');
-  return { ...base, power, energy, cooldown, description };
+  const description = [base.name, reflect ? '反射至多 ' + Math.round(reflect * 100) + '% 攻击' + (power ? '，额外威力 ' + Math.round(power * 100) + '%' : '') : '威力 ' + Math.round(power * 100) + '%',
+    rider.hint, ...requirements].filter(Boolean).join(' · ');
+  return {
+    ...base, power, energy, cooldown, description, reflect,
+    resist: rider.resist ? 1 - (1 - (base.resist ?? 0)) * (1 - rider.resist) : base.resist,
+    heal: rider.heal ? (base.heal ?? 0) + rider.heal : base.heal,
+  };
 }
 
 function signature(hero: Hero, c: Combat, intent: Intent): Move {

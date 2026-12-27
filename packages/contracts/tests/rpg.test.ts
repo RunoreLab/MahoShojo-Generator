@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RpgBlueprintRequestSchema, RpgDraftSchema, RpgSourceSchema } from '../src/rpg';
+import { rpgBlueprintResponse, RpgBlueprintRequestSchema, RpgDraftSchema, RpgSourceSchema } from '../src/rpg';
 
 const skill = {
   name: '余烬', source: '生命低于一半，消耗三枚印记', stage: 'late', effect: 'finish',
@@ -16,6 +16,17 @@ describe('角色历练提炼协议', () => {
   it.each([{ spend: -1 }, { spend: 1.2 }, { spend: 4 }, { name: ' ' }, { damage: 9999 },
     { effect: 'eval' }, { condition: ['magic', 'physical'] }, { source: '' }])('拒绝无效能力 %j', (invalid) => {
     expect(RpgDraftSchema.safeParse({ ...draft, skills: [{ ...skill, ...invalid }] }).success).toBe(false);
+  });
+
+  it('新版配点与技能扩展有界，旧客户端仍能按原协议读取', () => {
+    const curve = { start: -10, mid: 3, end: 10 };
+    const enhanced = RpgDraftSchema.parse({ ...draft, curve, skills: [{ ...skill, rider: 'ward' }] });
+    expect(rpgBlueprintResponse(enhanced)).toEqual({ draft, draftV2: enhanced });
+    expect(rpgBlueprintResponse(RpgDraftSchema.parse(draft))).toEqual({ draft });
+    for (const bad of [{ start: 0 }, { ...curve, mid: 0.5 }, { ...curve, end: 11 }, { ...curve, hp: 999 }]) {
+      expect(RpgDraftSchema.safeParse({ ...draft, curve: bad }).success).toBe(false);
+    }
+    expect(RpgDraftSchema.safeParse({ ...draft, skills: [{ ...skill, rider: 'immortal' }] }).success).toBe(false);
   });
 
   it('调用必须绑定请求身份，通用请求不接受供应商秘密', () => {

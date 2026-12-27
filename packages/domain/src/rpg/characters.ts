@@ -31,10 +31,18 @@ export function nextMilestone(hero: Hero) {
   return path.filter((v) => v.level > hero.level).sort((a, b) => a.level - b.level)[0];
 }
 
+// A point moves 1% toward attack. The reciprocal HP factor keeps the pre-rounding budget constant.
+export function growthPoints(curve: NonNullable<Blueprint['curve']>, level: number) {
+  return level <= 15
+    ? curve.start + (curve.mid - curve.start) * (level - 1) / 14
+    : curve.mid + (curve.end - curve.mid) * (level - 15) / 15;
+}
+
 export function baseStats(card: Blueprint, level: number, gear: Gear = 'none') {
   const scale = 1.05 ** (level - 1);
-  const hp = { balanced: 100, power: 90, vitality: 112 }[card.growth];
-  const atk = { balanced: 14, power: 15.4, vitality: 12.6 }[card.growth];
+  const factor = card.curve ? 1 + growthPoints(card.curve, level) / 100 : null;
+  const hp = factor ? 100 / factor : { balanced: 100, power: 90, vitality: 112 }[card.growth];
+  const atk = factor ? 14 * factor : { balanced: 14, power: 15.4, vitality: 12.6 }[card.growth];
   return {
     hp: Math.round(hp * scale * (gear === 'charm' ? 1.12 : gear === 'needle' ? 0.91 : 1)),
     attack: Math.round(atk * scale * (gear === 'needle' ? 1.1 : gear === 'charm' ? 0.94 : 1)),

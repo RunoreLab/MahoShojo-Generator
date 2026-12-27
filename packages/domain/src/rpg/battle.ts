@@ -24,7 +24,7 @@ function resolve(hero: Hero, c: Combat, intent: Intent, move: Move) {
   const pierce = move.pierce || (special === 'erase' && move.id === 'basic');
   const guard = intent.kind === 'guarding' && !pierce;
   const execute = hero.level >= 25 && hero.branches[2] === 'b' && c.enemyHp * 3 <= foe.hp;
-  const multiplier = (guard ? 0.4 : 1) * (web && !broken ? 0.56 : 1)
+  const multiplier = (guard ? 0.4 : 1) * (1 - (intent.resist ?? 0)) * (web && !broken ? 0.56 : 1)
     * (c.broken && !web ? 1.25 : 1) * (execute ? 1.28 : 1);
   const burn = Math.max(c.burn, move.burn ?? 0);
   const direct = Math.min(c.enemyHp, Math.round((attack * move.power + reflected) * multiplier));

@@ -75,7 +75,7 @@ export function reviewCard(input: unknown): { source: RpgSource; truncated: bool
 
 export function sourceId(input: RpgSource, manual?: { style: RpgStyle; growth: RpgGrowth }): string {
   const { name, text } = RpgSourceSchema.parse(input);
-  const key = JSON.stringify([1, name, text, manual?.style, manual?.growth]);
+  const key = JSON.stringify([manual ? 1 : 2, name, text, manual?.style, manual?.growth]);
   return (manual ? 'manual-' : 'ai-') + bytesToHex(sha256(new TextEncoder().encode(key)));
 }
 

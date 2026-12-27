@@ -1,4 +1,5 @@
 import type { RpgTechnique } from '@mahoshojo/contracts/rpg';
+import { riderInfo } from './riders';
 import { BOSSES, getPreset } from './catalog';
 import { baseStats, hasTrial, techniques, TRIALS } from './characters';
 import type { Blueprint, Category, Combat, Hero, IntentKind } from './state';
@@ -73,7 +74,7 @@ export function meetsCondition(skill: RpgTechnique, attack: IntentKind | null, g
 type Special = 'pincer' | 'song' | 'web' | 'theft' | 'erase' | 'star' | 'chart';
 export type Intent = {
   kind: IntentKind; name: string; hint: string; damage: number; heavy: boolean;
-  special?: Special; skill?: RpgTechnique; healing: number;
+  special?: Special; skill?: RpgTechnique; healing: number; resist?: number;
 };
 export const ATTACKS = { physical: '近攻', magic: '魔法', guarding: '防守' };
 
@@ -134,8 +135,12 @@ export function intentFor(hero: Hero): Intent {
     const skill = choices[Math.floor(roll * choices.length)];
     if (skill) {
       const [kind, power, hint] = enemySkillInfo[skill.effect];
-      return { skill, kind, name: skill.name, hint, damage: Math.round(attack * power), heavy: power >= 1.8,
-        healing: skill.effect === 'heal' ? Math.round(hp * 0.1) : 0 };
+      const rider = riderInfo(skill);
+      const strength = power * rider.power;
+      return {
+        skill, kind, name: skill.name, hint: hint + rider.hint, damage: Math.round(attack * strength), heavy: strength >= 1.8,
+        healing: Math.round(hp * ((skill.effect === 'heal' ? 0.1 : 0) + rider.heal)), resist: rider.resist,
+      };
     }
   }
   const style = fight.foe.style;

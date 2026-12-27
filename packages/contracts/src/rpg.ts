@@ -15,11 +15,14 @@ export type RpgBlueprintRequest = z.infer<typeof RpgBlueprintRequestSchema>;
 
 export const RpgStyleSchema = z.enum(['mirror', 'weave', 'edge', 'ember', 'bloom', 'echo']);
 export const RpgGrowthSchema = z.enum(['power', 'vitality', 'balanced']);
+const allocation = z.number().int().min(-10).max(10);
+export const RpgCurveSchema = z.object({ start: allocation, mid: allocation, end: allocation }).strict();
 export const RpgTechniqueSchema = z.object({
   name: z.string().trim().min(1).max(16),
   source: z.string().trim().min(1).max(80),
   stage: z.enum(['early', 'middle', 'late']),
   effect: z.enum(['strike', 'guard', 'reflect', 'heal', 'charge', 'pierce', 'burn', 'weaken', 'drain', 'finish']),
+  rider: z.enum(['none', 'ward', 'mend']).optional(),
   condition: z.enum(['any', 'magic', 'physical', 'guarding', 'afterGuard']),
   lowHp: z.boolean(),
   spend: z.number().int().min(0).max(3),
@@ -30,6 +33,7 @@ export const RpgTechniqueSchema = z.object({
 export const RpgDraftSchema = z.object({
   style: RpgStyleSchema,
   growth: RpgGrowthSchema,
+  curve: RpgCurveSchema.optional(),
   trait: z.string().trim().min(1).max(80),
   caution: z.string().trim().max(120),
   skills: z.array(RpgTechniqueSchema).max(4),
@@ -38,6 +42,15 @@ export type RpgDraft = z.infer<typeof RpgDraftSchema>;
 export type RpgStyle = z.infer<typeof RpgStyleSchema>;
 export type RpgGrowth = z.infer<typeof RpgGrowthSchema>;
 export type RpgTechnique = z.infer<typeof RpgTechniqueSchema>;
+
+// Older Web and Desktop builds strictly validate draft. Keep their projection free of new keys.
+export function rpgBlueprintResponse(draft: RpgDraft) {
+  if (!draft.curve && !draft.skills.some((skill) => skill.rider !== undefined)) return { draft };
+  const { style, growth, trait, caution } = draft;
+  const skills = draft.skills.map(({ name, source, stage, effect, condition, lowHp, spend, exhaust }) =>
+    ({ name, source, stage, effect, condition, lowHp, spend, exhaust }));
+  return { draft: { style, growth, trait, caution, skills }, draftV2: draft };
+}
 
 /** The storage envelope is shared by IndexedDB and the versioned Desktop bridge. */
 export const RPG_STORAGE_MAX_BYTES = 4 * 1024 * 1024;

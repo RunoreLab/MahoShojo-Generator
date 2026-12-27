@@ -7,6 +7,7 @@ import {
 } from './state';
 
 function validBlueprint(card: Blueprint) {
+  if (card.origin !== 'ai' && (card.curve || card.skills.some((skill) => skill.rider !== undefined))) return false;
   if (!unique(card.skills.map((s) => s.name)) || card.skills.some((s) => s.effect === 'reflect' && s.condition === 'guarding')) return false;
   if (card.origin === 'preset') return PRESETS.some((p) => p.id === card.id && p.name === card.name);
   return card.id.startsWith(card.origin + '-') && /^(manual|ai)-[a-f0-9]{64}$/.test(card.id);
