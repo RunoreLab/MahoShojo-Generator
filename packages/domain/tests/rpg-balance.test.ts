@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { rpgBlueprintResponse } from '@mahoshojo/contracts/rpg';
+import { designSamples } from './fixtures/rpg-designs';
 import {
-  actionsFor, activeHero, BOSSES, emptyWorld, enlist, heroStats, intentFor, manualCard, playTurn, PRESETS, startBattle, STYLE_IDS,
+  actionsFor, activeHero, BOSSES, emptyWorld, enlist, generatedCard, heroStats, intentFor, manualCard, playTurn, PRESETS, startBattle, STYLE_IDS,
   techniques, trialGoal, type Blueprint, type Command, type Encounter, type Hero,
 } from '../src/rpg';
 
@@ -82,6 +84,28 @@ describe('角色历练可复现平衡样本', () => {
     expect(expert.rounds).toBeLessThan(11);
     expect(hard.rate).toBeLessThan(expert.rate - 0.1);
     expect(Math.min(...hard.wins)).toBeGreaterThan(0);
+  }, 30000);
+
+  it('同一批合成卡分别用兼容方案和阶段配点迎战，教学、同级挑战与试炼均有胜机', () => {
+    const duels = (full ? PRESETS : representatives).map(card => ({ mode: 'duel' as const, offset: 0, card }));
+    for (const version of ['draft', 'draftV2'] as const) {
+      const roster = designSamples.map(({ source, draft }) => {
+        const card = generatedCard(source, rpgBlueprintResponse(draft)[version]);
+        expect(card.skills).toHaveLength(draft.skills.length);
+        expect(card.curve).toEqual(version === 'draftV2' ? draft.curve : undefined);
+        return card;
+      });
+      if (full) console.info('合成卡对照', version);
+      const read = sample(duels, 'read', [3, 12, 22, 27], full ? 5 : 2, roster);
+      const compare = sample(duels, 'compare', [3, 12, 22, 27], full ? 5 : 2, roster);
+      expect(compare.rate).toBeGreaterThan(read.rate);
+      expect(Math.min(...compare.wins)).toBeGreaterThan(0);
+      expect(sample([{ mode: 'tutorial' }], 'read', [1], full ? 10 : 2, roster).rate).toBe(1);
+      for (const level of [10, 20, 30]) {
+        const trial = sample([{ mode: 'trial', level }], 'trial', [level], full ? 15 : 3, roster);
+        expect(Math.min(...trial.wins), version + ' · ' + level).toBeGreaterThan(0);
+      }
+    }
   }, 30000);
 
   it('六种招牌技开局都能取胜，试炼和首领可在开放等级零消耗完成', () => {
