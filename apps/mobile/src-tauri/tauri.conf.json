@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Maho Mobile",
+  "identifier": "me.colanns.mahoshojo.poc.tauri",
+  "version": "0.0.1",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [{ "label": "main", "useHttpsScheme": true, "title": "魔法少女生成器" }],
+    "security": {
+      "capabilities": [{ "identifier": "local-main", "windows": ["main"], "permissions": ["allow-mobile-call"] }],
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: https://ipc.localhost; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {"active": true, "android": {"minSdkVersion": 29}}
+}
