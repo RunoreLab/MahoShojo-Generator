@@ -67,6 +67,21 @@ describe('手牌交锋', () => {
     expect(button('确认出牌').disabled).toBe(true);
   });
 
+  it('查看剩余牌按公开编号排列，不能揭示抽取顺序，关闭后保留原方案', () => {
+    const hero = initial();
+    mount(hero);
+    click('手牌 1', '对位 1', '查看牌堆');
+    const list = () => [...document.querySelectorAll('[role=dialog] li')].map(li => li.textContent);
+    const rows = list();
+    expect(rows.map(row => Number(row?.split(' · ')[0]))).toEqual([2, 4, 6, 7, 8, 9, 11, 12]);
+    const c = hero.combat!;
+    mount({ ...hero, combat: { ...c, cards: { ...c.cards!, draw: [...c.cards!.draw].reverse() } } });
+    expect(list()).toEqual(rows);
+    act(() => document.querySelector<HTMLButtonElement>('[aria-label="关闭对话框"]')!.click());
+    click('手牌 2', '对位 2', '确认出牌');
+    expect(commit).toHaveBeenCalledWith(firstPlay);
+  });
+
   it('留牌、换留、交换、直击与替换保持唯一位置，重置可丢弃整份未提交计划', () => {
     mount(initial());
     click('手牌 3', '留到下回合', '手牌 2', '改留这张', '手牌 1', '对位 1', '手牌 4', '直击本体');

@@ -6,7 +6,7 @@ import {
 } from '@mahoshojo/domain/rpg';
 import { Action, accent, inset, muted, panel, prose, summary } from './bits';
 import { costLabel, HandCard } from './DuelCard';
-import { DuelReference, NextMove, RoundHeader, TargetCard, Warning } from './DuelBoard';
+import { DuelReference, NextMove, Piles, RoundHeader, TargetCard, Warning } from './DuelBoard';
 
 type DuelProps = { hero: Hero; act: (plan: CardPlan | 'retreat') => void };
 type Table = ReturnType<typeof cardTable>;
@@ -196,7 +196,7 @@ function Round({ hero, act }: DuelProps) {
       <section aria-label="手牌" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <h3 className="inline-flex items-center gap-2 font-semibold"><Hand className={'size-4 ' + accent} aria-hidden="true" />手牌 · 已出 {plays.length}/2</h3>
-          <span className={muted}>牌堆 {table.draw} · 弃牌 {table.discard}</span>
+          <Piles hero={hero} />
         </div>
         <div ref={hand} className="grid grid-cols-1 gap-2 @[15rem]:grid-cols-2 @[36rem]:grid-cols-4 sm:gap-3">
           {table.hand.map((original, i) => {

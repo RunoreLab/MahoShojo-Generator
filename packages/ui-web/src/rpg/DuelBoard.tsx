@@ -1,9 +1,10 @@
 import { useState, type KeyboardEventHandler } from 'react';
-import { ArrowUpRight, Crosshair, DoorOpen, Eye, Shield, Sparkles, Sword, Swords, TriangleAlert, X, Zap } from 'lucide-react';
+import { ArrowUpRight, Crosshair, DoorOpen, Eye, Layers, Shield, Sparkles, Sword, Swords, TriangleAlert, X, Zap } from 'lucide-react';
 import {
-  ATTACKS, cardBonuses, enemyStats, heroStats, MODES, ROUND_LIMIT, STYLES, trialGoal,
+  ATTACKS, cardBonuses, cardStats, deckFor, enemyStats, heroStats, MODES, ROUND_LIMIT, STYLES, trialGoal,
   type CardPreview, type EnemyCard, type Hero,
 } from '@mahoshojo/domain/rpg';
+import { BaseModal } from '../modal';
 import { Action, Crest, Meter, Title, accent, inset, muted, prose, summary } from './bits';
 
 type Lane = CardPreview['lanes'][number];
@@ -104,6 +105,35 @@ export function TargetCard({ target, enemy, directBonus, assigned, lane, trying,
       </span>}
     </span>
   </Action>;
+}
+
+export function Piles({ hero }: { hero: Hero }) {
+  const [open, setOpen] = useState(false);
+  const c = hero.combat!;
+  const { draw, discard } = c.cards!;
+  return <>
+    <Action icon={Layers} size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}
+      aria-label={'查看牌堆 ' + draw.length + ' 张，弃牌 ' + discard.length + ' 张'}>
+      牌堆 {draw.length} · 弃牌 {discard.length}
+    </Action>
+    {open && <BaseModal isOpen title="剩余的牌" maxWidthClassName="max-w-lg" onClose={() => setOpen(false)}>
+      <p className={prose}>按牌组编号排列，实际抽取顺序未知。回合结束时，除了留牌，其余手牌都会进入弃牌堆。抽空牌堆后从弃牌重新洗牌。</p>
+      {[draw, discard].map((indices, i) => <section className="mt-4 space-y-2" key={i}>
+        <h3 className="font-semibold">{i ? '弃牌' : '牌堆'} · {indices.length} 张</h3>
+        {indices.length > 0 && <ul className="space-y-2">
+          {deckFor(hero).map((card, position) => {
+            // Map over the public deck, never over the ordered draw pile.
+            if (!indices.includes(position)) return null;
+            const stats = cardStats(hero, card);
+            return <li key={position} className="flex flex-wrap justify-between gap-x-2 border-t border-(--app-input-border) pt-2 text-sm [overflow-wrap:anywhere]">
+              <span>{position + 1} · {card.name}</span>
+              <span className={muted}>攻 {stats.attack} · 防 {stats.guard} · 交锋 {stats.clash}{stats.counter && ' · 对' + ATTACKS[stats.counter] + ' +2'}</span>
+            </li>;
+          })}
+        </ul>}
+      </section>)}
+    </BaseModal>}
+  </>;
 }
 
 export function DuelReference({ hero }: { hero: Hero }) {
