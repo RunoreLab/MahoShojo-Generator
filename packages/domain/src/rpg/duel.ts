@@ -239,6 +239,32 @@ export function previewPlan(hero: Hero, plan: CardPlan) {
   return resolve(hero, plan, cardTable(hero)).preview;
 }
 
+// Only suggest a change to this turn's actual plays. Never inspect the draw order,
+// roll a new seed, or recommend surviving a turn that would already end in a loss.
+function lossReview(hero: Hero, plan: CardPlan, table: Table, choices: (Choice | undefined)[], left: number) {
+  const c = hero.combat!;
+  const direct = plan.plays.find(p => p.target === 2);
+  const reason = '对手还剩 ' + left + ' 生命。' + (direct ? '没能撑到直击出手。' : '');
+  if (plan.item) return reason + '使用道具会占用整轮，留意两路合计承伤。';
+  function alternative(plays: CardPlan['plays'], action: string) {
+    const { changes, preview } = resolve(hero, { ...plan, plays }, table);
+    if (preview.reason || !changes.hp || (changes.enemyHp && c.round === ROUND_LIMIT)) return;
+    if (!changes.enemyHp && c.mode === 'trial' && (changes.triggerCount ?? 0) < trialGoal(c.level)) return;
+    return reason + '若' + action + '，本轮' + (changes.enemyHp ? '可保留 ' + changes.hp + ' 生命。' : '就能击败对手。');
+  }
+  if (direct) {
+    const other = plan.plays.find(p => p !== direct)!;
+    const target = 1 - other.target;
+    const enemy = table.enemies[target].name;
+    const redirect = alternative([other, { ...direct, target }], '把直击的「' + choices[2]!.card.name + '」改接「' + enemy + '」')
+      ?? alternative([other, { index: direct.index, target, as: 'guard' }], '把直击那张牌转为防御，改接「' + enemy + '」');
+    if (redirect) return redirect;
+  }
+  const [a, b] = plan.plays;
+  return alternative([{ ...a, target: b.target }, { ...b, target: a.target }], '交换两张牌的位置')
+    ?? reason + '留意交锋加成和直击前的承伤。';
+}
+
 export function playCards(hero: Hero, plan: CardPlan | 'retreat'): Hero {
   const c = hero.combat;
   if (!c?.cards) throw new Error('当前没有手牌战斗。');
@@ -263,7 +289,7 @@ export function playCards(hero: Hero, plan: CardPlan | 'retreat'): Hero {
     }
     return settle(updated, next, 'win', '胜利时剩余 ' + next.hp + ' 生命。');
   }
-  if (!next.hp) return settle(updated, next, 'loss', '对手还剩 ' + next.enemyHp + ' 生命。留意交锋加成和直击前的承伤。');
+  if (!next.hp) return settle(updated, next, 'loss', lossReview(hero, plan, table, choices, next.enemyHp));
   if (c.round >= ROUND_LIMIT) return settle(updated, next, 'loss', '达到回合上限。试试留一张强攻，在攻势较弱时直击。');
   return { ...updated, combat: {
     ...next, round: c.round + 1, seed: nextSeed(c.seed), cards: deal(c.cards, keep),

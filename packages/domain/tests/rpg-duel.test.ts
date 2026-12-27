@@ -151,6 +151,20 @@ describe('手牌战斗与快照', () => {
     expect(survivor.combat).toMatchObject({ hp: 1, savedOnce: true });
   });
 
+  it('败局只提示同一手牌可行的改法，不泄露未来或把超时当作可救回的局面', () => {
+    const h = patch(tutorial(), { hp: 5 });
+    const rush = { plays: [{ index: 0, target: 0 }, { index: 3, target: 2 }] };
+    const cover = { plays: [rush.plays[0], { index: 3, target: 1, as: 'guard' as const }] };
+    const saved = playCards(h, cover);
+    expect(saved.combat?.hp).toBe(4);
+    const loss = playCards(h, rush);
+    expect(loss.result?.outcome).toBe('loss');
+    expect(loss.result?.summary).toContain('转为防御，改接「佯攻」，本轮可保留 4 生命');
+    expect(load(loss)).toEqual(loss);
+    expect(playCards(patch(h, { round: 18 }), rush).result?.summary).not.toContain('可保留');
+    expect(playCards(patch(h, { enemyHp: 12 }), rush).result?.summary).toContain('本轮就能击败对手');
+  });
+
   it.each([
     ['C02', 2, 'guard'], ['C03', 2, 'strong'], ['C05', 1, 'web'], ['C06', 2, 'strong'],
     ['C07', 3, 'basic'], ['M13', 2, 'guard'], ['M13', 3, 'strong'],
