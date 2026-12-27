@@ -141,7 +141,7 @@ export default function App() {
   }, [back, navigate]);
 
   const header = path === '/' ? undefined : (
-    <header className="sticky top-0 z-20 border-b border-(--app-border) bg-(--app-surface-strong) backdrop-blur-sm">
+    <header className="sticky top-0 z-20 border-b border-(--app-border) bg-(--app-surface-strong)">
       <div className="mx-auto flex min-h-14 w-full max-w-3xl items-center gap-1 px-1">
         <button type="button" onClick={back} aria-label="返回" className={button}><ArrowLeft size={22} /></button>
         <span className="flex-1 truncate text-base font-semibold" aria-live="polite">{title}</span>
