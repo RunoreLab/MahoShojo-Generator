@@ -1,0 +1,116 @@
+package me.colanns.mahoshojo.mobile
+
+import android.app.Activity
+import android.content.Context
+import android.webkit.WebSettings
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+
+interface MobileOwner {
+    val filesHost: MobileFiles
+    val links: MobileLinks
+}
+
+fun bindMobileView(activity: AppCompatActivity, webView: WebView) {
+    (activity as MobileOwner).links.bind(webView)
+    webView.settings.apply {
+        allowFileAccess = false
+        javaScriptCanOpenWindowsAutomatically = false
+        setGeolocationEnabled(false)
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        setSupportMultipleWindows(false)
+    }
+    val root = activity.findViewById<android.view.View>(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+        val edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+            WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+        view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
+        WindowInsetsCompat.CONSUMED
+    }
+    ViewCompat.requestApplyInsets(root)
+    activity.onBackPressedDispatcher.addCallback(activity, object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new Event('mobileback', {cancelable:true}))"
+            ) { unhandled -> if (unhandled != "false") activity.moveTaskToBack(true) }
+        }
+    })
+}
+
+// 两个候选同进程内各自共用一份实例。页面重建不会重启生成或更换连接。
+private class Services(context: Context) {
+    val local = LocalStore(context)
+    val cards = Cards(context)
+    val direct = Direct(context)
+}
+
+internal fun failure(reason: String) = JSONObject().put("ok", false).put("error", reason)
+internal fun success(data: JSONObject) = JSONObject().put("ok", true).put("data", data)
+
+object MobileHost {
+    private val worker = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(12))
+    private var shared: Services? = null
+
+    @Synchronized
+    private fun services(context: Context) =
+        shared ?: Services(context.applicationContext).also { shared = it }
+
+    fun execute(activity: Activity, request: JSONObject, reply: (JSONObject) -> Unit) {
+        val op = request.opt("operation") as? String
+        val payload = request.optJSONObject("payload")
+        if (payload == null || op == null || request.length() != 2) {
+            reply(failure("无效的移动端请求"))
+            return
+        }
+        if (op == "takeLink") {
+            activity.runOnUiThread {
+                val owner = activity as? MobileOwner
+                if (owner == null || payload.length() != 0) reply(failure("无效的页面请求"))
+                else reply(success(owner.links.take()))
+            }
+            return
+        }
+        if (op == "exportFile" || op == "shareFile") {
+            val owner = activity as? MobileOwner
+            if (owner == null) reply(failure("请重新打开页面"))
+            else activity.runOnUiThread { owner.filesHost.begin(op, payload, reply) }
+            return
+        }
+        try {
+            worker.execute {
+                val result = try {
+                    val host = services(activity)
+                    success(when (op) {
+                        "rpgRead", "rpgWrite" -> host.local.call(op, payload)
+                        "cardList", "cardGet", "cardPut", "cardInsert", "cardDelete",
+                        "cardRestore", "cardPurge" -> host.cards.call(op, payload)
+                        "directProfile", "directSave", "directDelete", "directStart", "directPoll",
+                        "directCurrent", "directCancel" -> host.direct.call(op, payload)
+                        else -> throw IllegalArgumentException()
+                    })
+                } catch (e: LocalStoreError) {
+                    failure(e.code)
+                } catch (e: CardsError) {
+                    failure(e.message ?: "本地卡操作失败")
+                } catch (e: DirectError) {
+                    failure(e.message ?: "直连操作失败")
+                } catch (_: VaultError) {
+                    failure("无法使用设备安全凭据，请解锁后重试")
+                } catch (_: Exception) {
+                    failure("操作未完成，请检查数据和设备可用空间")
+                }
+                reply(result)
+            }
+        } catch (_: RejectedExecutionException) {
+            reply(failure("设备繁忙，请稍后重试"))
+        }
+    }
+}
