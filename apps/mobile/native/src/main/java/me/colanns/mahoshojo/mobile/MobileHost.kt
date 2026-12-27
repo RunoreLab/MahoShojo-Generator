@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
+import android.util.TypedValue
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
@@ -16,6 +17,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import org.json.JSONObject
 
 interface MobileOwner {
@@ -53,6 +55,20 @@ fun bindMobileView(activity: AppCompatActivity, webView: WebView) {
         setGeolocationEnabled(false)
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         setSupportMultipleWindows(false)
+    }
+    // 避免调整字号时销毁输入中的页面。WebView 的缩放只有一个百分比，
+    // 以 16sp 正文为基准，使用系统的 sp 转换以兼容非线性字体缩放。
+    fun updateTextZoom() {
+        val metrics = activity.resources.displayMetrics
+        val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, metrics)
+        val zoom = (100f * size / (16f * metrics.density)).roundToInt()
+        if (webView.settings.textZoom != zoom) webView.settings.textZoom = zoom
+    }
+    updateTextZoom()
+    activity.addOnConfigurationChangedListener {
+        webView.post {
+            if (!activity.isDestroyed && !activity.isFinishing) updateTextZoom()
+        }
     }
     val root = activity.findViewById<android.view.View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
