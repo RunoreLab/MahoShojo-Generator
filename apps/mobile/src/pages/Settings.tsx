@@ -1,0 +1,118 @@
+import { useEffect, useState } from 'react';
+import { Button } from '@mahoshojo/ui-web/card-library';
+import { AppearanceSettingsSection } from '@mahoshojo/ui-web/settings';
+import { KeyRound, ShieldCheck } from 'lucide-react';
+import { MobileError, runtime } from '../platform/bridge';
+import { readProfile, removeProfile, saveProfile, type DirectProfile } from '../platform/direct';
+import { useLeaveGuard } from '../platform/navigation';
+
+const input = 'mt-1 block w-full min-h-12 rounded-lg border border-(--app-border-strong) bg-(--app-surface) px-3 text-base text-(--app-text)';
+function blank() {
+  return { name: '', baseUrl: '', model: '', apiKey: '', allowPublicHttp: false };
+}
+
+export default function Settings({ navigate }: { navigate: (href: string) => void }) {
+  const [profile, setProfile] = useState<DirectProfile | null>();
+  const [draft, setDraft] = useState(blank);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+
+  useLeaveGuard(() => dirty || saving, '连接设置尚未确认保存，离开后需重新填写。确定离开？');
+  function reset(value: DirectProfile | null) {
+    setProfile(value);
+    setDraft(value ? { name: value.name, model: value.model, baseUrl: value.baseUrl,
+      allowPublicHttp: value.allowPublicHttp, apiKey: '' } : blank());
+    setDirty(false);
+  }
+  useEffect(() => {
+    let live = true;
+    setError('');
+    void readProfile().then(value => { if (live) reset(value); })
+      .catch(() => { if (live) setError('无法读取本机连接，请检查设备。'); });
+    return () => { live = false; };
+  }, [reload]);
+
+  const cleartext = /^http:\/\//i.test(draft.baseUrl.trim());
+  function edit(change: Partial<typeof draft>) {
+    setDraft({ ...draft, ...change });
+    setDirty(true);
+    setMessage('');
+  }
+
+  async function apply(remove: boolean) {
+    if (saving || profile === undefined) return;
+    const question = remove ? '删除此连接和本机保存的密钥？' :
+      profile?.hasKey && !draft.apiKey ? '本次没有填写密钥，将删除旧密钥并以无密钥方式连接。确定保存？' : '';
+    if (question && !window.confirm(question)) return;
+    setMessage('');
+    setError('');
+    setSaving(true);
+    try {
+      if (remove && profile) {
+        await removeProfile(profile.id);
+        reset(null);
+        setMessage('已删除连接和密钥。');
+      } else {
+        const saved = await saveProfile({
+          ...draft, name: draft.name.trim(), baseUrl: draft.baseUrl.trim(),
+          model: draft.model.trim(), allowPublicHttp: cleartext && draft.allowPublicHttp,
+        });
+        reset(saved);
+        setMessage('已在本机保存，尚未发送请求。');
+      }
+    } catch (caught) {
+      setError(caught instanceof MobileError ? caught.message : '未能确认本机配置，请重新读取。');
+      setDraft(value => ({ ...value, apiKey: '' }));
+    } finally { setSaving(false); }
+  }
+
+  return <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 py-5 pb-10">
+    <section aria-labelledby="connection" className="rounded-2xl border border-(--app-border) bg-(--app-surface) p-4 shadow-sm">
+      <h1 className="flex items-center gap-2 text-lg font-semibold" id="connection"><KeyRound size={20} aria-hidden />模型连接</h1>
+      <p className="mt-1 text-sm text-(--app-text-muted)">支持一个 OpenAI 兼容接口。生成由本机直连该服务，费用按服务商规则结算。</p>
+      {profile && <p className="mt-3 flex items-center gap-2 text-sm">
+        <ShieldCheck size={18} className="shrink-0" aria-hidden />{profile.name} · {profile.hasKey ? '密钥已保存在本机' : '无密钥'}
+      </p>}
+      {profile !== undefined && <form onSubmit={event => { event.preventDefault(); void apply(false); }} autoComplete="off">
+        <fieldset className="mt-4 min-w-0 space-y-3 text-sm" disabled={saving}>
+          <label className="block">连接名称
+            <input className={input} value={draft.name} required maxLength={120} placeholder="我的模型"
+              onChange={e => edit({ name: e.target.value })} />
+          </label>
+          <label className="block">接口根地址
+            <input className={input} type="url" autoCapitalize="none" spellCheck={false} required maxLength={2048}
+              placeholder="https://example.com/v1" value={draft.baseUrl}
+              onChange={e => edit({ baseUrl: e.target.value, allowPublicHttp: false, apiKey: '' })} />
+          </label>
+          {cleartext && <label className="flex items-start gap-3 rounded-lg border border-(--app-border-strong) p-3">
+            <input type="checkbox" className="mt-1 size-5 shrink-0" checked={draft.allowPublicHttp} required
+              onChange={e => edit({ allowPublicHttp: e.target.checked })} />
+            我了解 HTTP 会明文传输密钥和内容，允许此地址使用 HTTP。
+          </label>}
+          <label className="block">模型 ID
+            <input className={input} autoCapitalize="none" spellCheck={false} required maxLength={256} value={draft.model}
+              onChange={e => edit({ model: e.target.value })} />
+          </label>
+          <label className="block">API Key（可选）
+            <input className={input} type="password" autoComplete="new-password" maxLength={8192}
+              spellCheck={false} value={draft.apiKey} onChange={e => edit({ apiKey: e.target.value })} />
+          </label>
+          <p className="text-(--app-text-muted)">请核对服务地址。密钥不回显，修改地址即清空已填密钥。留空保存将移除旧密钥。</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" disabled={!dirty} variant="primary" className="min-h-12 flex-1">{saving ? '处理中…' : '保存连接'}</Button>
+            {profile && <Button variant="danger" onClick={() => void apply(true)}>删除连接</Button>}
+          </div>
+        </fieldset>
+      </form>}
+      {message && <p role="status" className="mt-2 text-sm">{message}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-(--app-accent-strong)">{error}</p>}
+      {error && profile === undefined && <Button onClick={() => setReload(n => n + 1)}>重新读取</Button>}
+      <Button className="mt-2 w-full" variant="link" onClick={() => navigate('/writing')}>打开随笔与最近一次生成</Button>
+    </section>
+    <AppearanceSettingsSection />
+    <p className="text-center text-xs text-(--app-text-muted)">Android · {runtime() === 'tauri' ? 'Tauri' : runtime() === 'capacitor' ? 'Capacitor' : '浏览器预览'} · 功能验证版<br />两个验证包的数据各自独立。卸载前请导出作品。</p>
+  </div>;
+}

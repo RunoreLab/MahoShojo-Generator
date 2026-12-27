@@ -1,0 +1,25 @@
+@import 'tailwindcss' source('.');
+@import '@mahoshojo/ui-web/styles.css';
+@import '@mahoshojo/ui-web/product-shell.css';
+@import '@mahoshojo/ui-web/arena.css';
+@import '@mahoshojo/ui-web/markdown.css';
+
+@custom-variant dark (&:where([data-color-mode='dark'], [data-color-mode='dark'] *));
+
+html {
+  scroll-padding-block-start: 4rem;
+}
+body {
+  margin: 0;
+  background: var(--app-page-bg);
+  background-attachment: fixed;
+  background-size: cover;
+  min-height: 100vh;
+  color: var(--app-text);
+}
+:where(input, select, textarea, button, a) {
+  touch-action: manipulation;
+}
+:where(p, h1, h2, h3, label) {
+  overflow-wrap: anywhere;
+}
