@@ -65,13 +65,16 @@ const ExportProgress = ({ progress }: { progress: ArchiveExportProgress }) => {
   );
 };
 
-export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) => {
+export const LocalArchivePanel = ({
+  model, actions, limits, cardsOnly = false,
+}: LocalArchiveView & { readonly cardsOnly?: boolean }) => {
+  const title = cardsOnly ? '卡片归档' : '卡片与 Web 包归档';
   // 存储不可用时整个界面进入只读说明态。这与「库里没有数据」是两种完全不同的情况：
   // DESK-PROD-003 明确禁止把失败显示成「没有数据」，而两者在界面上如果都只是"没有条目"，
   // 用户会去检查自己的库，而不是去查存储初始化为什么失败。
   if (model.storageError !== null) {
     return (
-      <Panel title="卡片与 Web 包归档">
+      <Panel title={title}>
         <ErrorNote testId="archive-storage-error" message={`本地库存储不可用：${model.storageError}`} />
         <p className="mt-2 text-sm text-(--app-text-muted)">
           导入与导出都需要读取本机存储。当前无法访问存储，因此没有可导出的内容。
@@ -85,10 +88,12 @@ export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) 
 
   return (
     <div className="flex flex-col gap-4" data-testid="local-archive-panel">
-      <Panel title="卡片与 Web 包归档">
+      <Panel title={title}>
         <p className="text-sm text-(--app-text-muted)">
-          把本机的数据卡与 Web 包打包成一个归档文件。单个归档上限 {formatBytes(limits.maxArchiveBytes)}。
-          独立图片不在此归档中，请使用图片库的单图导出。
+          {cardsOnly
+            ? '仅打包本机数据卡，不含独立图片或其他作品。暂不支持导入含 Web 包的归档。'
+            : '把本机的数据卡与 Web 包打包成一个归档文件。独立图片不在此归档中，请使用图片库的单图导出。'}
+          单个归档上限 {formatBytes(limits.maxArchiveBytes)}。
           <br />
           归档<strong>不包含</strong> AI Provider 凭据、账号信息或服务器凭据；换设备后需要重新配置这些。
         </p>
@@ -99,7 +104,7 @@ export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) 
           onClick={actions.startExport}
           className="mt-3 min-h-11 px-4"
         >
-          {model.exporting ? '正在导出…' : '导出卡片与 Web 包归档'}
+          {model.exporting ? '正在导出…' : '导出' + title}
         </Button>
         {model.exportProgress !== null && <ExportProgress progress={model.exportProgress} />}
         {model.exportError !== null && (
@@ -145,13 +150,17 @@ export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) 
                 共 {preflight.cardCount} 条，将写入 {preflight.willWriteCardCount} 条
                 {preflight.skippedCardCount > 0 ? `，跳过 ${preflight.skippedCardCount} 条（本机已有）` : ''}
               </dd>
-              <dt className="text-(--app-text-muted)">Web 包</dt>
-              <dd data-testid="archive-preflight-packages">
-                共 {preflight.webPackageCount} 条，将写入 {preflight.willWriteWebPackageCount} 条
-                {preflight.skippedWebPackageCount > 0
-                  ? `，跳过 ${preflight.skippedWebPackageCount} 条（本机已有）`
-                  : ''}
-              </dd>
+              {(!cardsOnly || preflight.webPackageCount > 0) && (
+                <>
+                  <dt className="text-(--app-text-muted)">Web 包</dt>
+                  <dd data-testid="archive-preflight-packages">
+                    共 {preflight.webPackageCount} 条，将写入 {preflight.willWriteWebPackageCount} 条
+                    {preflight.skippedWebPackageCount > 0
+                      ? `，跳过 ${preflight.skippedWebPackageCount} 条（本机已有）`
+                      : ''}
+                  </dd>
+                </>
+              )}
             </dl>
             <p className="mt-2 text-xs text-(--app-text-subtle)">
               已存在的记录不会被覆盖（existing-wins）。导入不会创建 AI Provider，也不会发起网络请求。
@@ -184,8 +193,10 @@ export const LocalArchivePanel = ({ model, actions, limits }: LocalArchiveView) 
           <div data-testid="archive-report" className="mt-3 rounded-lg border border-(--app-border) p-3">
             <h3 className="text-sm font-medium">导入结果</h3>
             <p className="mt-1 text-sm" data-testid="archive-report-summary">
-              写入 {model.report.succeededCardIds.length} 张数据卡、
-              {model.report.succeededWebPackageIds.length} 个 Web 包；
+              写入 {model.report.succeededCardIds.length} 张数据卡
+              {(!cardsOnly || model.report.succeededWebPackageIds.length > 0) && (
+                <>、{model.report.succeededWebPackageIds.length} 个 Web 包</>
+              )}。
               跳过 {model.report.skipped.length} 条；失败 {model.report.failed.length} 条。
             </p>
             {model.report.skipped.length > 0 && (

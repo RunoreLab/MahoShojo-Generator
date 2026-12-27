@@ -43,6 +43,8 @@ export const useLocalArchiveView = (
 export interface LocalArchiveSectionProps {
   readonly host: LocalArchiveHost;
   readonly maxArchiveBytes: number;
+  /** 仅调整宿主能力说明。宿主必须在预检阶段拒绝含 Web 包的归档。 */
+  readonly cardsOnly?: boolean;
 }
 
 /**
@@ -51,7 +53,7 @@ export interface LocalArchiveSectionProps {
  * 宿主只需要提供 `host` 与长度上限，其余全部共用：状态机、预检门槛、进度语义、错误通道分离，
  * 以及「先展示摘要再让用户决定」这条 `DESK-052` 的要求。
  */
-export const LocalArchiveSection = ({ host, maxArchiveBytes }: LocalArchiveSectionProps) => {
+export const LocalArchiveSection = ({ host, maxArchiveBytes, cardsOnly = false }: LocalArchiveSectionProps) => {
   const view = useLocalArchiveView(host, { maxArchiveBytes });
-  return <LocalArchivePanel {...view} />;
+  return <LocalArchivePanel {...view} cardsOnly={cardsOnly} />;
 };

@@ -79,6 +79,19 @@ it('keeps preflight, cancellation and one confirmed import while shared buttons 
   expect(submit).not.toHaveBeenCalled();
 });
 
+it('describes a cards-only host without advertising unavailable export tools', async () => {
+  const host = makeHost();
+  await act(async () => root.render(<LocalArchiveSection host={host} maxArchiveBytes={1024} cardsOnly />));
+  expect(button('export-start').textContent).toBe('导出卡片归档');
+  expect(container.textContent).toContain('暂不支持导入含 Web 包的归档');
+  expect(container.textContent).not.toContain('请使用图片库');
+  await click('import-pick');
+  expect(button('import-confirm')).not.toBeNull();
+  expect(container.querySelector('[data-testid="archive-preflight-packages"]')).toBeNull();
+  await click('import-confirm');
+  expect(container.querySelector('[data-testid="archive-report-summary"]')?.textContent).not.toContain('Web 包');
+});
+
 it('respects host fieldset disabling without starting an import or export', async () => {
   const host = makeHost();
   await act(async () => root.render(<fieldset disabled><LocalArchiveSection host={host} maxArchiveBytes={1024} /></fieldset>));
