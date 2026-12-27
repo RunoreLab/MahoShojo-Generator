@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  activeHero, BOSSES, cardStats, cardTable, emptyWorld, enlist, heroStats, playCards, PRESETS, previewPlan, startDuel,
-  techniques, trialGoal, type Blueprint, type CardPlan, type CardPlay, type Encounter, type Hero,
+  activeHero, BOSSES, cardStats, cardTable, emptyWorld, enlist, hasTrial, heroStats, learningOffers, parseWorld,
+  playCards, prepareDeck, PRESETS, previewPlan, startDuel, techniques, TRIALS, trialGoal,
+  type Blueprint, type CardPlan, type CardPlay, type Encounter, type Hero,
 } from '../src/rpg';
 
 type Strategy = 'attack' | 'match' | 'tactic';
@@ -151,4 +152,43 @@ describe('牌组实战对照 · 不消耗金币和道具', () => {
       }
     }
   }, 180000);
+
+  it('整档从初战到满级，不使用金币或道具也能学招、通过全部试炼并开启极限', () => {
+    const totals: number[] = [];
+    const progress = full ? PRESETS : [PRESETS[0]];
+    for (const card of progress) {
+      let hero = activeHero(enlist(emptyWorld(), card, 'journey', 2077))!;
+      let battles = 0;
+      const fight = (target: Encounter) => {
+        hero = startDuel(hero, target);
+        while (hero.combat) hero = playCards(hero, choose(hero, 'tactic'));
+        battles++;
+        if (hero.result?.outcome === 'win' && target.mode === 'duel') {
+          const free = learningOffers(hero, target.card.id).find(o => o.price === 0);
+          if (free) {
+            hero = prepareDeck(hero, { kind: 'learn', id: free.card.id, price: 0 });
+            if (hero.deck!.learned.length <= 2) {
+              hero = prepareDeck(hero, { kind: 'replace', index: 2 + hero.deck!.learned.length, id: free.card.id });
+            }
+          }
+        }
+        hero = parseWorld(JSON.stringify({ ...emptyWorld(), heroes: [hero], activeId: hero.id })).heroes[0];
+      };
+      fight({ mode: 'tutorial' });
+      for (let n = 0; n < 170 && hero.level < 30; n++) {
+        const trial = TRIALS.find(l => hero.level >= l && !hasTrial(hero, l));
+        if (trial) fight({ mode: 'trial', level: trial });
+        else fight({ mode: 'duel', offset: 0, card: PRESETS[n % PRESETS.length] });
+      }
+      expect(hero.level, card.name).toBe(30);
+      for (let n = 0; n < 15 && !hasTrial(hero, 30); n++) fight({ mode: 'trial', level: 30 });
+      expect(TRIALS.every(level => hasTrial(hero, level)), card.name).toBe(true);
+      expect(startDuel(hero, { mode: 'master', id: 'M13' }).combat?.level).toBe(30);
+      expect(hero.deck?.learned.every(l => !l.paid)).toBe(true);
+      expect(hero.coins).toBeGreaterThan(0);
+      expect(hero.bag).toEqual({ potion: 1, tonic: 0, bomb: 0 });
+      totals.push(battles);
+    }
+    if (full) console.info('满级含试炼', totals.length, totals.reduce((sum, n) => sum + n, 0), Math.min(...totals), Math.max(...totals));
+  }, 60000);
 });
