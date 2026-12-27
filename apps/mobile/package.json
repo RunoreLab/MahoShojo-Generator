@@ -1,0 +1,45 @@
+{
+  "name": "@mahoshojo/mobile",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "content": "node ../../scripts/generate-encyclopedia-content.mjs --target mobile",
+    "dev": "pnpm run content && vite",
+    "build": "pnpm run content && pnpm run typecheck && vite build",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests vite.config.ts vitest.config.ts",
+    "test": "vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.7.2",
+    "@capacitor/core": "8.7.2",
+    "@mahoshojo/ai-core": "workspace:*",
+    "@mahoshojo/contracts": "workspace:*",
+    "@mahoshojo/domain": "workspace:*",
+    "@mahoshojo/local-library": "workspace:*",
+    "@mahoshojo/ui-web": "workspace:*",
+    "@tauri-apps/api": "^2.13.0",
+    "lucide-react": "1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@mahoshojo/web-package": "workspace:*",
+    "fflate": "^0.8.4",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
+    "@tauri-apps/cli": "2.13.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "typescript": "^5",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
