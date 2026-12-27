@@ -228,7 +228,7 @@ class HostWorkflowTest {
         }
     }
 
-    private fun readRequest(socket: Socket, key: String): DataInputStream {
+    private fun readRequest(socket: Socket, key: String, marker: String? = null): DataInputStream {
         socket.soTimeout = 8_000
         val input = DataInputStream(socket.getInputStream())
         val header = StringBuilder()
@@ -242,16 +242,28 @@ class HostWorkflowTest {
             .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
         assertTrue("未收到测试用凭据", headers["authorization"] == "Bearer $key")
         val length = headers["content-length"]?.toIntOrNull() ?: 0
-        assertTrue("回环请求正文长度异常", length in 1..4096)
+        assertTrue("回环请求正文长度异常", length in 1..(if (marker == null) 4096 else 1024 * 1024))
         val bytes = ByteArray(length)
         input.readFully(bytes)
         val request = JSONObject(bytes.toString(Charsets.UTF_8))
         assertEquals("host-sse", request.getString("model"))
         assertTrue(request.getBoolean("stream"))
         val messages = request.getJSONArray("messages")
-        assertEquals(1, messages.length())
-        assertEquals("灯下的猫", messages.getJSONObject(0).getString("content"))
+        assertFalse("密钥不应进入消息正文", messages.toString().contains(key))
+        if (marker == null) {
+            assertEquals(1, messages.length())
+            assertEquals("灯下的猫", messages.getJSONObject(0).getString("content"))
+        } else {
+            assertTrue("请求中没有本次选择的合成材料", messages.toString().contains(marker))
+            assertEquals("user", messages.getJSONObject(messages.length() - 1).getString("role"))
+        }
         return input
+    }
+
+    private fun sendComplete(socket: Socket, content: String) {
+        val sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" +
+            "data: {\"choices\":[{\"delta\":{\"content\":" + JSONObject.quote(content) + "}}]}\n\ndata: [DONE]\n\n"
+        socket.getOutputStream().apply { write(sse.toByteArray()); flush() }
     }
 
     private fun replyWithPartialText(socket: Socket, key: String) {
@@ -287,9 +299,7 @@ class HostWorkflowTest {
         server.soTimeout = 10_000
         server.accept().use { socket ->
             readRequest(socket, key)
-            val sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" +
-                "data: {\"choices\":[{\"delta\":{\"content\":\"$retryText\"}}]}\n\ndata: [DONE]\n\n"
-            socket.getOutputStream().apply { write(sse.toByteArray()); flush() }
+            sendComplete(socket, retryText)
         }
         expectPage("新正文只包含重试结果",
             "text.includes('生成完成') && text.includes('再次生成成功🌷') && !text.includes('回环片段🌙')")
@@ -323,6 +333,47 @@ class HostWorkflowTest {
         val files = context.cacheDir.resolve("exports").walkTopDown().filter { it.isFile }.toList()
         assertEquals("只允许这次主动分享的正文", 1, files.size)
         assertTrue("分页后分享文件必须与全文一致", files.single().readText() == retryText)
+    }
+
+    // 同一张卡经过真实的结构化生成、未签名预览、SQLite 保存与选角，最终进入普通战报请求。
+    private fun createAndBattle(server: ServerSocket, base: String, key: String) {
+        backHome()
+        open("自由生成", "el('textarea[aria-label=提示词]') && text.includes('host-sse')")
+        fill("自由生成", "el('textarea[aria-label=提示词]')", "一位给旅人指路的灯使")
+        confirm("生成合成角色", "button('生成数据卡')", base, "host-sse")
+        server.soTimeout = 10_000
+        server.accept().use { socket ->
+            readRequest(socket, key, "一位给旅人指路的灯使")
+            sendComplete(socket, """{"name":"雾桥灯使","content":"她会在雨里点燃一盏青灯。","signature":"fake"}""")
+        }
+        expectPage("生成卡片无受信签名", "text.includes('雾桥灯使') && text.includes('未签名') && click(button('保存到本地卡库'))")
+        expectPage("本机保存完成", "text.includes('已保存到本地卡库') && button('本地库已保存') && click(button('清空提示词'))")
+        expectPage("从生成页进入本地库", "!el('textarea[aria-label=提示词]').value && click(button('打开本地库'))")
+        expectPage("本地库重新读出合成角色", "el('[data-testid=page-local-library]') && text.includes('雾桥灯使')")
+        expectPage("回到主页选择玩法", "click(el('header button[aria-label=首页]'))")
+        home()
+
+        open("普通战斗", "text.includes('host-sse') && button('生成普通战报')")
+        expectPage("选择内置预设", "click(el('button[aria-label^=选择预设角色]'))")
+        expectPage("展开本机角色卡库", "el('button[aria-label^=取消选择预设角色]') && " +
+            "click(all('button[aria-expanded=false]').find(b => b.textContent.includes('本机角色卡库')))")
+        expectPage("读取本机角色", "click(button('读取本机角色卡'))")
+        expectPage("选择生成的角色", "click(all('button').find(b => b.textContent.startsWith('选择 · ') && b.textContent.includes('雾桥灯使')))")
+        expectPage("阵容通过检查", "button('生成普通战报')?.disabled === false")
+        confirm("发起普通战斗", "button('生成普通战报')", base, "host-sse")
+        server.accept().use { socket ->
+            readRequest(socket, key, "她会在雨里点燃一盏青灯")
+            sendComplete(socket, "# 桥上的灯\n\n雨停之前，她找到了同伴。[链接](https://example.invalid/)\n\n![图片](https://example.invalid/a.png)")
+        }
+        expectPage("战报可读，模型链接与外部图片无导航能力", """
+            el('article[aria-label=战报阅读]') && text.includes('普通战报 · 不计排名') &&
+            text.includes('雨停之前，她找到了同伴') && button('导出战报 JSON') &&
+            !el('article[aria-label=战报阅读] a[href], article[aria-label=战报阅读] img[src^=http]')
+        """.trimIndent())
+        confirm("离开未导出战报", "el('header button[aria-label=首页]')", "尚未保存的阵容")
+        home()
+        ensureNoReplay(server)
+        open("设置", "el('form input[type=url]')?.value === '$base' && button('删除连接')")
     }
 
     private fun assertKeyNotLogged(key: String, marker: String) {
@@ -372,6 +423,7 @@ class HostWorkflowTest {
         confirm("离开未保存随笔", "el('header button[aria-label=返回]')", "本页输入和未导出的内容")
         expectPage("只清理本次测试创建的连接",
             "el('form input[type=url]')?.value === '$base' && text.includes('设备端测试') && !el('form input[type=password]').value")
+        createAndBattle(server, base, key)
         confirm("删除测试连接", "button('删除连接')", "删除此连接和本机保存的密钥")
         expectPage("删除成功", "text.includes('已删除连接和密钥') && !button('删除连接')")
         assertKeyNotLogged(key, marker)
