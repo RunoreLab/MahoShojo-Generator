@@ -12,7 +12,8 @@
     "test": "vitest run",
     "tauri": "tauri",
     "android:build": "node scripts/build-poc.mjs",
-    "android:test": "node scripts/test-poc.mjs"
+    "android:test": "node scripts/test-poc.mjs",
+    "android:measure": "node scripts/measure-poc.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.7.2",
