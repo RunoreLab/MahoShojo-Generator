@@ -211,6 +211,22 @@ describe('双端历练页面', () => {
     expect(generate).toHaveBeenCalledWith({ name: '远灯', text: excerpt }, expect.any(AbortSignal));
     expect(JSON.stringify(read())).not.toMatch(/历史记录|不想发送的背景/);
   });
+  it('换卡后清空同名条目的筛选条件，默认只加入推荐资料并等待确认发送', async () => {
+    await mount(storageOf().storage);
+    await click('导入角色卡');
+    readRandom.mockResolvedValueOnce({ name: '灯一', 能力: '点灯芯', 背景: '旧背景' })
+      .mockResolvedValueOnce({ name: '灯二', 能力: '点灯芯', 背景: '新背景', 备注: '手写笔记' });
+    await click('随机匹配角色');
+    await fill('搜索自定义设定', '旧背景');
+    await click('随机匹配角色');
+    expect(readText('搜索自定义设定')).toBe('');
+    expect(host.textContent).toContain('新背景');
+    await click('加入推荐项 · 1 条');
+    expect(readText('设定摘录')).toBe('能力 · 点灯芯');
+    expect(generate).not.toHaveBeenCalled();
+    await click('发送摘录并生成一次');
+    expect(generate).toHaveBeenCalledWith({ name: '灯二', text: '能力 · 点灯芯' }, expect.any(AbortSignal));
+  });
   it('随机匹配和粘贴共用原文处理，手写时丢弃晚到响应，切换后清理上一张卡的候选字段', async () => {
     await mount(storageOf().storage);
     await click('导入角色卡');

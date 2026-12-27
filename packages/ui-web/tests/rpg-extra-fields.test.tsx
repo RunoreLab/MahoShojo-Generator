@@ -13,7 +13,7 @@ it('自定义设定按筛选加入，不覆盖、剪断或重复追加，不可�
   let current = original;
   function Review({ busy }: { busy: boolean }) {
     const [text, setText] = useState(original);
-    return <ExtraFields fields={lines} text={text} disabled={busy} onChange={(next) => { current = next; setText(next); }} />;
+    return <ExtraFields fields={lines} recommendedCount={1} text={text} disabled={busy} onChange={(next) => { current = next; setText(next); }} />;
   }
   const buttons = () => [...host.querySelectorAll('button')];
   try {

@@ -16,7 +16,7 @@ function object(value: unknown): Record<string, unknown> {
 }
 
 /** Only known fields enter the excerpt automatically. Other material stays local for review. */
-export function reviewCard(input: unknown): { source: RpgSource; truncated: boolean; customFields: string[] } {
+export function reviewCard(input: unknown): { source: RpgSource; truncated: boolean; customFields: string[]; recommendedCount: number } {
   const card = object(input);
   const kind = inferCharacterKind(card);
   if (kind === 'unknown' || isGeneralScenarioCard({ ...card }) || isScenarioCard(card)) {
@@ -69,7 +69,7 @@ export function reviewCard(input: unknown): { source: RpgSource; truncated: bool
   return {
     source: { name: excerpt(name, 60), text: excerpt(text, 6000) },
     truncated: truncated || text.length > 6000 || extra.truncated,
-    customFields: extra.customFields,
+    customFields: extra.customFields, recommendedCount: extra.recommendedCount,
   };
 }
 

@@ -18,7 +18,7 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
 }) {
   const [name, setName] = useState('');
   const [text, setText] = useState('');
-  const [customFields, setCustomFields] = useState<string[]>([]);
+  const [custom, setCustom] = useState({ fields: [] as string[], recommendedCount: 0, revision: 0 });
   const [pasteDirty, setPasteDirty] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(true);
   const [settingsOpened, setSettingsOpened] = useState(false);
@@ -59,7 +59,9 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
     edit();
     setName(draft.source.name);
     setText(draft.source.text);
-    setCustomFields(draft.customFields);
+    setCustom(prev => ({
+      fields: draft.customFields, recommendedCount: draft.recommendedCount, revision: prev.revision + 1,
+    }));
     setReviewOpen(true);
     const message = draft.source.text ? '已在本机提取角色资料，可以继续编辑。'
       : draft.customFields.length ? '发现自定义设定，请在下方选取要加入摘录的内容。'
@@ -121,7 +123,7 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
           <CollapsibleSection title={sectionTitle(PenLine, '检查或填写资料')} open={reviewOpen} onOpenChange={setReviewOpen} keepMounted
             description={<span className="[overflow-wrap:anywhere]">
               {name.trim() || '可直接填写角色名和设定'} · 摘录 {text.length} / 6000
-              {customFields.length > 0 && ' · 自定义设定 ' + customFields.length + ' 条'}
+              {custom.fields.length > 0 && ' · 自定义设定 ' + custom.fields.length + ' 条'}
             </span>}
             contentClassName="space-y-3">
             <p className={prose}>保留能力的限制、代价和已失去的部分，删去不愿发送的信息。</p>
@@ -134,7 +136,8 @@ export function Workshop({ Library, SourcePanel, protection, target, library, ap
                 onChange={(e) => { edit(); setText(e.target.value); }} />
             </label>
             {notice && <Feedback>{notice}</Feedback>}
-            <ExtraFields fields={customFields} text={text} disabled={busy} onChange={value => { edit(); setText(value); }} />
+            <ExtraFields key={custom.revision} fields={custom.fields} recommendedCount={custom.recommendedCount}
+              text={text} disabled={busy} onChange={value => { edit(); setText(value); }} />
           </CollapsibleSection>
         </div>
       </div>

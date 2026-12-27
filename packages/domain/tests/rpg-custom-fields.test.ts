@@ -11,6 +11,7 @@ describe('角色历练的本地资料选取', () => {
         角色介绍: { 核心设定: { 职业: '提灯人', 代号: '暮色' } },
         能力体系: { 常规能力: [{ 名称: '摇灯', 效果: '火苗蔓延', 代价: '熄灭一盏灯' }] },
         叙事优化协议: '私有文本', 问题: { answer: '私有答案' }, 角色问卷: { value: '私有问卷' },
+        角色设定: { questionnaireId: 'id', value: '私有回答' }, 你的角色能力是什么: '私有提问',
         其他: '私有资料', '你有什么能力？': '私有问卷', 角色: { question: '姓名', value: '私有记录' }, 技能: { question: '描述', answer: '私有答案' },
       },
     };
@@ -24,6 +25,18 @@ describe('角色历练的本地资料选取', () => {
     expect(result.truncated).toBe(false);
     expect(RpgSourceSchema.safeParse(result).success).toBe(false);
     expect(JSON.stringify(input)).toBe(original);
+  });
+
+  it('只推荐核心设定、能力与限制，其他内容可单选，私人备注不并入技能', () => {
+    const result = reviewCard({
+      name: '灯守', 背景: '守夜人', 能力: { 技能: '点灯', 私人备注: '私有笔记' }, 限制: '怕水', 武器: '提灯',
+      旁白: '长夜将尽', 角色介绍: { 核心设定: '巡夜', 备注: '代价：笔记内容' },
+    });
+    expect(result.recommendedCount).toBe(4);
+    expect(result.customFields.slice(0, result.recommendedCount)).toEqual([
+      '角色介绍 · 核心设定：巡夜', '限制 · 怕水', '能力 · 技能：点灯', '武器 · 提灯',
+    ]);
+    expect(result.customFields.slice(result.recommendedCount)).toEqual(['角色介绍 · 备注：代价：笔记内容', '背景 · 守夜人', '旁白 · 长夜将尽']);
   });
 
   it('保留已知字段的原投影，深层扩展可选且不按内容误删同名设定', () => {
