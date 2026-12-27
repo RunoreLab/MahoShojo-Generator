@@ -48,11 +48,36 @@ describe('Hono artifact pull', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  test('下载失败最多三次，不无限等待', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(redirect()));
+  test('SSH 中断最多尝试三次，不误判为下载失败', async () => {
+    const fetch = vi.fn().mockResolvedValue(redirect());
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(spawnSync).mockReturnValue(sshResult(255));
+    await expect(pullHonoArtifact(env)).rejects.toThrow('未执行部署');
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(spawnSync).toHaveBeenCalledTimes(3);
+  });
+
+  test('直拉失败后第三次通过 SSH 转送二进制，不转发 token 或签名链接', async () => {
+    const zip = Buffer.from([80, 75, 0, 10, 255]);
+    const fetch = vi.fn().mockResolvedValueOnce(redirect()).mockResolvedValueOnce(redirect())
+      .mockResolvedValueOnce(redirect()).mockResolvedValueOnce(new Response(zip));
+    vi.stubGlobal('fetch', fetch);
+    vi.mocked(spawnSync).mockReturnValueOnce(sshResult(42)).mockReturnValueOnce(sshResult(42)).mockReturnValueOnce(sshResult(0));
+    await pullHonoArtifact(env);
+    expect(fetch).toHaveBeenLastCalledWith(url, { redirect: 'error', signal: expect.any(AbortSignal) });
+    const [, args, options] = vi.mocked(spawnSync).mock.calls[2];
+    expect(JSON.stringify(args)).not.toContain(url);
+    const header = JSON.stringify({ digest: env.ARTIFACT_DIGEST, release_id: env.RELEASE_ID, source: 'stdin' });
+    expect(options!.input).toEqual(Buffer.concat([Buffer.from(header + '\n'), zip]));
+  });
+
+  test('Runner 下载失败时隐藏签名链接，不发送残缺数据', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(redirect()).mockResolvedValueOnce(redirect())
+      .mockResolvedValueOnce(redirect()).mockRejectedValueOnce(new Error(url));
+    vi.stubGlobal('fetch', fetch);
     vi.mocked(spawnSync).mockReturnValue(sshResult(42));
     await expect(pullHonoArtifact(env)).rejects.toThrow('未执行部署');
-    expect(spawnSync).toHaveBeenCalledTimes(3);
+    expect(spawnSync).toHaveBeenCalledTimes(2);
   });
 
   test('无效摘要、权限不足或 HTTP 链接不建立 SSH', async () => {

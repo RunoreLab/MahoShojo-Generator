@@ -13,11 +13,11 @@ import urllib.request
 import zipfile
 
 
-def receive(metadata, root=Path('/opt/mahoshojo-hono')):
+def receive(metadata, root=Path('/opt/mahoshojo-hono'), stream=None):
     digest, release_id = metadata['digest'], metadata['release_id']
     if not all(re.fullmatch(r'[a-f0-9]{64}', value) for value in (digest, release_id)):
         raise ValueError('非法 artifact / release 摘要')
-    if not metadata['url'].startswith('https://'):
+    if stream is None and not metadata['url'].startswith('https://'):
         raise ValueError('下载必须使用 HTTPS')
     releases = root / 'releases'
     if root.resolve() != root or releases.resolve() != releases or not releases.is_dir():
@@ -34,7 +34,8 @@ def receive(metadata, root=Path('/opt/mahoshojo-hono')):
         started = time.monotonic()
         checksum = hashlib.sha256()
         try:
-            with urllib.request.build_opener(NoRedirect).open(metadata['url'], timeout=20) as response, archive.open('wb') as output:
+            source = stream if stream is not None else urllib.request.build_opener(NoRedirect).open(metadata['url'], timeout=20)
+            with source as response, archive.open('wb') as output:
                 size = 0
                 while chunk := response.read(64 * 1024):
                     size += len(chunk)
@@ -42,8 +43,8 @@ def receive(metadata, root=Path('/opt/mahoshojo-hono')):
                         raise TimeoutError()
                     checksum.update(chunk)
                     output.write(chunk)
-        except Exception:
-            print('artifact 下载失败或超时，请刷新临时链接重试', file=sys.stderr)
+        except Exception as error:
+            print(f'artifact 传输失败（{type(error).__name__}）', file=sys.stderr)
             return 42
         if checksum.hexdigest() != digest:
             raise ValueError('artifact ZIP SHA-256 不匹配')
@@ -91,9 +92,14 @@ def receive(metadata, root=Path('/opt/mahoshojo-hono')):
     return 0
 
 
+def receive_input(stdin, root=Path('/opt/mahoshojo-hono')):
+    metadata = json.loads(stdin.readline())
+    return receive(metadata, root, stdin if metadata.get('source') == 'stdin' else None)
+
+
 if __name__ == '__main__':
     try:
-        sys.exit(receive(json.load(sys.stdin)))
+        sys.exit(receive_input(sys.stdin.buffer))
     except Exception:
         # Never print exception text: urllib/zip errors may contain URLs/data.
         print('artifact 校验或安装失败，未执行部署', file=sys.stderr)

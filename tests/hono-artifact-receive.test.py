@@ -27,7 +27,7 @@ class ReceiveTests(unittest.TestCase):
         self.files['release.manifest'] = manifest
         self.files['release.sha256'] = f'{self.release_id}  release.manifest\n'.encode()
 
-    def run_receive(self, digest=None):
+    def run_receive(self, digest=None, relay=False):
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, 'w') as bundle:
             for name, content in self.files.items():
@@ -35,6 +35,13 @@ class ReceiveTests(unittest.TestCase):
         data = archive.getvalue()
         metadata = {'url': 'https://artifact.invalid/?secret=signed', 'digest': digest or hashlib.sha256(data).hexdigest(), 'release_id': self.release_id}
         with patch.object(receiver.urllib.request, 'build_opener') as opener:
+            if relay:
+                del metadata['url']
+                metadata['source'] = 'stdin'
+                stdin = io.BytesIO(json.dumps(metadata).encode() + b'\n' + data)
+                result = receiver.receive_input(stdin, self.root)
+                opener.assert_not_called()
+                return result
             opener.return_value.open.return_value = io.BytesIO(data)
             return receiver.receive(metadata, self.root)
 
@@ -47,6 +54,13 @@ class ReceiveTests(unittest.TestCase):
         self.assertEqual(self.run_receive(), 0)
         self.assertEqual((target / 'index.mjs').stat().st_ino, inode)
         self.assertEqual(list((self.root / 'releases').iterdir()), [target])
+
+    def test_relay_checks_digest_before_installing_the_same_release(self):
+        with self.assertRaisesRegex(ValueError, 'ZIP SHA-256'):
+            self.run_receive('0' * 64, relay=True)
+        self.assertEqual(list((self.root / 'releases').iterdir()), [])
+        self.assertEqual(self.run_receive(relay=True), 0)
+        self.assertEqual(self.run_receive(), 0)
 
     def test_digest_mismatch_never_installs(self):
         with self.assertRaises(ValueError):
