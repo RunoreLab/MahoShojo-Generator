@@ -1,0 +1,7 @@
+<resources>
+  <!-- BridgeActivity 在 onCreate 会应用此资源，跟随系统应与另一个宿主一致。 -->
+  <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+    <item name="windowActionBar">false</item>
+    <item name="windowNoTitle">true</item>
+  </style>
+</resources>
