@@ -37,9 +37,21 @@ function CardDetails({ hero, card }: { hero: Hero; card: BattleCard }) {
   </div>;
 }
 
-function DeckSlot({ hero, change, index, close }: DeckProps & { index: number; close: () => void }) {
+function deckCounters(hero: Hero, cards: BattleCard[]) {
+  const counts = { physical: 0, magic: 0, guarding: 0 };
+  for (const card of cards) {
+    const { counter } = cardStats(hero, card);
+    if (counter) counts[counter]++;
+  }
+  return counts;
+}
+
+function DeckSlot({ hero, change, index, close, counts }: DeckProps & {
+  index: number; close: () => void; counts: ReturnType<typeof deckCounters>;
+}) {
   const [query, setQuery] = useState('');
   const card = deckFor(hero)[index];
+  const { counter } = cardStats(hero, card);
   const editable = index >= FIRST_EDITABLE;
   const flex = index >= FIRST_FLEX;
   const id = artId(hero, card);
@@ -63,6 +75,9 @@ function DeckSlot({ hero, change, index, close }: DeckProps & { index: number; c
         : index === 4 ? '流派牌随角色固定保留。' : '在「成长」中更换装备的招式，未装备时自动补入替补牌。'}</p> :
         <section className="space-y-3 border-t border-(--app-border-strong) pt-4">
           <h3 className="font-semibold">{flex ? '自由位 · 选择训练牌或学会的借招' : '选择训练牌'}</h3>
+          {counter && counts[counter] === 1 && <p className={prose}>
+            「{card.name}」是牌组中唯一对{ATTACKS[counter]} +2 的牌。
+          </p>}
           {flex && !hero.deck?.learned.length && <p className={prose}>在自由挑战中战胜预设对手后，可免费学习一项技巧。</p>}
           {options.length > 8 && <input className={field} type="search" aria-label="筛选换入的牌"
             placeholder="搜索牌名、来源或效果" value={query} onChange={e => setQuery(e.target.value)} />}
@@ -149,6 +164,7 @@ function LessonBook({ hero, change }: DeckProps) {
 export function DeckView({ hero, change }: DeckProps) {
   const [slot, setSlot] = useState<number | null>(null);
   const cards = deckFor(hero);
+  const counts = deckCounters(hero, cards);
   const recommended = deckFor({ ...hero, deck: undefined });
   const custom = cards.some((c, i) => c.id !== recommended[i].id);
   return <div className="space-y-4">
@@ -160,12 +176,16 @@ export function DeckView({ hero, change }: DeckProps) {
         }}>恢复推荐</Action>}
       </div>
       <p className={prose}>点牌查看详情或换图。招式随「成长」中的装备变化。后五张可换，最后两个自由位还能放入借招。</p>
+      <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm tabular-nums" role="status">
+        <span className={muted}>交锋 +2 的牌数（不含转化）</span>
+        {(['physical', 'magic', 'guarding'] as const).map(type => <span key={type}>对{ATTACKS[type]} {counts[type]} 张</span>)}
+      </p>
       <div className="grid grid-cols-2 gap-2 [overflow-wrap:anywhere] @sm:grid-cols-3 @xl:grid-cols-4 @3xl:grid-cols-6">
         {cards.map((card, i) => <HandCard key={i} hero={hero} card={card} index={i} deckLabel={slotLabel(i)}
           onClick={() => setSlot(i)} />)}
       </div>
       <p className={muted}>训练牌同种最多两张。每项借招限带一张，最多带两项。</p>
-      {slot !== null && <DeckSlot hero={hero} change={change} index={slot} close={() => setSlot(null)} />}
+      {slot !== null && <DeckSlot hero={hero} change={change} index={slot} counts={counts} close={() => setSlot(null)} />}
     </section>
     <LessonBook hero={hero} change={change} />
   </div>;

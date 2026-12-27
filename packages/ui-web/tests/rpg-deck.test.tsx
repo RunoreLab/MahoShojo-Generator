@@ -76,6 +76,24 @@ describe('牌组编排与战后借招', () => {
     expect(learnedCards(hero)).toHaveLength(1);
   });
 
+  it('按牌面统计交锋加成，提示唯一的克制牌，允许主动舍弃并恢复', async () => {
+    await act(async () => render());
+    expect(host.textContent).toContain('对近攻 3 张');
+    expect(host.textContent).toContain('对魔法 4 张');
+    expect(host.textContent).toContain('对防守 1 张');
+    await click('学习丝线束缚');
+    await click('牌组 8 ·');
+    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('唯一');
+    await click('关闭对话框');
+    await click('牌组 11 ·');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('「穿刺」是牌组中唯一对防守 +2 的牌');
+    await click('换入丝线束缚');
+    expect(host.textContent).toContain('对防守 0 张');
+    await click('牌组 11 ·');
+    await click('换入穿刺');
+    expect(host.textContent).toContain('对防守 1 张');
+  });
+
   it('战后花金币学习前可取消，确认只扣一次，金币不足时保留重战说明', async () => {
     await act(async () => render('M01'));
     await click('学习杰作编织');
