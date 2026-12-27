@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests vite.config.ts vitest.config.ts",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "android:build": "node scripts/build-poc.mjs",
+    "android:test": "node scripts/test-poc.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.7.2",
