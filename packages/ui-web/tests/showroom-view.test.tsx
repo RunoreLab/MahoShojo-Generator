@@ -30,13 +30,17 @@ it('renders every registered section, the real result card, and a working modal 
   expect(container.querySelector('#showroom-result-surfaces .result-card')).not.toBeNull();
   const results = container.querySelector('#showroom-result-surfaces')!;
   const rpg = results.querySelector('[aria-label="角色历练战斗样板"]')!;
-  expect(rpg.textContent).toContain('敌方意图');
+  expect(rpg.querySelector('[aria-label="敌方意图与对位"]')).not.toBeNull();
   const preview = rpg.querySelector('[aria-label="阶段配点"]')!;
   expect(preview.textContent).toContain('1 级 · 坚韧 7');
   expect(preview.textContent).toContain('15 级 · 强攻 2');
   expect(preview.textContent).toContain('30 级 · 强攻 8');
   expect(rpg.textContent).toContain('再减免所受伤害的 18%');
-  act(() => rpg.querySelector<HTMLButtonElement>('button[aria-label^="返照"]')!.click());
+  const duel = rpg.querySelector('[aria-label="当前战局"]')!;
+  for (const label of ['手牌 1', '转为返照', '对位 1', '手牌 2', '对位 2', '确认出牌']) {
+    const button = [...duel.querySelectorAll('button')].find(b => b.textContent === label || b.getAttribute('aria-label')?.startsWith(label));
+    act(() => button!.click());
+  }
   expect(rpg.textContent).toContain('第 3 / 18 回合');
   expect(results.querySelector('[data-testid="local-images-panel"]')).not.toBeNull();
   expect(results.textContent).toContain('独立保存在这台设备上的原图');
@@ -69,7 +73,7 @@ it('历练样板用生产导入页预览自定义卡，并从本地模板开始�
   expect([...rpg.querySelectorAll('button')].find(node => node.textContent === '发送摘录并生成一次')?.disabled).toBe(true);
   await click('本地模板');
   await click('使用方案并开始初战');
-  expect(rpg.textContent).toContain('敌方意图');
+  expect(rpg.querySelector('[aria-label="敌方意图与对位"]')).not.toBeNull();
   expect(rpg.textContent).toContain('行灯');
 });
 

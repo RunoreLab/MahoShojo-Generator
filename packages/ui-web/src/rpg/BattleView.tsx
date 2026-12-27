@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { ArrowRight, Backpack, BookOpen, Crown, DoorOpen, Flame, HeartPulse, History, Shield, Sparkles, Sword, Swords, TriangleAlert, X, Zap } from 'lucide-react';
+import { ArrowRight, Backpack, BookOpen, Crown, DoorOpen, Flame, HeartPulse, History, Layers, Shield, Sparkles, Sword, Swords, TriangleAlert, X, Zap } from 'lucide-react';
 import {
   actionsFor, ATTACKS, enemyStats, heroStats, intentFor, MODES, nextMilestone, ROUND_LIMIT, STYLES,
-  techniques, TRIAL_REWARDS, TRIALS, trialGoal, type Command, type Hero,
+  techniques, TRIAL_REWARDS, TRIALS, trialGoal, type Command, type DeckAction, type Hero,
 } from '@mahoshojo/domain/rpg';
+import { DeckLessons } from './DeckView';
 import { Action, CardName, Meter, Title, accent, inset, muted, panel, prose, styleIcon, summary } from './bits';
 
 function Log({ rows }: { rows: string[] }) {
@@ -72,6 +73,7 @@ export function BattleView({ hero, act }: { hero: Hero; act: (id: string) => voi
   const style = STYLES[hero.card.style];
   const status = [c.barrier ? '护身 ' + c.barrier : '', c.guarded ? '已防御' : '', c.exhausted ? '技能封锁' : ''].filter(Boolean);
   return <div className="space-y-3 sm:space-y-4">
+    <p className={muted}>正在继续旧版战斗。本场沿用单行动规则，下一场改用手牌。</p>
     <section aria-label="当前战局" className={panel + ' space-y-3 max-sm:p-3 sm:space-y-4'}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Title icon={Swords}>{MODES[c.mode]} · 第 {c.round} / {ROUND_LIMIT} 回合</Title>
@@ -143,8 +145,9 @@ export function BattleView({ hero, act }: { hero: Hero; act: (id: string) => voi
   </div>;
 }
 
-export function BattleSummary({ hero, retry, finish }: {
-  hero: Hero; retry?: () => void; finish: (showGrowth: boolean) => void;
+export function BattleSummary({ hero, retry, finish, changeDeck }: {
+  changeDeck?: (action: DeckAction) => void;
+  hero: Hero; retry?: () => void; finish: (tab: 'challenge' | 'growth' | 'deck') => void;
 }) {
   const r = hero.result!;
   const won = r.outcome === 'win';
@@ -171,11 +174,13 @@ export function BattleSummary({ hero, retry, finish }: {
         {next && <p className={muted}>下一目标 · {next.level} 级 {next.name}</p>}
       </div>
       <div className="flex flex-wrap gap-2">
-        <Action main icon={ArrowRight} onClick={() => finish(false)}>选择下一场</Action>
-        <Action icon={BookOpen} onClick={() => finish(true)}>查看成长</Action>
+        <Action main icon={ArrowRight} onClick={() => finish('challenge')}>选择下一场</Action>
+        <Action icon={BookOpen} onClick={() => finish('growth')}>查看成长</Action>
+        <Action icon={Layers} onClick={() => finish('deck')}>调整牌组</Action>
         {retry && <Action icon={History} onClick={retry}>再战一次</Action>}
       </div>
     </section>
+    {won && r.mode === 'duel' && changeDeck && <DeckLessons hero={hero} foeId={r.foeId} change={changeDeck} />}
     <Log rows={r.logs} />
   </div>;
 }

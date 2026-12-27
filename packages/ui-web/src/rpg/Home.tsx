@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import {
-  Backpack, BookOpen, Flame, Check, CirclePlus, Coins, Crown, Feather, Flag, Gem, History, LockKeyhole, Shield, Sparkles, Sword, Swords, Trophy,
+  Backpack, BookOpen, Flame, Check, CirclePlus, Coins, Crown, Feather, Flag, Gem, History, Layers, LockKeyhole, Shield, Sparkles, Sword, Swords, Trophy,
 } from 'lucide-react';
 import {
   BOSSES, BRANCHES, BRANCH_HINTS, GEAR, ITEMS, MAX_LEVEL, MODES, PRESETS, STYLES, TRIAL_REWARDS, TRIALS,
-  enemyStats, hasTrial, heroStats, milestones, nextMilestone, opponent, techniqueInfo, techniques, trialGoal, winReward, xpNeeded,
-  type Blueprint, type Encounter, type Gear, type Hero, type Item, type Preparation,
+  duelEnemyStats as enemyStats, hasTrial, heroStats, milestones, nextMilestone, opponent, cardStats, techniques, trialGoal, winReward, xpNeeded,
+  type Blueprint, type DeckAction, type Encounter, type Gear, type Hero, type Item, type Preparation,
 } from '@mahoshojo/domain/rpg';
 import { Action, CardName, Meter, Title, accent, growthLabel, inset, muted, panel, prose, summary } from './bits';
+import { DeckView } from './DeckView';
 import { Catalogue, GrowthPreview } from './picker';
 
 const tabs = [
   { id: 'challenge', name: '挑战', icon: Swords },
+  { id: 'deck', name: '牌组', icon: Layers },
   { id: 'growth', name: '成长', icon: BookOpen },
   { id: 'bag', name: '行囊', icon: Backpack },
   { id: 'records', name: '战绩', icon: History },
@@ -69,7 +71,7 @@ function Duel({ hero, library, start, onCustom, selected, onSelect }: {
       </fieldset>
       <div className={inset}>
         <p className="text-sm font-medium">胜利奖励　{reward.xp} 经验 · {reward.coins} 金币</p>
-        <p className={prose + ' mt-1'}>{reward.firstClear && selected.origin === 'preset' ? '已包含预设首胜的 10 枚额外金币。' : '可自由重战。'}战败不扣金币，每次出发都从满生命开始。</p>
+        <p className={prose + ' mt-1'}>{reward.firstClear && selected.origin === 'preset' ? '含预设首胜的 10 枚额外金币，还可免费选学一招。' : '可自由重战。'}战败不扣金币，每次出发都从满生命开始。</p>
       </div>
       <Action main icon={Swords} className="min-h-12 w-full" onClick={() => start(target)}>
         <span className="[overflow-wrap:anywhere]">挑战{selected.name}</span>
@@ -142,12 +144,12 @@ function Growth({ hero, change }: { hero: Hero; change: Prepare }) {
       <p className={prose}>{hero.card.trait} {hero.card.caution}</p>
       <div className={inset + ' space-y-1'}>
         <h3 className="font-semibold">1 级 · {style.skill}</h3>
-        <p className={prose}>{style.hint} 招牌技始终可带，不占招式位。</p>
+        <p className={prose}>{style.hint} 招牌技可由任意手牌转化，不占招式位。</p>
       </div>
-      <p className={muted}>已装备 {hero.techniques.length} / 2 · 非战斗时可自由更换。</p>
+      <p className={muted}>已装备 {hero.techniques.length} / 2 · 已装备的招式进入牌组，战斗外可自由更换。</p>
       {techniques(hero.card).map((s) => {
         const equipped = hero.techniques.includes(s.slot);
-        const info = techniqueInfo(s);
+        const info = cardStats(hero, { id: 'preview', name: s.name, kind: s.effect, skill: s });
         const locked = hero.level < s.level;
         const full = !equipped && hero.techniques.length >= 2;
         return <div key={s.slot} className={inset + ' space-y-2'}>
@@ -158,7 +160,7 @@ function Growth({ hero, change }: { hero: Hero; change: Prepare }) {
               {locked ? '尚未习得' : equipped ? '卸下' : full ? '先卸下一招' : '装备'}
             </Action>
           </div>
-          <p className={muted}>{info.energy} 能量 · 冷却 {info.cooldown} 回合 · {info.description}</p>
+          <p className={muted}>攻 {info.attack} · 防 {info.guard} · 交锋 {info.clash} · 耗能 {info.cost} · 耗印 {info.spend} · {info.hint}</p>
           <p className={prose}>「{s.source}」</p>
         </div>;
       })}
@@ -246,15 +248,15 @@ function Records({ hero }: { hero: Hero }) {
   </section>;
 }
 
-export function Home({ hero, library, start, change, tab, setTab, onCustom, opponentCard, onOpponent }: {
-  hero: Hero; library: Blueprint[]; start: Start; change: Prepare; tab: Tab; setTab: (tab: Tab) => void;
+export function Home({ hero, library, start, change, changeDeck, tab, setTab, onCustom, opponentCard, onOpponent }: {
+  hero: Hero; library: Blueprint[]; start: Start; change: Prepare; changeDeck: (action: DeckAction) => void; tab: Tab; setTab: (tab: Tab) => void;
   onCustom: () => void; opponentCard?: Blueprint; onOpponent: (card: Blueprint) => void;
 }) {
   const [mode, setMode] = useState<'duel' | 'boss' | 'trial'>('duel');
   const selected = opponentCard ?? PRESETS.find((c) => c.id !== hero.card.id)!;
   return <div className="space-y-4">
     <PlayerStrip hero={hero} />
-    <nav aria-label="历练活动" className="grid grid-cols-4 gap-2">
+    <nav aria-label="历练活动" className="grid grid-cols-3 gap-2 sm:grid-cols-5">
       {tabs.map(({ id, name, icon }) => <Action key={id} icon={icon} className="min-w-0 gap-1 px-1"
         selected={tab === id} onClick={() => setTab(id)}>{name}</Action>)}
     </nav>
@@ -269,6 +271,7 @@ export function Home({ hero, library, start, change, tab, setTab, onCustom, oppo
       {mode === 'boss' && <Bosses hero={hero} start={start} />}
       {mode === 'trial' && <Trials hero={hero} start={start} />}
     </>}
+    {tab === 'deck' && <DeckView hero={hero} change={changeDeck} />}
     {tab === 'growth' && <Growth hero={hero} change={change} />}
     {tab === 'bag' && <Shop hero={hero} change={change} />}
     {tab === 'records' && <Records hero={hero} />}

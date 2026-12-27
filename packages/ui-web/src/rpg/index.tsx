@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Archive as ArchiveIcon, ArrowLeft, BookOpen, Download, HardDrive, LoaderCircle, RefreshCw } from 'lucide-react';
 import {
-  activeHero, enlist, playTurn, PRESETS, prepare, remember, startBattle, updateHero,
+  activeHero, enlist, playTurn, playCards, PRESETS, prepare, prepareDeck, remember, startDuel, updateHero,
   type Blueprint, type Encounter, type Hero,
 } from '@mahoshojo/domain/rpg';
 import type { RpgStorage } from '@mahoshojo/domain/rpg/storage';
 import { Archive, type DownloadSave } from './Archive';
 import { BattleSummary, BattleView } from './BattleView';
+import { DuelView } from './DuelView';
 import { Home, type Tab } from './Home';
 import { Workshop } from './Workshop';
 import { Action, Feedback, accent, muted, panel, prose } from './bits';
@@ -73,14 +74,14 @@ export function RpgPage({ storage, protection, SourcePanel, Library, download }:
     if (hero) apply((world) => updateHero(world, fn(hero)), after);
   }
   function start(encounter: Encounter) {
-    change((slot) => startBattle(slot, encounter));
+    change((slot) => startDuel(slot, encounter));
   }
   function create(card: Blueprint) {
     apply((world) => {
       const seed = crypto.getRandomValues(new Uint32Array(1))[0];
       const id = createHeroId(new Set(world.heroes.map((h) => h.id)));
       const next = enlist(world, card, id, seed);
-      return updateHero(next, startBattle(activeHero(next)!, { mode: 'tutorial' }));
+      return updateHero(next, startDuel(activeHero(next)!, { mode: 'tutorial' }));
     }, () => go('play'));
   }
   function selectOpponent(card: Blueprint) {
@@ -133,14 +134,19 @@ export function RpgPage({ storage, protection, SourcePanel, Library, download }:
           target={page === 'custom-hero' ? 'hero' : 'enemy'} apply={apply} notifyBusy={setGenerating}
           exit={() => go(page === 'custom-hero' ? 'new' : 'play')} onChoose={page === 'custom-hero' ? create : selectOpponent} />}
         {current === 'play' && hero && (hero.combat ?
-          <BattleView key={hero.id} hero={hero} act={(id) => change((s) => playTurn(s, id))} /> : hero.result ?
-            <BattleSummary hero={hero} retry={last ? () => start(last) : undefined}
-              finish={(growth) => change((s) => ({ ...s, result: null }), () => setTab(growth ? 'growth' : 'challenge'))} /> :
+          hero.combat.cards
+            ? <DuelView key={hero.id} hero={hero} act={plan => change(s => playCards(s, plan))} />
+            : <BattleView key={hero.id} hero={hero} act={(id) => change((s) => playTurn(s, id))} /> : hero.result ?
+            <BattleSummary hero={hero} changeDeck={action => change(s => prepareDeck(s, action))} retry={last ? () => start(last) : undefined}
+              finish={tab => change(s => ({ ...s, result: null }), () => setTab(tab))} /> :
             <Home hero={hero} library={data.library} tab={tab} setTab={setTab} start={start}
               opponentCard={[...PRESETS, ...data.library].find((card) => card.id === opponentId)}
               onOpponent={(card) => setOpponentId(card.id)} onCustom={() => go('custom-enemy')}
+              changeDeck={action => change(s => prepareDeck(s, action))}
               change={(action) => change((s) => prepare(s, action))} />)}
       </div>}
     </div>
   </div>;
 }
+
+export { RpgArtProvider, type RpgArtGeneratorProps } from './Art';

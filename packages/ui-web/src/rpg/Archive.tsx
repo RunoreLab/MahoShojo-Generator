@@ -68,7 +68,7 @@ function Transfer({ world, apply, download }: { world: World; apply: Apply; down
   function backup() {
     setError('');
     try {
-      download('MahoShojo-RPG-v1.json', JSON.stringify(world));
+      download('MahoShojo-RPG-v' + world.rules + '.json', JSON.stringify(world));
       setNotice('已发起下载。请确认系统保存完成后再整理存档。');
     } catch { setError('无法下载存档，请检查设备的下载权限。'); }
   }
@@ -94,7 +94,7 @@ function Transfer({ world, apply, download }: { world: World; apply: Apply; down
 
   return <section className={panel + ' space-y-3'}>
     <Title icon={FolderOpen}>备份与迁移</Title>
-    <p className={prose}>进度仅保存在这台设备上，切换账号不会切换存档。导出包含全部历练角色、技能出处、方案和未结束的战斗。请妥善保管。</p>
+    <p className={prose}>进度仅保存在这台设备上，切换账号不会切换存档。导出包含角色、牌组、借招、技能出处、方案和未结束的战斗，不含本机插图。新版进度无法交给旧客户端读取。</p>
     <Action icon={Download} onClick={backup}>导出历练存档</Action>
     <label className="block text-sm font-medium">导入历练存档 JSON
       <input aria-label="导入历练存档 JSON" type="file" accept=".json,application/json" className={field + ' mt-2'}

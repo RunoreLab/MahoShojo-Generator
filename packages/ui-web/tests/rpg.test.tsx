@@ -53,7 +53,7 @@ const mount = async (storage: RpgStorage) => {
 };
 const button = (label: string) => {
   const match = Array.from(host.querySelectorAll('button')).find((b) =>
-    b.textContent?.trim() === label || b.getAttribute('aria-label')?.startsWith(label + '，'));
+    b.textContent?.trim() === label || b.getAttribute('aria-label')?.startsWith(label + '，') || b.getAttribute('aria-label')?.startsWith(label + ' · '));
   if (!match) throw new Error('未找到按钮 ' + label + '，页面内容 ' + host.textContent?.slice(0, 300));
   return match;
 };
@@ -95,16 +95,23 @@ describe('双端历练页面', () => {
     const { storage, read } = storageOf();
     await mount(storage);
     await click('以小锦开始初战');
-    expect(button('返照').disabled).toBe(true);
-    await click('普通攻击');
-    expect(button('返照').disabled).toBe(false);
+    expect(button('确认出牌').disabled).toBe(true);
+    const play = async (...labels: string[]) => {
+      for (const label of labels) await click(label);
+      expect(button('确认出牌').disabled).toBe(false);
+      await click('确认出牌');
+    };
+    await play('手牌 1', '对位 1', '手牌 2', '对位 2', '手牌 4', '留到下回合');
+    const piles = activeHero(read())!.combat!.cards!;
+    expect(piles.hand[0]).toBe(9);
     await act(async () => root.render(null));
     await mount(storage);
     expect(host.textContent).toContain('第 2 / 18 回合');
-    await click('返照');
+    expect(button('手牌 1').textContent).toContain('强攻');
+    await play('手牌 2', '转为返照', '对位 1', '手牌 1', '直击本体');
     expect(activeHero(read())?.combat?.triggerCount).toBe(1);
     for (let i = 0; i < 16 && activeHero(read())?.combat; i++) {
-      await click(button('强攻').disabled ? '普通攻击' : '强攻');
+      await play('手牌 1', '对位 1', '手牌 2', '直击本体');
     }
     expect(activeHero(read())?.result?.outcome).toBe('win');
     expect(host.textContent).toContain('升至 2 级');
@@ -112,6 +119,8 @@ describe('双端历练页面', () => {
     await click('撤退');
     await click('确认撤退');
     await click('选择下一场');
+    await click('牌组');
+    expect(host.querySelectorAll('button[aria-label^=牌组]')).toHaveLength(12);
     await click('成长');
     expect(host.textContent).toContain('魔力折射');
     await click('行囊');
@@ -430,7 +439,21 @@ describe('双端历练页面', () => {
     expect(host.textContent).toContain('经验 +100');
     expect(protection.current.writing).toBe(false);
   });
-  it('旧版存档绝不自动覆盖，导出供恢复', async () => {
+  it('旧版战斗按原规则结算，界面可直接进入牌组并导出新版文件', async () => {
+    const fresh = enlist(emptyWorld(), getPreset('M03'), 'h', 1);
+    const h = startBattle(activeHero(fresh)!, { mode: 'tutorial' });
+    const { storage, read } = storageOf(updateHero(fresh, { ...h, combat: { ...h.combat!, enemyHp: 1 } }));
+    await mount(storage);
+    expect(host.textContent).toContain('本场沿用单行动规则');
+    await click('普通攻击');
+    await click('调整牌组');
+    expect(host.textContent).toContain('出战牌组');
+    await click('管理存档');
+    await click('导出历练存档');
+    expect(download).toHaveBeenCalledWith('MahoShojo-RPG-v2.json', JSON.stringify(read()));
+  });
+
+  it('未知版本的存档绝不自动覆盖，导出供恢复', async () => {
     const { storage } = storageOf();
     storage.read.mockResolvedValueOnce({ revision: 1, document: '{"format":"v9"}' });
     await mount(storage);

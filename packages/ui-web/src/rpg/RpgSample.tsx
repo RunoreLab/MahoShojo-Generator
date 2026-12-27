@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, FilePlus2, RotateCcw } from 'lucide-react';
-import { activeHero, emptyWorld, enlist, generatedCard, getPreset, playTurn, startBattle } from '@mahoshojo/domain/rpg';
+import { activeHero, emptyWorld, enlist, generatedCard, getPreset, playCards, prepareDeck, startDuel } from '@mahoshojo/domain/rpg';
 import { BaseModal } from '../modal';
-import { BattleView, BattleSummary } from './BattleView';
+import { DeckView } from './DeckView';
+import { DuelView } from './DuelView';
+import { BattleSummary } from './BattleView';
 import { Workshop } from './Workshop';
 import { Portrait } from './picker';
 import { Action, muted, summary } from './bits';
@@ -11,7 +13,7 @@ import { createRpgProtection } from './useSession';
 
 function firstRound(card = getPreset('M03')) {
   const slot = activeHero(enlist(emptyWorld(), card, 'showroom', 2026))!;
-  return playTurn(startBattle(slot, { mode: 'tutorial' }), 'basic');
+  return playCards(startDuel(slot, { mode: 'tutorial' }), { plays: [{ index: 0, target: 0 }, { index: 1, target: 1 }] });
 }
 
 const sample = {
@@ -52,6 +54,7 @@ function SampleModel({ onProvider }: RpgSourcePanelProps) {
 /** A live, deterministic demonstration without storage or a provider. */
 export function RpgSample() {
   const [hero, setHero] = useState(firstRound);
+  const [deckHero, setDeckHero] = useState(() => activeHero(enlist(emptyWorld(), getPreset('M03'), 'display', 1))!);
   const [importing, setImporting] = useState(false);
   const protection = useRef(createRpgProtection());
   return <section aria-label="角色历练战斗样板" className="space-y-3">
@@ -67,7 +70,11 @@ export function RpgSample() {
           <summary className={summary}>查看阶段配点与组合招式样板</summary>
           <Portrait card={sampleDesign} />
         </details>
-        {hero.combat ? <BattleView hero={hero} act={(id) => setHero(playTurn(hero, id))} />
+        <details>
+          <summary className={summary}>查看十二张战斗牌与编组</summary>
+          <DeckView hero={deckHero} change={action => setDeckHero(prepareDeck(deckHero, action))} />
+        </details>
+        {hero.combat ? <DuelView hero={hero} act={plan => setHero(playCards(hero, plan))} />
           : <BattleSummary hero={hero} finish={() => setHero(firstRound())} />}
       </>}
   </section>;

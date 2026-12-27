@@ -1,17 +1,17 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, BookOpen, Check, ChevronDown, ChevronUp, FilePlus2, Search, Sparkles } from 'lucide-react';
 import {
-  baseStats, PRESETS, STYLES, techniqueInfo, techniques, type Blueprint,
+  baseStats, PRESETS, STYLES, cardInfo, techniques, type Blueprint,
 } from '@mahoshojo/domain/rpg';
 import { Action, Crest, Title, accent, field, growthLabel, inset, muted, panel, prose, styleIcon, summary } from './bits';
 
 export function SkillList({ card }: { card: Blueprint }) {
   return <ol className="mt-2 space-y-3">
     {techniques(card).map((s) => {
-      const info = techniqueInfo(s);
+      const info = cardInfo({ id: 'preview', name: s.name, kind: s.effect, skill: s });
       return <li key={s.slot} className="border-l-2 border-(--app-input-border) pl-3">
-        <div className="text-sm [overflow-wrap:anywhere]"><strong>{s.level} 级 · {s.name}</strong>　{info.energy} 能量 · 冷却 {info.cooldown} 回合</div>
-        <p className={muted}>{info.description}</p>
+        <div className="text-sm [overflow-wrap:anywhere]"><strong>{s.level} 级 · {s.name}</strong>　{info.cost} 能量 · {info.spend} 印记 · 交锋 {info.clash}</div>
+        <p className={muted}>{info.hint}</p>
         <p className={prose}>「{s.source}」</p>
       </li>;
     })}
@@ -128,7 +128,7 @@ export function NewHero({ library, onChoose, onCustom }: {
   return <div className="space-y-5">
     <div className="space-y-2">
       <h2 className="text-2xl font-bold">选一位角色，开始第一场战斗</h2>
-      <p className={prose}>从 1 级开始，逐步学会卡里的招式。每回合亲自下令，读懂对手的意图，挑战六位首领。</p>
+      <p className={prose}>从 1 级开始，逐步学会卡里的招式。每轮四张手牌选两张，迎击敌招或直击本体。战胜预设对手还能学习新招。</p>
     </div>
     <div className="grid items-start gap-4 lg:grid-cols-2">
       <Catalogue title="选择角色" selected={selected} onSelect={setSelected} library={library} onCustom={onCustom} />
