@@ -29,6 +29,8 @@ const allowedTransactionFiles = new Set([
   'lib/web-package/cache.ts',
   // 浏览器端 IndexedDB 本地库存储（ADR-local-library-data-ownership §4 / LIB-002）。
   'lib/local-library/db.ts',
+  // 角色历练的本机存档仅使用独立的浏览器 IndexedDB。
+  'lib/rpg/storage.ts',
 ]);
 
 const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
@@ -149,6 +151,9 @@ const findTransactionViolations = (filePath: string, sourceText: string): Transa
 
 describe('server D1 transaction guard', () => {
   test.each([
+    'app/api/rpg/storage.ts',
+    'lib/server/rpg/storage.ts',
+    'lib/rpg/storage.server.ts',
     'app/api/story/branch-commit-storage.ts',
     'lib/server/branch-commit-storage.ts',
     'lib/ai-session/battle-story/branch-commit-storage.server.ts',
@@ -194,6 +199,18 @@ describe('server D1 transaction guard', () => {
     expect(source.match(/\bdb\s*=\s*await openAiSessionDb\(\)/gu)).toHaveLength(transactions.length);
     // 精确记录 receiver、模式与调用数，不能以新增文件豁免未来出现的额外事务。
     expect(findTransactionViolations(filePath, source).map((violation) => violation.snippet)).toEqual(transactions);
+  });
+
+  test('历练存档例外仅允许本机 IndexedDB 的读取和原子写入', async () => {
+    const filePath = 'lib/rpg/storage.ts';
+    expect(allowedTransactionFiles.has(filePath)).toBe(true);
+    const source = await readFile(path.join(repoRoot, filePath), 'utf8');
+    expect(source).toContain('request = indexedDB.open(DATABASE, 1)');
+    expect(source).toContain('const db = await openDatabase()');
+    expect(findTransactionViolations(filePath, source).map(({ snippet }) => snippet).sort()).toEqual([
+      "db.transaction(STORE, 'readonly')",
+      "db.transaction(STORE, 'readwrite', { durability: 'strict' })",
+    ]);
   });
 
   test('除显式白名单外，源码中不允许再出现 .transaction() 调用', async () => {
