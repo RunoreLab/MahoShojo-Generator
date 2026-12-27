@@ -117,21 +117,24 @@ export async function generateDirect(
 
   // 先等待 dispatch 回执，再处理派发期间的取消，防止先取消了一个尚不存在的请求。
   const requestId = crypto.randomUUID();
-  const started = await mobile('directStart', { requestId, profileId: profile.id, messages });
-  if (started.requestId !== requestId) invalid();
   let cancellation: Promise<boolean> | undefined;
   const cancel = () => {
     cancellation ??= cancelDirect(requestId).then(() => true, () => false);
   };
-  signal.addEventListener('abort', cancel, { once: true });
   try {
+    const started = await mobile('directStart', { requestId, profileId: profile.id, messages });
+    if (started.requestId !== requestId) invalid();
+    signal.addEventListener('abort', cancel, { once: true });
     if (signal.aborted) cancel();
     return await followDirect(requestId, signal, onText);
   } finally {
     signal.removeEventListener('abort', cancel);
+    // 回执丢失或无法解析时，原生仍可能已经发出请求。只按本次生成的 UUID 停止，绝不重发。
+    if (signal.aborted) cancel();
     if (cancellation && !await cancellation) {
       throw new MobileError('未能确认停止，请在最近一次生成中检查。服务商可能已计费。');
     }
+    if (signal.aborted) throw interrupted();
   }
 }
 
