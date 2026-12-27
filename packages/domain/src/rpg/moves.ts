@@ -46,7 +46,7 @@ export function techniqueInfo(skill: RpgTechnique) {
   const description = [base.name, reflect ? '反射至多 ' + Math.round(reflect * 100) + '% 攻击' + (power ? '，额外威力 ' + Math.round(power * 100) + '%' : '') : '威力 ' + Math.round(power * 100) + '%',
     rider.hint, ...requirements].filter(Boolean).join(' · ');
   return {
-    ...base, power, energy, cooldown, description, reflect,
+    ...base, power, energy, cooldown, description, reflect, bonus,
     resist: rider.resist ? 1 - (1 - (base.resist ?? 0)) * (1 - rider.resist) : base.resist,
     heal: rider.heal ? (base.heal ?? 0) + rider.heal : base.heal,
   };

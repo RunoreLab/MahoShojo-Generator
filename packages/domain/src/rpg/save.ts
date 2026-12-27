@@ -1,4 +1,5 @@
 import { RPG_STORAGE_MAX_BYTES, rpgDraftVersion } from '@mahoshojo/contracts/rpg';
+import { validDeck } from './deck';
 import { BOSSES, PRESETS } from './catalog';
 import { hasTrial, heroStats, techniques, TRIALS } from './characters';
 import { enemyStats } from './encounters';
@@ -30,7 +31,7 @@ function accessible(slot: Hero, mode: Category, level: number, playerLevel: numb
 
 function validHero(slot: Hero) {
   const unlocked = techniques(slot.card).filter((s) => s.level <= slot.level);
-  if (!validBlueprint(slot.card) || !unique(slot.techniques) || slot.techniques.some((n) => !unlocked.some((s) => s.slot === n))
+  if (!validDeck(slot) || !validBlueprint(slot.card) || !unique(slot.techniques) || slot.techniques.some((n) => !unlocked.some((s) => s.slot === n))
     || !unique(slot.owned) || slot.owned.includes('none') || (slot.gear !== 'none' && !slot.owned.includes(slot.gear))
     || (slot.level === 30 ? slot.xp !== 0 : slot.xp >= xpNeeded(slot.level))
     || !unique(slot.records.map((r) => r.mode + ':' + r.foeId))
@@ -50,6 +51,10 @@ function validHero(slot: Hero) {
     || !validEncounter(result.mode, result.foeId, result.level)
     || !accessible(slot, result.mode, result.level, result.previousLevel))) return false;
   if (!c) return true;
+  if (c.cards) {
+    const positions = [...c.cards.hand, ...c.cards.draw, ...c.cards.discard];
+    if (positions.length !== 12 || !unique(positions)) return false;
+  }
   return validEncounter(c.mode, c.foe.id, c.level) && (c.mode === 'trial' || validBlueprint(c.foe))
     && c.hp <= heroStats(slot).hp && c.enemyHp <= enemyStats(c).hp && c.triggerCount < c.round
     && c.logs.length === c.round - 1 && accessible(slot, c.mode, c.level, slot.level);
@@ -75,6 +80,13 @@ export function parseWorld(text: string): World {
   if (!bounded(raw) || !raw || typeof raw !== 'object' || !('heroes' in raw) || !Array.isArray(raw.heroes)
     || raw.heroes.length > MAX_HEROES || !('library' in raw) || !Array.isArray(raw.library)
     || raw.library.length > MAX_CARDS) throw new Error(invalidSave);
+  // Validate the old format/rules pair together. A v1 battle has no card piles and
+  // finishes with its original resolver, even after the player exports a v2 backup.
+  if ('format' in raw && raw.format === 'mahoshojo.rpg.v1' && 'rules' in raw && raw.rules === 1) {
+    if (raw.heroes.some(h => h && (h.deck !== undefined || h.combat?.cards !== undefined))) throw new Error(invalidSave);
+    raw.format = 'mahoshojo.rpg.v2';
+    raw.rules = 2;
+  }
   const result = world.safeParse(raw);
   if (!result.success) throw new Error(invalidSave);
   const data = result.data;

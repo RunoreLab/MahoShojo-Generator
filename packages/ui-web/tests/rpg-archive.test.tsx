@@ -157,7 +157,7 @@ describe('历练存档冲突与恢复', () => {
     invalidUtf8[invalidUtf8.indexOf(0x7e)] = 0xff;
     await select(invalidUtf8);
     expect(host.textContent).toContain('UTF-8');
-    for (const invalid of [bytes({ ...world(b), rules: 2 }), bytes(world(b, b)), bytes(world(b)).slice(0, -1)]) {
+    for (const invalid of [bytes({ ...world(b), rules: 99 }), bytes(world(b, b)), bytes(world(b)).slice(0, -1)]) {
       await select(bytes(world(b)));
       expect(button('确认合并')).toBeTruthy();
       await select(invalid);

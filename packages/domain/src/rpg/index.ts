@@ -16,3 +16,6 @@ export { techniqueInfo } from './moves';
 export { actionsFor, playTurn, winReward, type Command } from './battle';
 
 export { importWorld, parseWorld } from './save';
+
+export * from './deck';
+export { cardInfo, cardStats, type CardInfo, type BattleCard, type CardKind, type CardPlan, type CardPlay } from './cards';

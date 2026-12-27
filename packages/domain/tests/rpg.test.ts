@@ -226,10 +226,24 @@ describe('培养、经济与存档', () => {
     expect(load(startBattle(cleared, { mode: 'master', id: 'M13' })).combat?.mode).toBe('master');
   });
 
+  it('旧档在内存升级并能按原规则结束战斗，拒绝伪装成旧格式的新版字段', () => {
+    const before = playTurn(startBattle(create(), { mode: 'tutorial' }), 'basic');
+    const legacy = { ...worldOf(before), format: 'mahoshojo.rpg.v1', rules: 1 };
+    const upgraded = parseWorld(JSON.stringify(legacy));
+    expect(upgraded).toEqual(worldOf(before));
+    expect(playTurn(upgraded.heroes[0], 'signature')).toEqual(playTurn(before, 'signature'));
+    expect(() => parseWorld(JSON.stringify({ ...legacy, rules: 2 }))).toThrow();
+    expect(() => parseWorld(JSON.stringify({ ...upgraded, rules: 1 }))).toThrow();
+    expect(() => parseWorld(JSON.stringify({ ...legacy, heroes: [{ ...before, deck: {} }] }))).toThrow();
+    expect(() => parseWorld(JSON.stringify({ ...legacy,
+      heroes: [{ ...before, combat: { ...before.combat, cards: {} } }],
+    }))).toThrow();
+  });
+
   it('拒绝未知版本、异常槽位、非法记录与部分对局，合并保留本地角色', () => {
     const hero = create();
     const local = worldOf(hero);
-    expect(() => parseWorld(JSON.stringify({ ...local, rules: 2 }))).toThrow();
+    expect(() => parseWorld(JSON.stringify({ ...local, rules: 99 }))).toThrow();
     expect(() => load({ ...hero, techniques: [4] })).toThrow();
     expect(() => load({ ...hero, records: [{ foeId: 'C02', mode: 'boss', name: '狼', wins: 0, losses: 1,
       firstLevel: 1, fastest: 0, highest: null }] })).toThrow();
