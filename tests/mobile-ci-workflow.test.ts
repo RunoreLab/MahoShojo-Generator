@@ -90,6 +90,41 @@ describe('Android 验证渠道', () => {
     }
   });
 
+  it.skipIf(!hasBash)('模拟器服务尚未就绪时重新断网，不能在命令失败后开始安装', () => {
+    const device = commands.find(command => command.includes('emulator @maho35'))!;
+    const snippet = device.slice(device.indexOf('disconnect_maho_avd()'), device.indexOf('pnpm --filter @mahoshojo/mobile run android:test'));
+    const run = (command: string, failures: number) => spawnSync('bash', ['-c', `
+      set -euo pipefail
+      sleep() { :; }
+      target=$1
+      failures=$2
+      attempts=0
+      adb() {
+        if [[ "$*" == "-s emulator-5574 shell $target" ]]; then
+          attempts=$((attempts + 1))
+          echo radio >&2
+          if (( attempts <= failures )); then return 1; fi
+        elif [[ "$*" == "-s emulator-5574 shell dumpsys connectivity" ]]; then
+          echo probe >&2
+          echo 'Active default network: none'
+        fi
+        return 0
+      }
+      ${snippet}
+      echo ready
+    `, 'check-offline', command, String(failures)], { encoding: 'utf8' });
+    for (const command of ['cmd connectivity airplane-mode enable', 'svc wifi disable', 'svc data disable']) {
+      const booting = run(command, 2);
+      expect(booting.status, booting.stderr).toBe(0);
+      expect(booting.stderr.match(/radio/g)).toHaveLength(3);
+      expect(booting.stderr.match(/probe/g)).toHaveLength(3);
+      const missing = run(command, 30);
+      expect(missing.status).toBe(1);
+      expect(missing.stderr).not.toContain('probe');
+      expect(missing.stdout).not.toContain('ready');
+    }
+  });
+
   it.skipIf(!hasBash)('每段多行脚本都是合法 Bash', () => {
     for (const command of commands) {
       const check = spawnSync('bash', ['-n'], { input: command, encoding: 'utf8' });
