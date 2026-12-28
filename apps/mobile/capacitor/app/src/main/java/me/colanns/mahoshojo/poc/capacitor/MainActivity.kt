@@ -3,6 +3,7 @@ package me.colanns.mahoshojo.poc.capacitor
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -12,23 +13,33 @@ import java.io.ByteArrayInputStream
 import me.colanns.mahoshojo.mobile.*
 
 class MainActivity : BridgeActivity(), MobileOwner {
-    override val links = MobileLinks("maho-capacitor-test")
-    override val filesHost = MobileFiles(this)
+    override val screen = MobileScreen(this, "maho-capacitor-test")
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(Intent(Intent.ACTION_MAIN))
-        links.receive(intent)
+        screen.receive(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        if (savedInstanceState == null) links.receive(intent)
+        if (savedInstanceState == null) screen.receive(intent)
         setIntent(launcherIntent(intent))
         registerPlugin(BundledAssetsOnly::class.java)
         registerPlugin(MahoPlugin::class.java)
         super.onCreate(savedInstanceState)
         val host = bridge ?: return // 系统缺少 WebView 时保留框架的错误说明
-        host.webViewClient = LocalClient(host)
-        bindMobileView(this, host.webView)
+        host.webViewClient = LocalClient(host, ::rendererGone)
+        screen.bind(host.webView)
+    }
+
+    private fun rendererGone(view: WebView): Boolean {
+        // BridgeActivity 暂停时会向页面发送 pause 事件。先解除旧桥并结束插件生命周期，
+        // 避免重建 Activity 时再次调用已经销毁的 WebView。
+        val old = bridge
+        if (old != null && old.webView === view) {
+            bridge = null
+            old.onDestroy()
+        }
+        return screen.rendererGone(view)
     }
 }
 
@@ -45,7 +56,9 @@ internal fun allowedAsset(url: Uri): Boolean {
 }
 
 // 禁用 Capacitor 自带文件、content URI、HTTP 代理路由。对外连接只由受约束的 Direct 执行。
-private class LocalClient(host: Bridge) : BridgeWebViewClient(host) {
+private class LocalClient(host: Bridge, private val onGone: (WebView) -> Boolean) : BridgeWebViewClient(host) {
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = onGone(view)
+
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (request.method == "GET" && allowedAsset(request.url)) return super.shouldInterceptRequest(view, request)
         return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()))
@@ -59,6 +72,14 @@ class MahoPlugin : Plugin() {
 
     @PluginMethod
     fun execute(call: PluginCall) {
-        MobileHost.execute(activity, call.data) { call.resolve(JSObject(it.toString())) }
+        val owner = activity as MainActivity
+        MobileHost.execute(owner, call.data) { result ->
+            val response = JSObject(result.toString())
+            owner.runOnUiThread {
+                if (!owner.screen.interrupted && !owner.isDestroyed && !owner.isFinishing) {
+                    call.resolve(response)
+                }
+            }
+        }
     }
 }
