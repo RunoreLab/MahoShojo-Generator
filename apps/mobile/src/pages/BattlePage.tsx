@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ARENA_CANONICAL_CAPABILITIES } from '@mahoshojo/contracts/arena-capabilities';
 import { PRESET_LIST } from '@mahoshojo/domain/presets';
 import {
@@ -47,6 +47,7 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
   const unsavedReport = useRef(false);
   const controls = useRef<HTMLDivElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
+  const readerRef = useRef<HTMLElement>(null);
   const beginScroll = useGeneratedResultAutoScroll(resultRef);
   const disabled = Boolean(work);
   const generating = work === 'generate';
@@ -177,6 +178,11 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
     });
   }
 
+  // 只有手动打开文件会递增版本。等阅读区挂载后再定位，生成过程仍遵循设备的滚动偏好。
+  useLayoutEffect(() => {
+    if (reportEdition > 0) readerRef.current?.scrollIntoView({ block: 'start' });
+  }, [reportEdition]);
+
   function openReport(input: HTMLInputElement) {
     const file = input.files?.[0];
     input.value = '';
@@ -187,7 +193,6 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
       setReport(opened);
       setReportEdition(value => value + 1);
       unsavedReport.current = false;
-      controls.current?.scrollIntoView({ block: 'start' });
     });
   }
 
@@ -266,7 +271,7 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
       </div>,
       result: <div ref={resultRef} className="scroll-mt-28">
         {generating && stream && <p className="battle-lite-panel mt-5 max-h-80 overflow-auto rounded-2xl p-4 whitespace-pre-wrap break-words">{stream}</p>}
-        {report && !generating && <BattleReader key={reportEdition} report={report} disabled={disabled}
+        {report && !generating && <BattleReader key={reportEdition} ref={readerRef} report={report} disabled={disabled}
           onDownload={format => void run('export', async () => {
             await downloadReport(report, format);
             unsavedReport.current = false;

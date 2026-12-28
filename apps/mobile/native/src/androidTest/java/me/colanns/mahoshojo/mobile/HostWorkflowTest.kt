@@ -168,6 +168,31 @@ class HostWorkflowTest {
         })()
     """.trimIndent())
 
+    private fun openSavedReport() {
+        // 系统选择器另作设备验收。这里模拟已选定文件的 change，检查 React 实际渲染后的落点。
+        expectPage("打开本地战报文件", """
+            (() => {
+              const input = el('input[type=file][accept*=".txt"]');
+              if (!input || input.disabled) return false;
+              const files = new DataTransfer();
+              files.items.add(new File(['旧桥上的灯。'.repeat(320)], '灯.txt', {type: 'text/plain'}));
+              input.files = files.files;
+              input.dispatchEvent(new Event('change', {bubbles: true}));
+              return true;
+            })()
+        """.trimIndent())
+        expectPage("手动打开战报后阅读区出现在顶栏下方", """
+            (() => {
+              const reader = el('article[aria-label=战报阅读]');
+              const header = el('header button[aria-label=返回]')?.closest('header');
+              if (!reader?.textContent.includes('旧桥上的灯') || !header || button('导出正文 TXT')?.disabled) return false;
+              const top = reader.getBoundingClientRect().top;
+              const gap = top - header.getBoundingClientRect().bottom;
+              return gap >= -1 && gap <= 48 && top < innerHeight;
+            })()
+        """.trimIndent())
+    }
+
     private fun visitPages() {
         home()
         // 不依赖设备当前的旋转或字体设置，强制经历同一进程内 Activity 销毁与重建。
@@ -201,6 +226,7 @@ class HostWorkflowTest {
             "离线百科" to "text.includes('篇离线条目') && el('a[href^=\"#/encyclopedia/\"]')"
         )) {
             open(title, ready)
+            if (title == "普通战斗") openSavedReport()
             backHome()
         }
         deepLink("/rpg?unexpected=1")
