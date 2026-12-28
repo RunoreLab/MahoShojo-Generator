@@ -327,11 +327,15 @@ class HostWorkflowTest {
 
     private fun replyWithPartialText(socket: Socket, key: String, beforeStop: () -> Unit = {}) {
         val input = readRequest(socket, key)
+        expectPage("在首段前等待回复", "text.includes('等待模型回复') && !text.includes('正在接收正文')")
         // 不发结束帧，只有用户点击停止后才应关闭这个连接。
         val sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n" +
             "data: {\"choices\":[{\"delta\":{\"content\":\"回环片段🌙\"}}]}\r\n\r\n"
         socket.getOutputStream().apply { write(sse.toByteArray()); flush() }
-        expectPage("显示流式片段", "text.includes('回环片段🌙') && button('停止生成')")
+        expectPage("首段后切换到接收状态", """
+            text.includes('回环片段🌙') && button('停止生成') &&
+            text.includes('正在接收正文') && !text.includes('等待模型回复')
+        """.trimIndent())
         beforeStop()
         expectPage("点击停止", "click(button('停止生成'))")
         expectPage("取消保留片段", "text.includes('已停止') && text.includes('回环片段🌙') && button('重新生成')")
@@ -359,10 +363,14 @@ class HostWorkflowTest {
         server.soTimeout = 10_000
         server.accept().use { socket ->
             readRequest(socket, key)
+            expectPage("重新生成等待首段时仍标明旧正文", """
+                text.includes('回环片段🌙') && text.includes('等待模型回复') &&
+                text.includes('下方暂时显示上次正文') && !text.includes('正在接收正文')
+            """.trimIndent())
             sendComplete(socket, retryText)
         }
         expectPage("新正文只包含重试结果",
-            "text.includes('生成完成') && text.includes('再次生成成功🌷') && !text.includes('回环片段🌙')")
+            "text.includes('生成完成') && text.includes('再次生成成功🌷') && !text.includes('回环片段🌙') && !text.includes('上次正文')")
         expectPage("长文分页不提前渲染末段", "!text.includes('最后一段🌙') && click(button('前往末页'))")
         expectPage("末页可以回到开头", "text.includes('最后一段🌙') && !text.includes('再次生成成功🌷') && click(button('回到第一页'))")
         expectPage("回到正文开头", "text.includes('再次生成成功🌷') && !text.includes('最后一段🌙')")
@@ -541,7 +549,8 @@ class HostWorkflowTest {
         watchLocalJourney()
         open("随笔", "text.includes('设备端测试') && !el('textarea').value && button('查看最近一次生成')")
         expectPage("手动读取同一请求", "click(button('查看最近一次生成'))")
-        expectPage("取回中断前的片段，仍可停止", "text.includes('回环片段🌙') && button('停止生成')")
+        expectPage("取回中断前的片段，仍可停止",
+            "text.includes('回环片段🌙') && text.includes('正在接收正文') && button('停止生成')")
         ensureNoReplay(server)
     }
 
