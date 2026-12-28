@@ -31,7 +31,7 @@ class MainActivity : BridgeActivity(), MobileOwner {
         screen.bind(host.webView)
     }
 
-    private fun rendererGone(view: WebView): Boolean {
+    private fun rendererGone(view: WebView, didCrash: Boolean): Boolean {
         // BridgeActivity 暂停时会向页面发送 pause 事件。先解除旧桥并结束插件生命周期，
         // 避免重建 Activity 时再次调用已经销毁的 WebView。
         val old = bridge
@@ -39,7 +39,7 @@ class MainActivity : BridgeActivity(), MobileOwner {
             bridge = null
             old.onDestroy()
         }
-        return screen.rendererGone(view)
+        return screen.rendererGone(view, didCrash)
     }
 }
 
@@ -56,8 +56,8 @@ internal fun allowedAsset(url: Uri): Boolean {
 }
 
 // 禁用 Capacitor 自带文件、content URI、HTTP 代理路由。对外连接只由受约束的 Direct 执行。
-private class LocalClient(host: Bridge, private val onGone: (WebView) -> Boolean) : BridgeWebViewClient(host) {
-    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = onGone(view)
+private class LocalClient(host: Bridge, private val onGone: (WebView, Boolean) -> Boolean) : BridgeWebViewClient(host) {
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = onGone(view, detail.didCrash())
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         if (request.method == "GET" && allowedAsset(request.url)) return super.shouldInterceptRequest(view, request)

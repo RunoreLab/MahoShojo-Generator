@@ -8,6 +8,18 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class WebViewCompatibilityTest {
+    @Test fun recoveryDistinguishesCrashFromReclamationAndExplainsBothFileOperations() {
+        val crash = recoveryMessage(didCrash = true)
+        val reclaimed = recoveryMessage(didCrash = false)
+        assertTrue(crash.contains("更新系统 WebView") && !crash.contains("内存不足"))
+        assertTrue(reclaimed.contains("可能是可用内存不足") && !reclaimed.contains("更新系统 WebView"))
+        for (message in listOf(crash, reclaimed)) {
+            assertTrue(message.contains("先核对") && message.contains("重新选择文件"))
+            assertTrue(message.contains("目标文件") && message.contains("暂存提示"))
+            assertTrue(message.contains("不会自动重发") && message.contains("停止请求"))
+        }
+    }
+
     @Test fun warnsOnlyForKnownOutdatedSystemProviders() {
         for (provider in listOf("com.android.webview", "com.google.android.webview")) {
             assertTrue(oldSystemWebView(provider, "74.0.3729.185"))
