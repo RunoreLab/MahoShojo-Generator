@@ -28,12 +28,12 @@ async function buildDemo() {
   }
 }
 
-it('只对指定的自由生成和两种选角顺序返回合成卡及战报', async () => {
+it.each([0, 20])('暂停 %i 毫秒时只对指定的自由生成和两种选角顺序返回合成卡及战报', async (pauseMs) => {
   const cases = await buildDemo();
   // 如果提示词升级后此处报错，先核对权限、字段和内容，再更新夹具允许的合成摘要。
   expect(cases.map(messages => createHash('sha256').update(JSON.stringify(messages)).digest('hex'))).toEqual(demoMessageDigests);
   const events: string[] = [];
-  const server = createFixture(event => events.push(event), 0);
+  const server = createFixture(event => events.push(event), 0, pauseMs);
   try {
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -57,6 +57,9 @@ it('只对指定的自由生成和两种选角顺序返回合成卡及战报', a
       expect((await send([{ ...messages[0], extra: '禁止记录的其他字段' }, messages[1]])).status).toBe(400);
     }
     expect(events.filter(event => event.startsWith('开始'))).toHaveLength(3);
+    expect(events.filter(event => event.startsWith('暂停') || event.startsWith('继续'))).toEqual(
+      pauseMs ? [1, 2, 3].flatMap(id => ['暂停输出 ' + id, '继续输出 ' + id]) : [],
+    );
     expect(events.join('')).not.toMatch(/禁止记录|demo-only|青灯|巡灯人/);
   } finally {
     server.close();

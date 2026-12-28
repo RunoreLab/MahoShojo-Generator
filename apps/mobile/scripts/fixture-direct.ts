@@ -46,7 +46,7 @@ async function responseFor(req: IncomingMessage) {
   return false;
 }
 
-export function createFixture(log: (event: string) => void, intervalMs = 100) {
+export function createFixture(log: (event: string) => void, intervalMs = 100, pauseMs = 0) {
   let count = 0;
   const server = createServer({ requestTimeout: 5000, headersTimeout: 5000 }, async (req, res) => {
     const reply = await responseFor(req).catch(() => false as const);
@@ -57,10 +57,28 @@ export function createFixture(log: (event: string) => void, intervalMs = 100) {
     }
     const id = ++count;
     log('开始 ' + id + (req.headers.authorization ? ' · 测试凭据匹配' : ' · 无凭据'));
-    res.on('close', () => log((res.writableFinished ? '已发送全部内容 ' : '客户端断开 ') + id));
+    const closed = new AbortController();
+    res.on('close', () => {
+      closed.abort();
+      log((res.writableFinished ? '已发送全部内容 ' : '客户端断开 ') + id);
+    });
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'close' });
-    for (const content of reply) {
+    // 单段的自由生成在第一段前等，多段的随笔和战报在第一段后等。正文和分段完全不变。
+    const pauseAt = reply.length === 1 ? 0 : 1;
+    for (const [index, content] of reply.entries()) {
       if (res.destroyed) return;
+      if (pauseMs > 0 && index === pauseAt) {
+        if (index === 0) res.flushHeaders();
+        log('暂停输出 ' + id);
+        try {
+          await delay(pauseMs, undefined, { signal: closed.signal });
+        } catch (error) {
+          if (closed.signal.aborted) return;
+          throw error;
+        }
+        if (res.destroyed) return;
+        log('继续输出 ' + id);
+      }
       res.write('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\r\n\r\n');
       if (intervalMs) await delay(intervalMs);
     }
@@ -71,7 +89,10 @@ export function createFixture(log: (event: string) => void, intervalMs = 100) {
 }
 
 if (import.meta.main) {
-  const server = createFixture(console.log);
+  const args = process.argv.slice(2);
+  const pause = args.length === 1 && args[0] === '--pause';
+  if (args.length && !pause) throw new Error('用法：node fixture-direct.ts [--pause]');
+  const server = createFixture(console.log, 100, pause ? 40_000 : 0);
   server.on('error', () => {
     console.error('本机验证服务无法启动，请检查 37453 端口。');
     process.exitCode = 1;
@@ -79,6 +100,7 @@ if (import.meta.main) {
   server.listen(37453, '127.0.0.1', () => {
     console.log('已启动 http://127.0.0.1:37453/v1 · 模型 mock · 随笔输入 hello · 仅使用 demo-only 或留空');
     console.log('自由生成输入 lamp · 与样本巡灯人组队测试普通战斗 · 仅接受约定的合成请求');
+    if (pause) console.log('每次请求暂停 40 秒 · 随笔和普通战斗在首段后，自由生成在首段前');
     console.log('随笔期望导出 ' + expected.bytes + ' 字节，SHA-256 ' + expected.sha256);
   });
 }
