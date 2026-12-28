@@ -21,13 +21,12 @@ import kotlin.math.roundToInt
 import org.json.JSONObject
 
 interface MobileOwner {
-    val filesHost: MobileFiles
-    val links: MobileLinks
+    val screen: MobileScreen
 }
 
 // 系统栏下的留白与 UI 的 --app-surface 同色。只收亮暗枚举，不向页面开放窗口控制。
 @Suppress("DEPRECATION")
-private fun applyBars(activity: Activity, dark: Boolean) {
+internal fun applyBars(activity: Activity, dark: Boolean) {
     val window = activity.window
     val root = activity.findViewById<android.view.View>(android.R.id.content)
     val color = if (dark) Color.rgb(15, 23, 42) else Color.WHITE
@@ -44,8 +43,8 @@ private fun applyBars(activity: Activity, dark: Boolean) {
     }
 }
 
-fun bindMobileView(activity: AppCompatActivity, webView: WebView) {
-    (activity as MobileOwner).links.bind(webView)
+internal fun bindMobileView(activity: AppCompatActivity, webView: WebView) {
+    val screen = (activity as MobileOwner).screen
     WebViewCompatibility.warnIfNeeded(activity)
     WindowCompat.setDecorFitsSystemWindows(activity.window, false)
     val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -59,16 +58,16 @@ fun bindMobileView(activity: AppCompatActivity, webView: WebView) {
     }
     // 避免调整字号时销毁输入中的页面。WebView 的缩放只有一个百分比，
     // 以 16sp 正文为基准，使用系统的 sp 转换以兼容非线性字体缩放。
-    fun updateTextZoom() {
+    fun updateTextZoom(view: WebView) {
         val metrics = activity.resources.displayMetrics
         val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, metrics)
         val zoom = (100f * size / (16f * metrics.density)).roundToInt()
-        if (webView.settings.textZoom != zoom) webView.settings.textZoom = zoom
+        if (view.settings.textZoom != zoom) view.settings.textZoom = zoom
     }
-    updateTextZoom()
+    updateTextZoom(webView)
     activity.addOnConfigurationChangedListener {
-        webView.post {
-            if (!activity.isDestroyed && !activity.isFinishing) updateTextZoom()
+        screen.view?.post {
+            if (!activity.isDestroyed && !activity.isFinishing) screen.view?.let(::updateTextZoom)
         }
     }
     val root = activity.findViewById<android.view.View>(android.R.id.content)
@@ -81,9 +80,14 @@ fun bindMobileView(activity: AppCompatActivity, webView: WebView) {
     ViewCompat.requestApplyInsets(root)
     activity.onBackPressedDispatcher.addCallback(activity, object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
-            webView.evaluateJavascript(
+            val current = screen.view
+            if (current == null) {
+                activity.moveTaskToBack(true)
+                return
+            }
+            current.evaluateJavascript(
                 "window.dispatchEvent(new Event('mobileback', {cancelable:true}))"
-            ) { unhandled -> if (unhandled != "false") activity.moveTaskToBack(true) }
+            ) { unhandled -> if (unhandled != "false" && screen.view === current) activity.moveTaskToBack(true) }
         }
     })
 }
@@ -107,6 +111,8 @@ object MobileHost {
         shared ?: Services(context.applicationContext).also { shared = it }
 
     fun execute(activity: Activity, request: JSONObject, reply: (JSONObject) -> Unit) {
+        val screen = (activity as? MobileOwner)?.screen
+        if (screen == null || screen.interrupted) return reply(failure("页面已关闭"))
         val op = request.opt("operation") as? String
         val payload = request.optJSONObject("payload")
         if (payload == null || op == null || request.length() != 2) {
@@ -117,35 +123,33 @@ object MobileHost {
             val dark = payload.opt("dark")
             if (dark !is Boolean || payload.length() != 1) return reply(failure("无效的外观设置"))
             activity.runOnUiThread {
-                if (!activity.isDestroyed && !activity.isFinishing) applyBars(activity, dark)
+                if (!activity.isDestroyed && !activity.isFinishing && !screen.interrupted) applyBars(activity, dark)
                 reply(success(JSONObject()))
             }
             return
         }
         if (op == "homeReady" && payload.length() == 0) {
             activity.runOnUiThread {
-                if (!activity.isDestroyed && !activity.isFinishing) activity.reportFullyDrawn()
+                if (!activity.isDestroyed && !activity.isFinishing && !screen.interrupted) activity.reportFullyDrawn()
                 reply(success(JSONObject()))
             }
             return
         }
         if (op == "takeLink") {
             activity.runOnUiThread {
-                val owner = activity as? MobileOwner
-                if (owner == null || payload.length() != 0) reply(failure("无效的页面请求"))
-                else reply(success(owner.links.take()))
+                if (screen.interrupted || payload.length() != 0) reply(failure("无效的页面请求"))
+                else reply(success(screen.links.take()))
             }
             return
         }
         if (op == "exportFile" || op == "shareFile" || op == "pendingExport" ||
             op == "retryExport" || op == "discardExport") {
-            val owner = activity as? MobileOwner
-            if (owner == null) reply(failure("请重新打开页面"))
-            else activity.runOnUiThread { owner.filesHost.begin(op, payload, reply) }
+            activity.runOnUiThread { screen.files.begin(op, payload, reply) }
             return
         }
         try {
-            worker.execute {
+            worker.execute task@{
+                if (screen.interrupted) return@task reply(failure("页面已关闭"))
                 val result = try {
                     val host = services(activity)
                     success(when (op) {

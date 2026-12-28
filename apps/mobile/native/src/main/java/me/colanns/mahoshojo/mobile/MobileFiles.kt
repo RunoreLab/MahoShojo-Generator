@@ -87,7 +87,8 @@ class MobileFiles(private val activity: AppCompatActivity) {
     private val picker by lazy { ExportPicker(activity.activityResultRegistry, activity.lifecycle) }
     private var busy = false
 
-    private fun alive() = !activity.isFinishing && !activity.isDestroyed && !activity.isChangingConfigurations
+    private fun alive() = !activity.isFinishing && !activity.isDestroyed && !activity.isChangingConfigurations &&
+        (activity as? MobileOwner)?.screen?.interrupted != true
 
     private fun finish(reply: FileReply, result: JSONObject) {
         activity.runOnUiThread {

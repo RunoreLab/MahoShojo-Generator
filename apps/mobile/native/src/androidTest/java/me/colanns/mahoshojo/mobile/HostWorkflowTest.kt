@@ -299,13 +299,14 @@ class HostWorkflowTest {
         socket.getOutputStream().apply { write(sse.toByteArray()); flush() }
     }
 
-    private fun replyWithPartialText(socket: Socket, key: String) {
+    private fun replyWithPartialText(socket: Socket, key: String, beforeStop: () -> Unit = {}) {
         val input = readRequest(socket, key)
         // 不发结束帧，只有用户点击停止后才应关闭这个连接。
         val sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n\r\n" +
             "data: {\"choices\":[{\"delta\":{\"content\":\"回环片段🌙\"}}]}\r\n\r\n"
         socket.getOutputStream().apply { write(sse.toByteArray()); flush() }
         expectPage("显示流式片段", "text.includes('回环片段🌙') && button('停止生成')")
+        beforeStop()
         expectPage("点击停止", "click(button('停止生成'))")
         expectPage("取消保留片段", "text.includes('已停止') && text.includes('回环片段🌙') && button('重新生成')")
         try {
@@ -481,22 +482,78 @@ class HostWorkflowTest {
         open("设置", "el('form input[type=url]')?.value === '$base' && button('删除连接')")
     }
 
-    private fun assertKeyNotLogged(key: String, marker: String) {
+    // 只对本用例的专用模拟器和当前 WebView 执行。断开的是渲染进程，原生直连仍在传输。
+    private fun recoverRenderer(server: ServerSocket) {
+        expectPage("离开原页面前未观察到外联", "window.finishMahoJourneyCheck?.() === true")
+        lateinit var previous: Activity
+        scenario.onActivity { activity ->
+            previous = activity
+            val view = findWebView(activity.window.decorView)
+            assertTrue("没有终止本次渲染进程", view?.webViewRenderProcess?.terminate() == true)
+        }
+        val automation = instrumentation.uiAutomation
+        waitUntil("渲染进程退出后出现原生恢复说明") {
+            val root = automation.rootInActiveWindow ?: return@waitUntil false
+            root.packageName == context.packageName &&
+                root.findAccessibilityNodeInfosByText("页面已中断").isNotEmpty() &&
+                root.findAccessibilityNodeInfosByText("不会自动重发").isNotEmpty()
+        }
+        scenario.onActivity { assertTrue("旧 WebView 未移除", findWebView(it.window.decorView) == null) }
+        ensureNoReplay(server)
+        waitUntil("主动重新打开首页") {
+            val root = automation.rootInActiveWindow ?: return@waitUntil false
+            if (root.packageName != context.packageName) return@waitUntil false
+            val retry = root.findAccessibilityNodeInfosByText("重新打开首页").singleOrNull()
+            retry != null && retry.isVisibleToUser && retry.isEnabled && retry.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+        waitUntil("使用新的 Activity 和 WebView") {
+            instrumentation.waitForIdleSync()
+            previous.isDestroyed && automation.rootInActiveWindow?.packageName == context.packageName
+        }
+        home()
+        watchLocalJourney()
+        open("随笔", "text.includes('设备端测试') && !el('textarea').value && button('查看最近一次生成')")
+        expectPage("手动读取同一请求", "click(button('查看最近一次生成'))")
+        expectPage("取回中断前的片段，仍可停止", "text.includes('回环片段🌙') && button('停止生成')")
+        ensureNoReplay(server)
+    }
+
+    private fun testInterruptedWriting(server: ServerSocket, base: String, key: String) {
+        expectPage("再次进入随笔", "click(button('打开随笔与最近一次生成'))")
+        expectPage("随笔仍为本次连接", "text.includes('设备端测试 · host-sse') && el('textarea')")
+        fill("准备中断前的随笔输入", "el('textarea')", "灯下的猫")
+        confirm("确认测试渲染中断", "button('开始生成')", base, "host-sse", "HTTP 明文")
+        server.soTimeout = 10_000
+        server.accept().use { replyWithPartialText(it, key) { recoverRenderer(server) } }
+        confirm("关闭取回的随笔", "el('header button[aria-label=首页]')", "本页输入和未导出的内容")
+        home()
+        open("本地卡库", "text.includes('雾桥灯使')")
+        backHome()
+        open("角色历练", "el('section[aria-label=手牌]') && document.body.textContent.includes('本机自动保存')")
+        backHome()
+        ensureNoReplay(server)
+        open("设置", "el('form input[type=url]')?.value === '$base' && !el('form input[type=password]').value && button('删除连接')")
+    }
+
+    private fun checkHostLog(key: String, marker: String) {
         val finish = "$marker-finish"
         Log.i("MahoHostTest", finish)
         val output = instrumentation.uiAutomation.executeShellCommand("logcat -d --pid=" + Process.myPid() + " -v raw")
         var startSeen = false
         var finishSeen = false
         var leaked = false
+        var staleView = false
         ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().useLines { lines ->
             lines.forEach { line ->
                 if (line.contains("$marker-start")) startSeen = true
                 if (line.contains(finish)) finishSeen = true
                 if (line.contains(key)) leaked = true
+                if (line.contains("Application attempted to call on a destroyed WebView")) staleView = true
             }
         }
         assertTrue("未能核验当前进程日志的完整起止标识", startSeen && finishSeen)
         assertFalse("测试用密钥出现在应用进程日志中", leaked)
+        assertFalse("渲染中断后仍调用了已销毁的 WebView", staleView)
     }
 
     private fun directWorkflow(server: ServerSocket) {
@@ -529,10 +586,11 @@ class HostWorkflowTest {
         expectPage("只清理本次测试创建的连接",
             "el('form input[type=url]')?.value === '$base' && text.includes('设备端测试') && !el('form input[type=password]').value")
         createAndBattle(server, base, key)
+        testInterruptedWriting(server, base, key)
         confirm("删除测试连接", "button('删除连接')", "删除此连接和本机保存的密钥")
         expectPage("删除成功", "text.includes('已删除连接和密钥') && !button('删除连接')")
         expectPage("完整本地流程未观察到 WebView 外联", "window.finishMahoJourneyCheck?.() === true")
-        assertKeyNotLogged(key, marker)
+        checkHostLog(key, marker)
     }
 
     @Test(timeout = 180_000L)

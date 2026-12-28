@@ -1,7 +1,6 @@
 package me.colanns.mahoshojo.mobile
 
 import android.content.Intent
-import android.webkit.WebView
 import org.json.JSONObject
 
 /**
@@ -10,17 +9,15 @@ import org.json.JSONObject
  */
 class MobileLinks(private val scheme: String) {
     private var pending: String? = null
-    private var webView: WebView? = null
-    fun bind(view: WebView) { webView = view }
 
-    fun receive(intent: Intent) {
-        if (intent.action != Intent.ACTION_VIEW) return
-        val uri = intent.data ?: return
-        val path = uri.encodedPath ?: return
-        if (path !in setOf("/local-library", "/encyclopedia", "/rpg", "/name")) return
-        if (uri.toString() != "$scheme://open$path") return
+    fun receive(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_VIEW) return false
+        val uri = intent.data ?: return false
+        val path = uri.encodedPath ?: return false
+        if (path !in setOf("/local-library", "/encyclopedia", "/rpg", "/name")) return false
+        if (uri.toString() != "$scheme://open$path") return false
         pending = path
-        webView?.evaluateJavascript("window.dispatchEvent(new Event('mobilelink'))", null)
+        return true
     }
 
     fun take(): JSONObject {
