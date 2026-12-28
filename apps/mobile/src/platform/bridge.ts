@@ -4,6 +4,7 @@ export type Operation =
   | 'cardGet' | 'cardList' | 'cardInsert' | 'cardPut' | 'cardDelete' | 'cardRestore' | 'cardPurge'
   | 'rpgRead' | 'rpgWrite'
   | 'directProfile' | 'directSave' | 'directDelete' | 'directStart' | 'directPoll' | 'directCurrent' | 'directCancel'
+  | 'directPending' | 'directAcknowledge'
   | 'barTheme' | 'homeReady' | 'takeLink' | 'exportFile' | 'shareFile'
   | 'pendingExport' | 'retryExport' | 'discardExport';
 type AndroidRequest = { operation: Operation; payload: object };

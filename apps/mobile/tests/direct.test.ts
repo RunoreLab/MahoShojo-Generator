@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as bridge from '../src/platform/bridge';
 import {
-  currentRequest, describeDirectError, followDirect, generateDirect, parseProfile, readProfile, removeProfile, saveProfile,
+  acknowledgePendingDirect, currentRequest, describeDirectError, followDirect, generateDirect,
+  parseProfile, pendingDirectCount, readProfile, removeProfile, saveProfile,
 } from '../src/platform/direct';
 
 const profile = {
@@ -22,6 +23,22 @@ afterEach(() => {
 });
 
 describe('直连配置和请求所有权', () => {
+  it('中断提醒只读数量，确认不会重发、取消或清除原请求', async () => {
+    const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValueOnce({ count: 2 }).mockResolvedValueOnce({ count: 0 });
+    const count = await pendingDirectCount();
+    expect(count).toBe(2);
+    await acknowledgePendingDirect(count);
+    expect(invoke.mock.calls).toEqual([['directPending'], ['directAcknowledge', { count: 2 }]]);
+    for (const invalid of [-1, 0, NaN, 1.5]) await expect(acknowledgePendingDirect(invalid)).rejects.toThrow();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    for (const bad of [-1, 1.5, '1', Infinity, null, undefined]) {
+      invoke.mockResolvedValueOnce({ count: bad });
+      await expect(pendingDirectCount()).rejects.toThrow();
+    }
+    invoke.mockResolvedValueOnce({ count: 1 });
+    await expect(acknowledgePendingDirect(2)).rejects.toThrow();
+  });
+
   it('读取和保存使用公开投影，调用者无法取得凭据或含密钥的扩展字段', async () => {
     const extra = { profile: { ...profile, apiKey: 'fixture', secretRef: 'internal' } };
     const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValue(extra);

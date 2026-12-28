@@ -69,10 +69,10 @@ internal class MobileProfile(
 
 /**
  * 单一连接的 PoC。持久化 Profile v1 的 OpenAI-compatible 子集。
- * 仅保存请求 UUID 作为重复派发栅栏，正文和 API Key 都不进这个数据库。
+ * 对每次派发只保留 UUID 和终态是否已被本机读取。正文和 API Key 都不进这个数据库。
  */
 internal class DirectProfiles(context: Context, dbName: String) :
-    SQLiteOpenHelper(context, dbName, null, 1, DatabaseErrorHandler {
+    SQLiteOpenHelper(context, dbName, null, 2, DatabaseErrorHandler {
         // 不能让框架自动删除损坏的占位记录后重新派发。
         throw DirectError("直连记录损坏，已暂停生成。")
     }) {
@@ -87,10 +87,18 @@ internal class DirectProfiles(context: Context, dbName: String) :
             allow_http INTEGER NOT NULL CHECK(allow_http IN (0,1)),
             created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
         db.execSQL("CREATE TABLE dispatched(id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID")
+        addPendingFlag(db)
+    }
+
+    private fun addPendingFlag(db: SQLiteDatabase) {
+        // 旧版没有终态记录，不能将历史请求一并当作刚发生的中断。
+        db.execSQL("ALTER TABLE dispatched ADD COLUMN pending INTEGER NOT NULL DEFAULT 0 CHECK(pending IN (0,1))")
+        db.execSQL("CREATE INDEX unconfirmed ON dispatched(id) WHERE pending=1")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        throw DirectError("本机直连配置版本不兼容，请更新应用。")
+        if (oldVersion != 1 || newVersion != 2) throw DirectError("本机直连配置版本不兼容，请更新应用。")
+        addPendingFlag(db)
     }
 
     private fun load(): MobileProfile? {
@@ -166,9 +174,28 @@ internal class DirectProfiles(context: Context, dbName: String) :
 
     fun claim(id: String) {
         try {
-            writableDatabase.execSQL("INSERT INTO dispatched(id) VALUES (?)", arrayOf(id))
+            writableDatabase.execSQL("INSERT INTO dispatched(id,pending) VALUES (?,1)", arrayOf(id))
         } catch (_: SQLiteConstraintException) {
             throw DirectError("该请求已经开始过，不能重复发送。")
         }
+    }
+
+    fun settle(id: String) {
+        writableDatabase.execSQL("UPDATE dispatched SET pending=0 WHERE id=? AND pending=1", arrayOf(id))
+    }
+
+    // Direct.call 串行处理。只有当前进程无法再提供正文的请求才计入提醒。
+    fun pendingCount(current: String?): Int = readableDatabase.rawQuery(
+        "SELECT count(*) FROM dispatched WHERE pending=1 AND id<>?", arrayOf(current ?: "")
+    ).use { cursor ->
+        check(cursor.moveToFirst())
+        cursor.getInt(0)
+    }
+
+    fun acknowledge(current: String?, count: Int) {
+        if (count <= 0 || count != pendingCount(current)) throw DirectError("直连记录已变化，请重新检查。")
+        writableDatabase.execSQL(
+            "UPDATE dispatched SET pending=0 WHERE pending=1 AND id<>?", arrayOf(current ?: "")
+        )
     }
 }

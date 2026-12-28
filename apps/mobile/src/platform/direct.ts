@@ -49,6 +49,17 @@ export async function currentRequest() {
   return requestId;
 }
 
+export async function pendingDirectCount(): Promise<number> {
+  const { count } = await mobile('directPending');
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) invalid();
+  return count;
+}
+
+export async function acknowledgePendingDirect(count: number) {
+  if (!Number.isSafeInteger(count) || count < 1) invalid();
+  if ((await mobile('directAcknowledge', { count })).count !== 0) invalid();
+}
+
 export async function cancelDirect(requestId: string) {
   if ((await mobile('directCancel', { requestId })).requestId !== requestId) invalid();
 }
