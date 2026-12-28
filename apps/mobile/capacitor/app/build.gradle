@@ -49,6 +49,8 @@ dependencies {
     implementation project(':capacitor-android')
     implementation 'androidx.appcompat:appcompat:1.7.1'
     implementation 'androidx.activity:activity-ktx:1.11.0'
+    // 与 Capacitor 8.7.2 自带的 WebKit 依赖保持一致。
+    implementation 'androidx.webkit:webkit:1.14.0'
     implementation 'com.squareup.okhttp3:okhttp:5.4.0'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
     androidTestImplementation 'androidx.test:runner:1.7.0'

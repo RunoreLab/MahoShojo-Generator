@@ -47,12 +47,14 @@ class MobileScreen(private val activity: AppCompatActivity, scheme: String) {
         bindMobileView(activity, webView)
     }
 
+    fun unbind() {
+        interrupted = true
+        view = null
+    }
+
     fun rendererGone(lost: WebView, didCrash: Boolean): Boolean {
         val current = view === lost
-        if (current) {
-            interrupted = true
-            view = null
-        }
+        if (current) unbind()
         (lost.parent as? ViewGroup)?.removeView(lost)
         lost.destroy()
         if (current && !activity.isDestroyed && !activity.isFinishing && !activity.isChangingConfigurations) {

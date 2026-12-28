@@ -602,17 +602,20 @@ class HostWorkflowTest {
         var finishSeen = false
         var leaked = false
         var staleView = false
+        var deadThread = false
         ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().useLines { lines ->
             lines.forEach { line ->
                 if (line.contains("$marker-start")) startSeen = true
                 if (line.contains(finish)) finishSeen = true
                 if (line.contains(key)) leaked = true
                 if (line.contains("Application attempted to call on a destroyed WebView")) staleView = true
+                if (line.contains("sending message to a Handler on a dead thread")) deadThread = true
             }
         }
         assertTrue("未能核验当前进程日志的完整起止标识", startSeen && finishSeen)
         assertFalse("测试用密钥出现在应用进程日志中", leaked)
-        assertFalse("渲染中断后仍调用了已销毁的 WebView", staleView)
+        assertFalse("页面关闭后仍调用了已销毁的 WebView", staleView)
+        assertFalse("页面关闭后仍向已退出的线程发送消息", deadThread)
     }
 
     private fun directWorkflow(server: ServerSocket) {
