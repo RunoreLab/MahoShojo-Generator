@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { unzipSync } from 'fflate';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const mode = process.argv[2] ?? 'debug';
 if (process.argv.length > 3 || !['debug', 'optimized'].includes(mode)) {
   throw new Error('用法：node scripts/build-android.mjs [debug|optimized]');
@@ -42,7 +43,12 @@ function verify(file, testOnly) {
   const meta = run(join(tools, 'aapt'), ['dump', 'badging', file], root, true);
   const pkg = 'me.colanns.mahoshojo.poc.capacitor' + (testOnly ? '.test' : '');
   if (!meta.includes("package: name='" + pkg + "'")) throw new Error('验证包名称异常');
-  if (!testOnly && meta.includes('application-debuggable') !== debug) throw new Error('调试标志与构建模式不一致');
+  if (!testOnly) {
+    const declared = meta.match(/^package: name='[^']+' versionCode='([0-9]+)' versionName='([^']+)'/m);
+    if (!declared || Number(declared[1]) < 1 || declared[2] !== version) throw new Error('APK 与工作区版本不一致');
+    if (meta.includes('application-debuggable') !== debug) throw new Error('调试标志与构建模式不一致');
+    console.log('验证包版本', declared[2], 'versionCode', declared[1]);
+  }
   const data = readFileSync(file);
   const libraries = unzipSync(data, { filter: ({ name }) => name.startsWith('lib/') && name.endsWith('.so') });
   // 如后续引入 64 位原生动态库，核对每个 ELF PT_LOAD，不能仅凭 ZIP 容器对齐下结论。
