@@ -522,6 +522,7 @@ class HostWorkflowTest {
             val root = automation.rootInActiveWindow ?: return@waitUntil false
             root.packageName == context.packageName &&
                 root.findAccessibilityNodeInfosByText("页面已中断").isNotEmpty() &&
+                root.findAccessibilityNodeInfosByText("重新选择文件").isNotEmpty() &&
                 root.findAccessibilityNodeInfosByText("不会自动重发").isNotEmpty()
         }
         scenario.onActivity { assertTrue("旧 WebView 未移除", findWebView(it.window.decorView) == null) }
