@@ -45,6 +45,7 @@ class Direct internal constructor(context: Context, dbName: String) {
     constructor(context: Context) : this(context, "mobile-direct.db")
 
     private val profiles = DirectProfiles(context.applicationContext, dbName)
+    private val drafts = WritingDrafts(context.applicationContext, dbName)
     private var current: Generation? = null
 
     private val client = OkHttpClient.Builder()
@@ -95,21 +96,61 @@ class Direct internal constructor(context: Context, dbName: String) {
                 profiles.acknowledge(current?.id, payload.opt("count") as? Int ?: invalidDirect())
                 JSONObject().put("count", 0)
             }
+            "writingInspect" -> {
+                payload.exact()
+                val meta = drafts.inspect()
+                val task = current?.takeIf { it.id == meta?.id }
+                val draft = meta?.projection(task?.running() == true, task?.draftFailed() == true)
+                JSONObject().put("draft", draft ?: JSONObject.NULL)
+            }
+            "writingRead", "writingDiscard" -> {
+                val id = payload.id("requestId")
+                if (current?.let { it.id == id && it.running() } == true) {
+                    throw DirectError("草稿正在保存，请先查看或停止最近一次生成。")
+                }
+                if (operation == "writingRead") {
+                    payload.exact("requestId", "offset")
+                    drafts.read(id, payload.opt("offset") as? Int ?: invalidDirect())
+                } else {
+                    payload.exact("requestId")
+                    drafts.discard(id)
+                    JSONObject().put("discarded", id)
+                }
+            }
             "directStart" -> {
                 requireIdle()
-                payload.exact("profileId", "requestId", "messages")
+                val keep = payload.has("keepWritingDraft")
+                if (keep) {
+                    payload.exact("profileId", "requestId", "messages", "keepWritingDraft")
+                    if (payload.opt("keepWritingDraft") != true) invalidDirect()
+                } else payload.exact("profileId", "requestId", "messages")
                 val id = payload.id("requestId")
                 val profile = profiles.requireProfile(payload.id("profileId"))
-                val body = chatBody(profile.model, payload.optJSONArray("messages") ?: invalidDirect())
+                val messages = payload.optJSONArray("messages") ?: invalidDirect()
+                val body = chatBody(profile.model, messages)
+                val prompt = if (keep) {
+                    val message = messages.optJSONObject(0) ?: invalidDirect()
+                    if (messages.length() != 1 || message.opt("role") != "user") invalidDirect()
+                    message.stringField("content", 180_000)
+                } else null
                 val request = Request.Builder()
                     .url(profile.endpoint)
                     .post(body)
                     .header("Accept", "text/event-stream")
                     .tag(AtomicBoolean::class.java, AtomicBoolean())
                 profiles.key(profile)?.let { request.header("Authorization", "Bearer $it") }
-                val task = Generation(id, client.newCall(request.build()))
+                val recorder = if (keep) DraftRecorder(drafts, id) else null
+                val task = Generation(id, client.newCall(request.build()), recorder)
                 // 在发送前持久占位。即使进程死于发送与响应之间，也不能重新派发原 ID。
                 profiles.claim(id)
+                if (prompt != null) try {
+                    drafts.begin(id, prompt)
+                } catch (error: Exception) {
+                    // 必须先保存输入再派发。保留防重 ID，用户要求保留的草稿不可静默降级。
+                    profiles.settle(id)
+                    if (error is DirectError) throw error
+                    throw DirectError("无法创建随笔草稿，请检查空间。未发出新请求。")
+                }
                 current = task
                 task.start()
                 JSONObject().put("requestId", id)
@@ -139,6 +180,7 @@ class Direct internal constructor(context: Context, dbName: String) {
     @Synchronized
     internal fun close() {
         current?.cancel()
+        drafts.close()
         profiles.close()
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
@@ -184,13 +226,14 @@ private fun chatBody(model: String, messages: JSONArray): RequestBody {
 private const val NETWORK_ERROR = "直连请求中断，供应商可能已处理请求。请检查连接后决定是否重新生成。"
 private const val BATCH_UNITS = 16 * 1024
 
-private class Generation(val id: String, call: Call) : Callback {
+private class Generation(val id: String, call: Call, private val draft: DraftRecorder?) : Callback {
     private var active: Call? = call
     private val output = StringBuilder()
     private var status = "running"
     private var error: String? = null
 
     @Synchronized fun running() = status == "running"
+    @Synchronized fun draftFailed() = draft?.failed == true
 
     @Synchronized fun start() {
         try {
@@ -226,6 +269,7 @@ private class Generation(val id: String, call: Call) : Callback {
         if (!running()) return
         status = state
         error = reason
+        draft?.record(output, status)
         // 完成后不持有 Call 中的 Authorization 头或用户输入。
         active = null
     }
@@ -249,6 +293,7 @@ private class Generation(val id: String, call: Call) : Callback {
                     synchronized(this) {
                         if (!running()) throw IOException("cancelled")
                         output.append(delta)
+                        draft?.record(output, status)
                     }
                 }
             }
