@@ -1,4 +1,4 @@
-import { Component, useState, type ReactNode } from 'react';
+import { Component, useState, type ReactNode, type Ref } from 'react';
 import { Button } from '@mahoshojo/ui-web/card-library';
 import { DENY_EXTERNAL_MEDIA, MarkdownBlock } from '@mahoshojo/ui-web/markdown';
 import { remarkBattleTable } from '@mahoshojo/ui-web/arena-report-text';
@@ -27,7 +27,8 @@ class ReaderFallback extends Component<{ children: ReactNode; text: string }, { 
   render() { return this.state.failed ? <PagedText text={this.props.text} /> : this.props.children; }
 }
 
-export function BattleReader({ report, disabled, onDownload }: {
+export function BattleReader({ ref, report, disabled, onDownload }: {
+  ref?: Ref<HTMLElement>;
   report: BattleReport;
   disabled: boolean;
   onDownload: (format: 'txt' | 'json') => void;
@@ -35,7 +36,7 @@ export function BattleReader({ report, disabled, onDownload }: {
   const body = report.article.body;
   const [plain, setPlain] = useState(false);
   const long = body.length > 64 * 1024;
-  return <article aria-label="战报阅读" className="battle-lite-panel mt-5 min-w-0 space-y-4 rounded-2xl p-4 break-words">
+  return <article ref={ref} aria-label="战报阅读" className="battle-lite-panel mt-5 min-w-0 space-y-4 rounded-2xl p-4 break-words">
     <p className="text-sm font-semibold">{report.completion === 'partial' ? '未完成的战报片段'
       : report.completion === 'imported' ? '本地战报 · 只读' : '普通战报 · 不计排名'}</p>
     {report.participants.length > 0 && <p className="text-sm">{report.participants.join(' · ')}</p>}
