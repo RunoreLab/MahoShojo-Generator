@@ -49,6 +49,40 @@ describe('Android 验证渠道', () => {
     expect(launch).toMatch(/done\s+if .*sys\.boot_completed.*!= 1 .*\n[^]*?exit 1/);
   });
 
+  it.skipIf(!hasBash)('断网必须稳定，瞬时无网络、查询失败或持续联网均不能放行', () => {
+    const device = commands.find(command => command.includes('emulator @maho35'))!;
+    const start = device.indexOf('disconnect_maho_avd()');
+    const end = device.indexOf('pnpm --filter @mahoshojo/mobile run android:test');
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    expect(device.slice(end)).toMatch(/android:test[^]*\nmaho_avd_offline\nadb [^]*--smoke [^\n]*\nmaho_avd_offline/);
+    // 执行工作流原文。只模拟系统状态，不调用 adb 或等待真实时钟。
+    const simulate = (...states: string[]) => spawnSync('bash', ['-c', `
+      set -euo pipefail
+      sleep() { :; }
+      adb() {
+        [[ "$*" == "-s emulator-5574 shell dumpsys connectivity" ]] || return 0
+        local state
+        IFS= read -r state || return 1
+        echo probe >&2
+        if [[ "$state" == error ]]; then return 1; fi
+        printf '  Active default network: %s\\r\\n' "$state"
+      }
+      ${device.slice(start, end)}
+      echo ready
+    `], { input: states.join('\n') + '\n', encoding: 'utf8' });
+    const recovered = simulate('none', '101', 'none', 'none', 'error', 'none', 'none', 'none');
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(recovered.stderr.match(/probe/g)).toHaveLength(8);
+    expect(recovered.stdout).toContain('ready');
+    for (const state of ['101', 'error', 'none pending']) {
+      const failed = simulate('none', 'none', ...Array<string>(28).fill(state));
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).not.toContain('ready');
+      expect(failed.stderr).toContain('未安装验证包');
+    }
+  });
+
   it.skipIf(!hasBash)('每段多行脚本都是合法 Bash', () => {
     for (const command of commands) {
       const check = spawnSync('bash', ['-n'], { input: command, encoding: 'utf8' });
