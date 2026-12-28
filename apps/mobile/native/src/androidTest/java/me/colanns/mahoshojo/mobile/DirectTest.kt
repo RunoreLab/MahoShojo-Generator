@@ -333,6 +333,27 @@ class DirectTest {
     private fun pending() = direct.call("directPending", JSONObject()).getInt("count")
     private fun acknowledge(count: Int) = direct.call("directAcknowledge", JSONObject().put("count", count))
 
+    @Test fun pendingCheckAvoidsEmptyDatabaseAndStorageFailureNeverHidesLastFrame() {
+        assertEquals(0, pending())
+        assertFalse(context.getDatabasePath(dbName).exists())
+        val profile = save()
+        context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("CREATE TRIGGER stop_mark BEFORE UPDATE ON dispatched BEGIN SELECT RAISE(ABORT, 'test'); END")
+        }
+        val id = start(profile)
+        accept().use { it.sse(delta("最后一段🌸") + done) }
+        val final = awaitResult(id)
+        assertEquals("completed", final.getString("status"))
+        assertEquals("最后一段🌸", final.getString("text"))
+        direct.close()
+        direct = Direct(context, dbName)
+        assertEquals(1, pending())
+        expectRefused { direct.call("directStart", startPayload(profile, id)) }
+        context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null).use { it.execSQL("DROP TRIGGER stop_mark") }
+        acknowledge(1)
+        assertEquals(0, pending())
+    }
+
     @Test fun upgradePreservesClaimsAndCredentialWithoutFlaggingOldRequests() {
         val profile = save(canary)
         direct.close()

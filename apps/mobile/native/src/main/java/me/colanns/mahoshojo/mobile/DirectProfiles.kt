@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import java.security.MessageDigest
 import java.time.Instant
@@ -77,6 +78,7 @@ internal class DirectProfiles(context: Context, dbName: String) :
         throw DirectError("直连记录损坏，已暂停生成。")
     }) {
     private val vault = Vault(context)
+    private val file = context.getDatabasePath(dbName)
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE profile(
@@ -181,15 +183,24 @@ internal class DirectProfiles(context: Context, dbName: String) :
     }
 
     fun settle(id: String) {
-        writableDatabase.execSQL("UPDATE dispatched SET pending=0 WHERE id=? AND pending=1", arrayOf(id))
+        try {
+            writableDatabase.execSQL("UPDATE dispatched SET pending=0 WHERE id=? AND pending=1", arrayOf(id))
+        } catch (_: SQLiteException) {
+            // 派发前的占位仍在。空间不足等故障下保留待确认标记，优先交付已经收到的最后一段。
+            // 用户手动关闭提醒时仍严格检查写入结果。
+        }
     }
 
     // Direct.call 串行处理。只有当前进程无法再提供正文的请求才计入提醒。
-    fun pendingCount(current: String?): Int = readableDatabase.rawQuery(
-        "SELECT count(*) FROM dispatched WHERE pending=1 AND id<>?", arrayOf(current ?: "")
-    ).use { cursor ->
-        check(cursor.moveToFirst())
-        cursor.getInt(0)
+    fun pendingCount(current: String?): Int {
+        // 启动时的只读提醒不应为了一个空结果创建配置库。
+        if (!file.exists()) return 0
+        return readableDatabase.rawQuery(
+            "SELECT count(*) FROM dispatched WHERE pending=1 AND id<>?", arrayOf(current ?: "")
+        ).use { cursor ->
+            check(cursor.moveToFirst())
+            cursor.getInt(0)
+        }
     }
 
     fun acknowledge(current: String?, count: Int) {
