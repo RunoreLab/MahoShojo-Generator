@@ -606,10 +606,14 @@ class HostWorkflowTest {
         expectPage("保存测试连接", "el('form').checkValidity() && click(button('保存连接'))")
         expectPage("保存后密钥不回显",
             "text.includes('密钥已保存在本机') && !el('form input[type=password]').value && !text.includes('$key')")
+        expectPage("默认直连不限时", "el('#direct-timeout')?.value === ''")
+        fill("本机总时限", "el('#direct-timeout')", "120")
+        expectPage("独立保存时限", "click(button('保存时限'))")
+        expectPage("不要求重新填写密钥", "text.includes('之后的直连总时限为 120 秒') && text.includes('密钥已保存在本机')")
         expectPage("进入随笔", "click(button('打开随笔与最近一次生成'))")
         expectPage("随笔载入测试连接", "text.includes('设备端测试 · host-sse') && el('textarea')")
         fill("随笔输入", "el('textarea')", "灯下的猫")
-        confirm("向回环服务生成", "button('开始生成')", base, "host-sse", "HTTP 明文")
+        confirm("向回环服务生成", "button('开始生成')", base, "host-sse", "HTTP 明文", "直连总时限为 120 秒")
         server.soTimeout = 10_000
         server.accept().use { replyWithPartialText(it, key) }
         retry(server, base, key)
@@ -617,6 +621,10 @@ class HostWorkflowTest {
         confirm("离开未保存随笔", "el('header button[aria-label=返回]')", "本页输入和未导出的内容")
         expectPage("只清理本次测试创建的连接",
             "el('form input[type=url]')?.value === '$base' && text.includes('设备端测试') && !el('form input[type=password]').value")
+        expectPage("时限重新读取", "el('#direct-timeout')?.value === '120'")
+        fill("取消时限", "el('#direct-timeout')", "")
+        expectPage("保存不限时", "click(button('保存时限'))")
+        expectPage("后续请求恢复不限时", "text.includes('之后的直连不限时') && text.includes('密钥已保存在本机')")
         createAndBattle(server, base, key)
         testInterruptedWriting(server, base, key)
         confirm("删除测试连接", "button('删除连接')", "删除此连接和本机保存的密钥")

@@ -1,14 +1,23 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@mahoshojo/ui-web/card-library';
 import { AppearanceSettingsSection } from '@mahoshojo/ui-web/settings';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { KeyRound, ShieldCheck, Timer } from 'lucide-react';
 import { MobileError, runtime } from '../platform/bridge';
 import { readProfile, removeProfile, saveProfile, type DirectProfile } from '../platform/direct';
+import { readDirectTimeout, saveDirectTimeout } from '../platform/direct-timeout';
 import { useLeaveGuard } from '../platform/navigation';
 
 const input = 'mt-1 block w-full min-h-12 rounded-lg border border-(--app-border-strong) bg-(--app-surface) px-3 text-base text-(--app-text)';
 function blank() {
   return { name: '', baseUrl: '', model: '', apiKey: '', allowPublicHttp: false };
+}
+
+function initialLimit() {
+  try {
+    return { value: String(readDirectTimeout() ?? ''), dirty: false, error: '', message: '' };
+  } catch (caught) {
+    return { value: '', dirty: false, error: caught instanceof MobileError ? caught.message : '无法读取直连时限。', message: '' };
+  }
 }
 
 export default function Settings({ navigate }: { navigate: (href: string) => void }) {
@@ -20,7 +29,20 @@ export default function Settings({ navigate }: { navigate: (href: string) => voi
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
 
-  useLeaveGuard(() => dirty || saving, '连接设置尚未确认保存，离开后需重新填写。确定离开？');
+  const [limit, setLimit] = useState(initialLimit);
+
+  useLeaveGuard(() => dirty || saving || limit.dirty, '设置尚未确认保存，离开后需重新填写。确定离开？');
+
+  function applyTimeout() {
+    try {
+      const seconds = saveDirectTimeout(limit.value);
+      setLimit({ value: String(seconds ?? ''), dirty: false, error: '',
+        message: seconds ? '之后的直连总时限为 ' + seconds + ' 秒。' : '之后的直连不限时。' });
+    } catch (caught) {
+      setLimit({ ...limit, error: caught instanceof MobileError ? caught.message : '未能保存直连时限。', message: '' });
+    }
+  }
+
   function reset(value: DirectProfile | null) {
     setProfile(value);
     setDraft(value ? { name: value.name, model: value.model, baseUrl: value.baseUrl,
@@ -114,6 +136,27 @@ export default function Settings({ navigate }: { navigate: (href: string) => voi
       {error && <p role="alert" className="mt-2 text-sm text-(--app-accent-strong)">{error}</p>}
       {error && profile === undefined && <Button onClick={() => setReload(n => n + 1)}>重新读取</Button>}
       <Button className="mt-2 w-full" variant="link" onClick={() => navigate('/writing')}>打开随笔与最近一次生成</Button>
+    </section>
+    <section aria-labelledby="direct-timeout-title" className="rounded-2xl border border-(--app-border) bg-(--app-surface) p-4 shadow-sm">
+      <h2 id="direct-timeout-title" className="flex items-center gap-2 text-lg font-semibold">
+        <Timer size={20} aria-hidden />直连总时限
+      </h2>
+      <p id="direct-timeout-hint" className="mt-1 text-sm text-(--app-text-muted)">
+        默认不限时。时限从本机发出请求开始计算，收到片段也不会重新计时。到时本机会停止等待，服务商仍可能处理或计费。
+      </p>
+      <form className="mt-4 space-y-3 text-sm" onSubmit={event => { event.preventDefault(); applyTimeout(); }}>
+        <label className="block">总时长（秒，可选）
+          <input id="direct-timeout" className={input} inputMode="numeric" autoComplete="off"
+            aria-describedby="direct-timeout-hint direct-timeout-scope" placeholder="留空不限时" value={limit.value}
+            onChange={e => setLimit({ value: e.target.value, dirty: true, error: '', message: '' })} />
+        </label>
+        <p id="direct-timeout-scope" className="text-(--app-text-muted)">
+          可填 1 到 86400 秒，留空保存可取消时限。适用于本机之后的所有直连，换连接后仍生效。
+        </p>
+        <Button type="submit" disabled={!limit.dirty && !limit.error} className="min-h-12 w-full">保存时限</Button>
+        {limit.message && <p role="status">{limit.message}</p>}
+        {limit.error && <p role="alert" className="text-(--app-accent-strong)">{limit.error}</p>}
+      </form>
     </section>
     <AppearanceSettingsSection />
     <p className="text-center text-xs text-(--app-text-muted)">Android · {runtime() === 'capacitor' ? 'Capacitor' : '浏览器预览'} · 功能验证版<br />作品保存在本机，卸载前请导出备份。</p>
