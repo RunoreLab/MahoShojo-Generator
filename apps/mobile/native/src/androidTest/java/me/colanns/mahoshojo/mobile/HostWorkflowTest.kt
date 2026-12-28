@@ -15,6 +15,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.webkit.WebView
 import androidx.core.view.WindowCompat
 import androidx.test.core.app.ActivityScenario
@@ -357,29 +358,40 @@ class HostWorkflowTest {
                 field != null && field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             }
         }
-        // 刚出现的窗口可能仍在过渡。文件名输入框唤起的软键盘也会先消费一次返回。
-        // 只对稳定在前台的系统选择器按返回，最多再处理一次同一窗口，绝不连按。
+        // 输入法冷启动时，两次固定间隔的返回可能都被它接收。先等选择器取得焦点，
+        // 第一次返回后，只在键盘已消失且原窗口仍稳定持有焦点时，才允许再次返回。
         var pickerId = -1
         var stableSince = 0L
+        var keyboardVisible = false
         var backs = 0
         waitUntil("系统接管并取消$button 后返回") {
             val root = automation.rootInActiveWindow
             val owner = root?.packageName?.toString()
             if (backs > 0 && owner == context.packageName) return@waitUntil true
-            if (root == null || owner !in packages || !root.isVisibleToUser) {
+            if (backs >= 2) return@waitUntil false
+            if (root == null || owner !in packages || !root.isVisibleToUser ||
+                (backs > 0 && pickerId != root.windowId)) {
                 stableSince = 0L
                 return@waitUntil false
             }
-            if (backs > 0 && pickerId != root.windowId) return@waitUntil false
+            val windows = automation.windows
+            val hasKeyboard = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            if (windows.none { it.id == root.windowId && it.isFocused } || (backs > 0 && hasKeyboard)) {
+                stableSince = 0L
+                return@waitUntil false
+            }
             val now = SystemClock.elapsedRealtime()
-            if (pickerId != root.windowId || stableSince == 0L) {
+            if (pickerId != root.windowId || keyboardVisible != hasKeyboard || stableSince == 0L) {
                 pickerId = root.windowId
+                keyboardVisible = hasKeyboard
                 stableSince = now
             }
-            val settleMs = if (backs == 0) 500L else 1_500L
-            if (backs < 2 && now - stableSince >= settleMs) {
+            // 冷启动的输入法可能还没有可见窗口，稳定期还要覆盖它延迟处理按键的时间。
+            val settleMs = if (backs == 0) 750L else 2_500L
+            if (now - stableSince >= settleMs) {
+                Log.i("MahoHostTest", "取消$button，返回第 ${backs + 1} 次，输入法可见=$hasKeyboard")
                 assertTrue("无法取消$button", automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
-                stableSince = now
+                stableSince = 0L
                 backs++
             }
             false
@@ -537,7 +549,8 @@ class HostWorkflowTest {
             val info = automation.serviceInfo
             val oldFlags = info.flags
             try {
-                info.flags = oldFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                info.flags = oldFlags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                    AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                 automation.serviceInfo = info
                 ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { directWorkflow(it) }
             } finally {
