@@ -25,7 +25,7 @@ pnpm --filter @mahoshojo/mobile run android:build debug
 pnpm --filter @mahoshojo/mobile run android:build optimized
 ```
 
-产物在 `apps/mobile/artifacts/capacitor/<模式>/`，含主 APK、SHA256SUMS 和仅 debug 提供的 androidTest APK。脚本校验包名、调试标志、签名和 ZIP 对齐。目前不携带应用原生动态库。新增库需复核 ABI 和 16 KiB 的 ELF 载入段对齐。不得将生成目录、APK、系统用户目录、SDK 或签名材料纳入版本库。
+产物在 `apps/mobile/artifacts/capacitor/<模式>/`，含主 APK、SHA256SUMS 和仅 debug 提供的 androidTest APK。脚本校验包名、工作区版本、调试标志、签名和 ZIP 对齐。目前不携带应用原生动态库。新增库需复核 ABI 和 16 KiB 的 ELF 载入段对齐。不得将生成目录、APK、系统用户目录、SDK 或签名材料纳入版本库。
 
 页面构建产物由 Gradle 的 `bundleWeb` 同步到应用内。不同模式共用 `dist`，请顺序执行。
 
@@ -40,6 +40,8 @@ pnpm --filter @mahoshojo/mobile run android:test emulator-5574
 CI 在全新模拟器上开启飞行模式，关闭 Wi-Fi 和移动数据，确认无默认网络后才安装应用。先执行独立数据库、凭据和网络测试，再单独运行主界面流程。后者会强制重建 Activity，检查本地页面外部资源请求，创建初战存档和回环模型配置，用合成材料完成自由生成、保存到卡库、选角和普通战报，最后确认删除测试连接。文件测试打开系统选择器后取消，不向第三方分享。测试还通过 `WebViewRenderProcess.terminate()` 主动结束专用 WebView 的渲染进程，在原生恢复页重开首页，取回未完成的合成直连并停止。核对没有产生额外请求，旧页面没有继续收到调用，卡片和初战手牌仍可读。脚本将任何崩溃、零测试或失败都视为未通过。
 
 CI 再覆盖安装同一轮构建的优化验证包，调用测量脚本的 `--smoke` 模式，验证该 APK 能从冷启动进入可交互首页。只上传临时调试产物。
+
+当前验证包版本为 0.0.2（versionCode 2）。对旧开发包做迁移测试时，先在同一台专用设备上用 0.0.1（versionCode 1）创建合成作品和测试连接，结束请求并保留导出。分别用 `apksigner verify --print-certs` 核对两个 APK 的调试证书，再以 `adb -s SERIAL install -r` 覆盖安装新版。核对系统显示的版本、卡片、历练手牌、连接名称和密钥状态，运行一次回环请求，旧请求不应被当作待确认。出现不同签名或降级提示时停止，不要自动卸载或清库。
 
 在本地测量时，以下命令保留应用数据。测量脚本会强制停止开发包进程，请先结束生成并保存作品。
 
