@@ -11,7 +11,7 @@ export interface DirectProfile {
   allowPublicHttp: boolean;
 }
 
-function isId(raw: unknown): raw is string {
+export function isDirectId(raw: unknown): raw is string {
   return typeof raw === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(raw);
 }
 
@@ -22,7 +22,7 @@ function invalid(): never {
 export function parseProfile(value: unknown): DirectProfile {
   if (!value || typeof value !== 'object') invalid();
   const { id, name, baseUrl, model, hasKey, allowPublicHttp, keyUnavailable } = value as Record<string, unknown>;
-  if (!isId(id) || typeof name !== 'string' || !name || typeof model !== 'string' || !model ||
+  if (!isDirectId(id) || typeof name !== 'string' || !name || typeof model !== 'string' || !model ||
       typeof baseUrl !== 'string' || !/^https?:\/\//.test(baseUrl) ||
       typeof hasKey !== 'boolean' || typeof allowPublicHttp !== 'boolean') invalid();
   if (keyUnavailable !== undefined && (keyUnavailable !== true || hasKey)) invalid();
@@ -45,7 +45,7 @@ export async function removeProfile(profileId: string) {
 
 export async function currentRequest() {
   const { requestId } = await mobile('directCurrent');
-  if (requestId !== null && !isId(requestId)) invalid();
+  if (requestId !== null && !isDirectId(requestId)) invalid();
   return requestId;
 }
 
@@ -111,8 +111,11 @@ export async function generateDirect(
   signal: AbortSignal,
   onText?: (chunk: string) => void,
   expectedProfile?: Pick<DirectProfile, 'id'>,
+  writing?: { keepWritingDraft: true },
 ) {
   if (signal.aborted) throw interrupted();
+  if (writing && (writing.keepWritingDraft !== true || messages.length !== 1 ||
+    messages[0].role !== 'user' || !messages[0].content.trim() || messages[0].content.length > 180000)) invalid();
   const profile = await readProfile();
   if (!profile) throw new MobileError('请先在设置中添加模型连接。');
   if (profile.keyUnavailable) throw new MobileError('本机密钥不可用，请到设置重新填写或删除连接。');
@@ -122,7 +125,8 @@ export async function generateDirect(
   const hint = profile.baseUrl.startsWith('http:') ? '\n当前连接为 HTTP 明文，传输内容可能被读取。' : '';
   if (signal.aborted || !window.confirm(
     '将本次输入、选中的资料和提示词直接发送到\n' + profile.baseUrl +
-    '\n模型为 ' + profile.model + '，费用由该服务商结算。' + hint + '\n确认发送？',
+    '\n模型为 ' + profile.model + '，费用由该服务商结算。' + hint +
+    (writing ? '\n本次随笔的输入和收到的正文将作为草稿保存在本机。' : '') + '\n确认发送？',
   )) throw interrupted();
   if (signal.aborted) throw interrupted();
 
@@ -133,7 +137,9 @@ export async function generateDirect(
     cancellation ??= cancelDirect(requestId).then(() => true, () => false);
   };
   try {
-    const started = await mobile('directStart', { requestId, profileId: profile.id, messages });
+    const started = await mobile('directStart', {
+      requestId, profileId: profile.id, messages, ...(writing ? { keepWritingDraft: true } : {}),
+    });
     if (started.requestId !== requestId) invalid();
     signal.addEventListener('abort', cancel, { once: true });
     if (signal.aborted) cancel();

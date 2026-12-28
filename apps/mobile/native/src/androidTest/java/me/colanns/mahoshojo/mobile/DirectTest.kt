@@ -45,6 +45,7 @@ class DirectTest {
         } finally {
             direct.close()
             context.deleteDatabase(dbName)
+            context.deleteDatabase(writingPath(context, dbName).absolutePath)
         }
     }
 
@@ -131,6 +132,134 @@ class DirectTest {
         "data: {\"choices\":[{\"delta\":{\"content\":" + JSONObject.quote(value) + "}}]}\r\n\r\n"
 
     private val done = "data: [DONE]\n\n"
+
+    private fun draft() = direct.call("writingInspect", JSONObject()).optJSONObject("draft")
+
+    private fun readDraft(id: String, offset: Int = 0) = direct.call("writingRead",
+        JSONObject().put("requestId", id).put("offset", offset))
+
+    private fun discardDraft(id: String) =
+        direct.call("writingDiscard", JSONObject().put("requestId", id))
+
+    private fun startDraft(profile: String): String =
+        direct.call("directStart", startPayload(profile).put("keepWritingDraft", true)).getString("requestId")
+
+    @Test fun onlyExplicitSingleUserWritingCanSaveAndNoDraftIsCreatedByDefault() {
+        val profile = save(canary)
+        assertNull(draft())
+        for (value in listOf("true", false, 1, JSONObject.NULL)) {
+            expectRefused { direct.call("directStart", startPayload(profile).put("keepWritingDraft", value)) }
+        }
+        val many = startPayload(profile).put("keepWritingDraft", true)
+        many.getJSONArray("messages").put(JSONObject().put("role", "user").put("content", "第二条"))
+        expectRefused { direct.call("directStart", many) }
+        val wrongRole = startPayload(profile).put("keepWritingDraft", true)
+        wrongRole.getJSONArray("messages").getJSONObject(0).put("role", "system")
+        expectRefused { direct.call("directStart", wrongRole) }
+        val normal = start(profile)
+        accept(true).use { it.sse(delta("只保留在内存") + done) }
+        assertEquals("completed", awaitResult(normal).getString("status"))
+        assertNull(draft())
+        assertFalse(writingPath(context, dbName).exists())
+    }
+
+    @Test fun optedInDraftSurvivesRestartAndRequiresMatchingIdToDelete() {
+        val profile = save(canary)
+        val id = startDraft(profile)
+        val other = UUID.randomUUID().toString()
+        val output = "光".repeat(16383) + "🌙" + "月色".repeat(40000)
+        accept(true).use { socket ->
+            assertTrue(draft()!!.getBoolean("active"))
+            expectRefused { readDraft(id) }
+            expectRefused { discardDraft(id) }
+            socket.sse(delta(output) + done)
+        }
+        var position = 0
+        for (part in 1..10) {
+            val result = awaitResult(id, position) { it.getString("text").isNotEmpty() || it.getString("status") != "running" }
+            position += result.getString("text").length
+            if (result.getString("status") == "completed") break
+        }
+        assertEquals(output.length, position)
+        val info = draft()!!
+        assertEquals(id, info.getString("requestId"))
+        assertTrue(info.getBoolean("complete"))
+        assertFalse(info.getBoolean("saveFailed"))
+        assertEquals(output.length, info.getInt("units"))
+        assertFalse(info.has("prompt"))
+        assertFalse(info.has("text"))
+        expectRefused { startDraft(profile) }
+        direct.call("directDelete", JSONObject().put("profileId", profile))
+        direct.close()
+        direct = Direct(context, dbName)
+        assertNull(direct.call("directProfile", JSONObject()).optJSONObject("profile"))
+        assertFalse(draft()!!.getBoolean("active"))
+        expectRefused { discardDraft(other) }
+        expectRefused { readDraft(other) }
+        val first = readDraft(id)
+        assertEquals("一只小猫", first.getString("prompt"))
+        val firstText = first.getString("text")
+        assertTrue(firstText.length in 1..65_536)
+        assertTrue(Charsets.UTF_8.newEncoder().canEncode(firstText))
+        val next = readDraft(id, firstText.length)
+        assertFalse(next.has("prompt"))
+        assertEquals(output, firstText + next.getString("text"))
+        val file = writingPath(context, dbName)
+        assertEquals(context.noBackupFilesDir.canonicalFile, file.parentFile?.canonicalFile)
+        val raw = file.readBytes().toString(Charsets.UTF_8)
+        for (forbidden in listOf(canary, profile, url, "Bearer ")) assertFalse(raw.contains(forbidden))
+        assertEquals(id, discardDraft(id).getString("discarded"))
+        assertNull(draft())
+        expectRefused { readDraft(id) }
+        expectRefused { discardDraft(id) }
+        server.soTimeout = 300
+        try {
+            server.accept().close()
+            fail("查看或丢弃草稿不应发生网络请求")
+        } catch (_: SocketTimeoutException) { }
+    }
+
+    @Test fun cancellationKeepsPartialDraftAndOrdinaryRequestsNeverReplaceIt() {
+        val profile = save()
+        val first = startDraft(profile)
+        accept().use { socket ->
+            socket.sse(delta("雾桥🌙") + delta("第二段"))
+            awaitResult(first) { it.getString("text") == "雾桥🌙第二段" }
+            direct.call("directCancel", JSONObject().put("requestId", first))
+        }
+        assertFalse(draft()!!.getBoolean("complete"))
+        val second = start(profile)
+        accept().use { it.sse(delta("另一份正文") + done) }
+        assertEquals("completed", awaitResult(second).getString("status"))
+        assertEquals("雾桥🌙第二段", readDraft(first).getString("text"))
+        discardDraft(first)
+        val third = startDraft(profile)
+        accept().use { it.sse(delta("新草稿") + done) }
+        assertEquals("completed", awaitResult(third).getString("status"))
+        expectRefused { discardDraft(first) }
+        assertEquals("新草稿", readDraft(third).getString("text"))
+    }
+
+    @Test fun failedCheckpointKeepsCommittedPrefixAndDoesNotCancelDelivery() {
+        val profile = save()
+        val id = startDraft(profile)
+        accept().use { socket ->
+            socket.sse(delta("第一段"))
+            awaitResult(id) { it.getString("text") == "第一段" }
+            context.openOrCreateDatabase(writingPath(context, dbName).absolutePath, Context.MODE_PRIVATE, null).use { db ->
+                // 让正文片段写入成功、长度更新失败，验证整次增量会回滚。
+                db.execSQL("CREATE TRIGGER stop_write BEFORE UPDATE ON draft BEGIN SELECT RAISE(ABORT, 'test'); END")
+            }
+            socket.getOutputStream().apply { write((delta("第二段") + done).toByteArray()); flush() }
+            val result = awaitResult(id)
+            assertEquals("completed", result.getString("status"))
+            assertEquals("第一段第二段", result.getString("text"))
+        }
+        val info = draft()!!
+        assertFalse(info.getBoolean("complete"))
+        assertTrue(info.getBoolean("saveFailed"))
+        assertEquals("第一段", readDraft(id).getString("text"))
+    }
 
     @Test fun policyAndShapeFailClosed() {
         for (invalid in listOf(

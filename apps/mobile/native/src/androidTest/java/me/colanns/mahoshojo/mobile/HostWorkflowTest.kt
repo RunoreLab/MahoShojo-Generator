@@ -522,10 +522,42 @@ class HostWorkflowTest {
         expectPage("再次进入随笔", "click(button('打开随笔与最近一次生成'))")
         expectPage("随笔仍为本次连接", "text.includes('设备端测试 · host-sse') && el('textarea')")
         fill("准备中断前的随笔输入", "el('textarea')", "灯下的猫")
-        confirm("确认测试渲染中断", "button('开始生成')", base, "host-sse", "HTTP 明文")
+        expectPage("本机草稿默认关闭，主动选择本次保留",
+            "text.includes('为这次随笔保留本机草稿') && click(el('input[type=checkbox]:not(:checked)'))")
+        confirm("确认测试渲染中断", "button('开始生成')", base, "host-sse", "HTTP 明文", "作为草稿保存在本机")
         server.soTimeout = 10_000
-        server.accept().use { replyWithPartialText(it, key) { recoverRenderer(server) } }
+        server.accept().use { socket ->
+            replyWithPartialText(socket, key) {
+                expectPage("界面重建前未观察到外联", "window.finishMahoJourneyCheck?.() === true")
+                lateinit var previous: Activity
+                scenario.onActivity { previous = it }
+                scenario.recreate()
+                scenario.onActivity { assertTrue("直连时界面未重建", it !== previous && previous.isDestroyed) }
+                home()
+                watchLocalJourney()
+                open("随笔", """
+                    text.includes('正在记录片段') && button('查看最近一次生成') && !el('textarea').value &&
+                    !button('删除草稿') && !el('section[aria-label=直连结果提醒]')
+                """.trimIndent())
+                expectPage("重建后读取原直连", "click(button('查看最近一次生成'))")
+                expectPage("重建后已收到原片段", "text.includes('回环片段🌙') && button('停止生成')")
+                ensureNoReplay(server)
+                recoverRenderer(server)
+            }
+        }
+        expectPage("只有保留的片段，草稿不标为完整", "text.includes('部分正文') && button('取回草稿')")
         confirm("关闭取回的随笔", "el('header button[aria-label=首页]')", "本页输入和未导出的内容")
+        home()
+        open("随笔", "button('取回草稿') && !el('textarea').value && !text.includes('回环片段🌙')")
+        expectPage("主动取回已保存的片段", "click(button('取回草稿'))")
+        expectPage("同时恢复创作要求和片段", """
+            el('textarea').value === '灯下的猫' && text.includes('回环片段🌙') &&
+            text.includes('正文可能不完整') && text.includes('没有发送新请求')
+        """.trimIndent())
+        confirm("确认删除本机草稿", "button('删除草稿')", "删除本机随笔草稿")
+        expectPage("删除后编辑框仍可用，下次不会自动保留",
+            "text.includes('已删除本机草稿') && el('input[type=checkbox]:not(:checked)') && el('textarea').value === '灯下的猫'")
+        confirm("关闭取回的草稿", "el('header button[aria-label=首页]')", "本页输入和未导出的内容")
         home()
         open("本地卡库", "text.includes('雾桥灯使')")
         backHome()

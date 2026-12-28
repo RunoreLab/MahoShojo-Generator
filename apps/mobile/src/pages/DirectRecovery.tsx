@@ -52,7 +52,7 @@ export function DirectRecovery() {
       }}>重新检查</Button>
     </> : <>
       <h2 className="text-base font-semibold">有 {count} 次直连未确认结果</h2>
-      <p>应用已中断，未保存的正文无法取回。服务商可能仍在处理或已计费。应用没有重发请求，请先核对服务商记录。</p>
+      <p>应用没有重发请求。服务商可能仍在处理或已计费，请先核对服务商记录。若曾勾选保留草稿，可在「随笔」取回已保存的部分。</p>
       <Button className="min-h-11" disabled={busy} onClick={() => void acknowledge()}>我知道了</Button>
     </>}
   </section>;

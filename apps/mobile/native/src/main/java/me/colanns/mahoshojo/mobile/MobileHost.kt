@@ -157,7 +157,8 @@ object MobileHost {
                         "cardList", "cardGet", "cardPut", "cardInsert", "cardDelete",
                         "cardRestore", "cardPurge" -> host.cards.call(op, payload)
                         "directProfile", "directSave", "directDelete", "directStart", "directPoll",
-                        "directCurrent", "directCancel", "directPending", "directAcknowledge" ->
+                        "directCurrent", "directCancel", "directPending", "directAcknowledge",
+                        "writingInspect", "writingRead", "writingDiscard" ->
                             host.direct.call(op, payload)
                         else -> throw IllegalArgumentException()
                     })

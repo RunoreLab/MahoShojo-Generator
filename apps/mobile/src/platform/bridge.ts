@@ -5,6 +5,7 @@ export type Operation =
   | 'rpgRead' | 'rpgWrite'
   | 'directProfile' | 'directSave' | 'directDelete' | 'directStart' | 'directPoll' | 'directCurrent' | 'directCancel'
   | 'directPending' | 'directAcknowledge'
+  | 'writingInspect' | 'writingRead' | 'writingDiscard'
   | 'barTheme' | 'homeReady' | 'takeLink' | 'exportFile' | 'shareFile'
   | 'pendingExport' | 'retryExport' | 'discardExport';
 type AndroidRequest = { operation: Operation; payload: object };
