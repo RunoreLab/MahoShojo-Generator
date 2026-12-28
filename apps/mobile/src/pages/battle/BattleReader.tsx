@@ -46,7 +46,7 @@ export function BattleReader({ report, disabled, onDownload }: {
     </div>
     {long && <p className="text-sm">长篇战报使用纯文本显示。</p>}
     {plain || long ? <PagedText text={body} /> : <ReaderFallback text={body}>
-      <MarkdownBlock content={body} mode="article" externalMediaPolicy={DENY_EXTERNAL_MEDIA}
+      <MarkdownBlock content={body} variant="light" mode="article" externalMediaPolicy={DENY_EXTERNAL_MEDIA}
         renderInternalLink={({ children }) => <span>{children}</span>}
         renderExternalLink={({ children }) => <span>{children}</span>}
         remarkPlugins={[remarkBattleTable]} rehypePlugins={[inertLinks]} />
