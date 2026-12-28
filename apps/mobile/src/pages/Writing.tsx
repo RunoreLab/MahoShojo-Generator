@@ -22,6 +22,8 @@ export default function Writing({ navigate }: { navigate: (href: string) => void
   const [mode, setMode] = useState<'reading' | 'writing' | null>(null);
   const [message, setMessage] = useState('');
   const [waitNotice, setWaitNotice] = useState('');
+  // 重试时保留原文直到首段到达。不能从屏幕上已有的正文推断本次进度。
+  const [hasReceived, setHasReceived] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [exporting, setExporting] = useState(false);
   const pending = useRef<AbortController | null>(null);
@@ -95,10 +97,14 @@ export default function Writing({ navigate }: { navigate: (href: string) => void
     const controller = new AbortController();
     pending.current = controller;
     setMode(restore ? 'reading' : 'writing');
+    setHasReceived(false);
     setMessage('');
     let received = '';
     function append(chunk: string) {
-      if (!received && chunk) setEdition(current => current + 1);
+      if (!received && chunk) {
+        setHasReceived(true);
+        setEdition(current => current + 1);
+      }
       received += chunk;
       setText(received);
       setDirty(true);
@@ -141,6 +147,13 @@ export default function Writing({ navigate }: { navigate: (href: string) => void
       setMessage(done ? (share ? '已打开系统分享，请选择接收方。' : '正文已保存。') : '已取消保存。');
     } catch (error) { setMessage(error instanceof MobileError ? error.message : '无法导出，请稍后再试。'); }
     finally { setExporting(false); }
+  }
+
+  let status = message;
+  if (mode && !status) {
+    const waiting = mode === 'reading' ? '正在读取最近一次生成…' : '等待模型回复…';
+    status = waitNotice || (hasReceived ? '正在接收正文…' : waiting);
+    if (!hasReceived && text) status += ' 下方暂时显示上次正文。';
   }
 
   return <div className="mx-auto w-full max-w-2xl space-y-4 px-4 py-5 pb-12">
@@ -186,7 +199,7 @@ export default function Writing({ navigate }: { navigate: (href: string) => void
       {recent && <Button className="w-full" variant="link" disabled={busy}
         onClick={() => void run(true)}><RotateCcw size={16} aria-hidden />查看最近一次生成</Button>}
       <p className="text-xs text-(--app-text-muted)">最近一次生成也可能来自其他页面。新请求或退出应用进程会清除这份记录，单独保留的草稿不受影响。</p>
-      <p role="status" className="text-sm">{message || (mode ? waitNotice || '等待模型回复…' : '')}</p>
+      <p role="status" className="text-sm">{status}</p>
     </div>
     {text && <section aria-label="正文" className="rounded-2xl border border-(--app-border) bg-(--app-surface) p-4">
       <div className="mb-4 flex flex-wrap gap-2">
