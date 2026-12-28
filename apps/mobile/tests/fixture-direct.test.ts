@@ -7,9 +7,9 @@ const body = JSON.stringify({ model: 'mock', stream: true, messages: [{ role: 'u
 const logs: string[] = [];
 let server: ReturnType<typeof createFixture>;
 
-async function open(interval = 0) {
+async function open(interval = 0, pauseMs = 0) {
   logs.length = 0;
-  server = createFixture(entry => logs.push(entry), interval);
+  server = createFixture(entry => logs.push(entry), interval, pauseMs);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
@@ -31,8 +31,8 @@ describe('真机回环验证服务', () => {
     ]) expect((await fetch(url, { method: 'POST', ...request })).status).toBe(400);
     expect(logs).toEqual(Array(5).fill('拒绝不符合夹具的请求'));
   });
-  it('重组 SSE 正文后与约定的导出摘要逐字节对应', async () => {
-    const url = await open();
+  it.each([0, 50])('输出暂停 %i 毫秒后重组 SSE，正文与约定的导出摘要逐字节对应', async (pauseMs) => {
+    const url = await open(0, pauseMs);
     const res = await fetch(url, { method: 'POST', body,
       headers: { 'Content-Type': 'application/json; charset=utf-8', Authorization: 'Bearer demo-only' } });
     expect(res.status).toBe(200);
@@ -42,7 +42,17 @@ describe('真机回环验证服务', () => {
     expect(expected).toEqual({ bytes: 411149, sha256: '3a953946f29255b72b1c58d27a6b894a74d87644bfd4129de48f71ff14407d11' });
     expect(Buffer.byteLength(stream)).toBe(expected.bytes);
     expect(createHash('sha256').update(stream).digest('hex')).toBe(expected.sha256);
-    expect(logs).toEqual(['开始 1 · 测试凭据匹配', '已发送全部内容 1']);
+    expect(logs).toEqual(['开始 1 · 测试凭据匹配', ...(pauseMs ? ['暂停输出 1', '继续输出 1'] : []), '已发送全部内容 1']);
+  });
+  it('暂停时已能读到第一段随笔，停止后只报告断开', async () => {
+    const url = await open(0, 40_000);
+    const res = await fetch(url, { method: 'POST', body, headers: { 'Content-Type': 'application/json' } });
+    const reader = res.body!.getReader();
+    const { value } = await reader.read();
+    expect(new TextDecoder().decode(value)).toContain('data: ');
+    expect(logs).toEqual(['开始 1 · 无凭据', '暂停输出 1']);
+    await reader.cancel();
+    await expect.poll(() => logs).toEqual(['开始 1 · 无凭据', '暂停输出 1', '客户端断开 1']);
   });
   it('在主动取消后观察到客户端关闭且没有重发', async () => {
     const url = await open(20);
