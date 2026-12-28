@@ -404,6 +404,37 @@ class HostWorkflowTest {
             text.includes('雨停之前，她找到了同伴') && button('导出战报 JSON') &&
             !el('article[aria-label=战报阅读] a[href], article[aria-label=战报阅读] img[src^=http]')
         """.trimIndent())
+        // innerText 也能读到白底白字。以面板在黑、白两种底色上的合成结果检查实际文字色。
+        // 用 Canvas 解析 WebView 的计算样式，包括 oklch 和有透明度的颜色。
+        expectPage("浅色和深色战报标题与正文对比度均达到 4.5", """
+            (() => {
+              const root = document.documentElement;
+              const previous = root.dataset.colorMode;
+              const panel = el('article[aria-label=战报阅读]');
+              const heading = panel?.querySelector('h1,h2,h3');
+              const body = all('article[aria-label=战报阅读] p').find(p => p.textContent.includes('雨停之前'));
+              if (!previous || !heading || !body) return false;
+              const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+              const paint = color => {
+                ctx.fillStyle = color;
+                ctx.fillRect(0, 0, 1, 1);
+                const [r,g,b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, c => c / 255)
+                  .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+                return .2126 * r + .7152 * g + .0722 * b + .05;
+              };
+              try {
+                return ['light','dark'].every(mode => {
+                  root.dataset.colorMode = mode;
+                  return [heading, body].every(node => ['black','white'].every(base => {
+                    paint(base);
+                    const bg = paint(getComputedStyle(panel).backgroundColor);
+                    const fg = paint(getComputedStyle(node).color);
+                    return Math.max(bg, fg) / Math.min(bg, fg) >= 4.5;
+                  }));
+                });
+              } finally { root.dataset.colorMode = previous; }
+            })()
+        """.trimIndent())
         confirm("离开未导出战报", "el('header button[aria-label=首页]')", "尚未保存的阵容")
         home()
         ensureNoReplay(server)
