@@ -344,22 +344,52 @@ class HostWorkflowTest {
     }
 
     // 只打开系统选择器并返回。不选择接收方，不写入共享存储。
-    private fun dismissSystemUi(button: String, packages: Set<String>) {
+    private fun dismissSystemUi(button: String, packages: Set<String>, focusFilename: Boolean = false) {
         val automation = instrumentation.uiAutomation
         expectPage("打开$button", "click(button('$button'))")
-        waitUntil("系统接管$button") {
-            automation.rootInActiveWindow?.packageName?.toString() in packages
+        if (focusFilename) {
+            // 第二次取消前主动点进文件名输入框，覆盖系统先收起键盘的路径，不改名也不保存。
+            waitUntil("聚焦系统文件名输入框") {
+                val root = automation.rootInActiveWindow ?: return@waitUntil false
+                if (root.packageName?.toString() !in packages) return@waitUntil false
+                val field = root.findAccessibilityNodeInfosByViewId("android:id/title")
+                    .singleOrNull { it.isEditable && it.isVisibleToUser && it.isEnabled }
+                field != null && field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
         }
-        assertTrue("无法返回应用", automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
-        waitUntil("$button 后返回") {
-            automation.rootInActiveWindow?.packageName?.toString() == context.packageName
+        // 刚出现的窗口可能仍在过渡。文件名输入框唤起的软键盘也会先消费一次返回。
+        // 只对稳定在前台的系统选择器按返回，最多再处理一次同一窗口，绝不连按。
+        var pickerId = -1
+        var stableSince = 0L
+        var backs = 0
+        waitUntil("系统接管并取消$button 后返回") {
+            val root = automation.rootInActiveWindow
+            val owner = root?.packageName?.toString()
+            if (backs > 0 && owner == context.packageName) return@waitUntil true
+            if (root == null || owner !in packages || !root.isVisibleToUser) {
+                stableSince = 0L
+                return@waitUntil false
+            }
+            if (backs > 0 && pickerId != root.windowId) return@waitUntil false
+            val now = SystemClock.elapsedRealtime()
+            if (pickerId != root.windowId || stableSince == 0L) {
+                pickerId = root.windowId
+                stableSince = now
+            }
+            val settleMs = if (backs == 0) 500L else 1_500L
+            if (backs < 2 && now - stableSince >= settleMs) {
+                assertTrue("无法取消$button", automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+                stableSince = now
+                backs++
+            }
+            false
         }
     }
 
     private fun exportAndShare() {
         val picker = setOf("com.android.documentsui", "com.google.android.documentsui")
-        repeat(2) {
-            dismissSystemUi("保存正文", picker)
+        repeat(2) { attempt ->
+            dismissSystemUi("保存正文", picker, focusFilename = attempt == 1)
             expectPage("取消导出可再试", "text.includes('已取消保存') && text.includes('再次生成成功🌷') && !button('保存正文').disabled")
         }
         dismissSystemUi("分享", setOf("android", "com.android.intentresolver", "com.google.android.intentresolver"))
