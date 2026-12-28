@@ -457,6 +457,73 @@ class DirectTest {
         assertEquals("保留部分", poll(id).getString("text"))
     }
 
+    @Test fun explicitCallTimeoutStopsBeforeHeadersWithoutRetryingOrAffectingTheNextCall() {
+        val profile = save(canary)
+        val request = startPayload(profile).put("timeoutSeconds", 2)
+        val id = direct.call("directStart", request).getString("requestId")
+        accept(true).use { socket ->
+            val result = awaitResult(id)
+            assertEquals("failed", result.getString("status"))
+            assertTrue(result.getString("error").contains("本机直连时限"))
+            assertFalse(result.toString().contains(canary))
+            try {
+                assertEquals(-1, socket.getInputStream().read())
+            } catch (_: SocketException) { /* 对端也可能收到 TCP reset。 */ }
+        }
+        expectRefused { direct.call("directStart", request) }
+        server.soTimeout = 300
+        assertThrows(SocketTimeoutException::class.java) { server.accept().close() }
+        server.soTimeout = 5000
+        val next = start(profile)
+        accept(true).use { socket ->
+            Thread.sleep(2200)
+            assertEquals("running", poll(next).getString("status"))
+            socket.sse(delta("第二次成功") + done)
+        }
+        assertEquals("completed", awaitResult(next).getString("status"))
+    }
+
+    @Test fun timeoutIsTotalEvenDuringStreamingAndKeepsTheLastDraft() {
+        val profile = save()
+        val request = startPayload(profile).put("keepWritingDraft", true).put("timeoutSeconds", 2)
+        val id = direct.call("directStart", request).getString("requestId")
+        accept().use { socket ->
+            socket.sse(delta("保留开头"))
+            awaitResult(id) { it.getString("text") == "保留开头" }
+            // 持续收到心跳也不能重置总时限。
+            for (attempt in 1..14) {
+                if (poll(id).getString("status") != "running") break
+                try {
+                    socket.getOutputStream().apply { write(": heartbeat\n\n".toByteArray()); flush() }
+                } catch (_: SocketException) { /* 到时关闭。 */ }
+                Thread.sleep(250)
+            }
+            val stopped = poll(id)
+            assertEquals("failed", stopped.getString("status"))
+            assertEquals("保留开头", stopped.getString("text"))
+            assertTrue(stopped.getString("error").contains("本机直连时限"))
+        }
+        assertEquals("保留开头", readDraft(id).getString("text"))
+        assertFalse(draft()!!.getBoolean("complete"))
+        assertEquals(0, pending())
+    }
+
+    @Test fun configuredTimeoutRequiresPositiveWholeSecondsAndDoesNotOverrideManualCancellation() {
+        val profile = save()
+        for (invalid in listOf(0, -1, 86401, 0.5, "30", true, JSONObject.NULL)) {
+            expectRefused { direct.call("directStart", startPayload(profile).put("timeoutSeconds", invalid)) }
+        }
+        assertEquals(0, pending())
+        val request = startPayload(profile).put("timeoutSeconds", 86_400)
+        val id = direct.call("directStart", request).getString("requestId")
+        accept().use {
+            direct.call("directCancel", JSONObject().put("requestId", id))
+        }
+        val stopped = poll(id)
+        assertEquals("cancelled", stopped.getString("status"))
+        assertFalse(stopped.has("error"))
+    }
+
     @Test fun noAutomaticFollowupOrUpstreamErrorLeak() {
         val profile = save(canary)
         for (code in listOf(307, 408, 503)) {

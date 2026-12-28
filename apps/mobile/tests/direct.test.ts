@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as bridge from '../src/platform/bridge';
+import { readDirectTimeout, saveDirectTimeout } from '../src/platform/direct-timeout';
 import {
   acknowledgePendingDirect, currentRequest, describeDirectError, followDirect, generateDirect,
   parseProfile, pendingDirectCount, readProfile, removeProfile, saveProfile,
@@ -11,7 +12,7 @@ const profile = {
 };
 const id = 'aea932d1-249d-4fa3-8597-6a6b20d93661';
 const messages = [{ role: 'user' as const, content: '短文' }];
-const prompt = vi.fn(() => true);
+const prompt = vi.fn((_question: string) => true);
 beforeEach(() => {
   vi.stubGlobal('window', { confirm: prompt });
   prompt.mockReturnValue(true);
@@ -72,6 +73,59 @@ describe('直连配置和请求所有权', () => {
     abort.abort();
     await expect(generateDirect(messages, abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(invoke.mock.calls.map(call => call[0])).toEqual(['directProfile', 'directProfile']);
+  });
+
+  it('总时限是本机独立偏好，每次确认后只给该次原生请求传入快照', async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('window', { confirm: prompt, localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    } });
+    const invoke = vi.spyOn(bridge, 'mobile').mockImplementation(async (operation, raw) => {
+      if (operation === 'directProfile') return { profile };
+      const { requestId } = raw as { requestId: string };
+      if (operation === 'directStart') return { requestId };
+      if (operation === 'directPoll') return { requestId, text: '收到', status: 'completed' };
+      throw new Error('意外请求');
+    });
+    const signal = new AbortController().signal;
+    expect(readDirectTimeout()).toBeUndefined();
+    await generateDirect(messages, signal);
+    expect(invoke.mock.calls[1][1]).not.toHaveProperty('timeoutSeconds');
+    expect(prompt.mock.calls[0]?.[0]).not.toContain('时限');
+    expect(saveDirectTimeout(' 45 ')).toBe(45);
+    expect([...stored.values()]).toEqual(['45']);
+    expect(readDirectTimeout()).toBe(45);
+    prompt.mockImplementationOnce(() => { saveDirectTimeout('86400'); return true; });
+    await generateDirect(messages, signal, undefined, profile, { keepWritingDraft: true });
+    expect(prompt.mock.calls[1]?.[0]).toContain('直连总时限为 45 秒');
+    expect(invoke.mock.calls[4]).toEqual(['directStart', {
+      requestId: expect.any(String), messages, profileId: profile.id, timeoutSeconds: 45, keepWritingDraft: true,
+    }]);
+    expect(readDirectTimeout()).toBe(86400);
+    for (const raw of ['0', '-1', '1.5', '1e2', '0xA', 'NaN', '86401', ' 12 3 ', '任意']) {
+      expect(() => saveDirectTimeout(raw)).toThrow('整数秒');
+    }
+    expect(readDirectTimeout()).toBe(86400);
+    expect(saveDirectTimeout('')).toBeUndefined();
+    expect(stored.size).toBe(0);
+    expect(invoke.mock.calls.map(([op]) => op)).toEqual([
+      'directProfile', 'directStart', 'directPoll', 'directProfile', 'directStart', 'directPoll',
+    ]);
+  });
+
+  it('时限无法读取时不以无限时替代用户选择，写入失败不会泄露底层信息', async () => {
+    vi.stubGlobal('window', { confirm: prompt, localStorage: {
+      getItem: () => '无效',
+      setItem: () => { throw new Error('secret'); },
+    } });
+    const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValue({ profile });
+    await expect(generateDirect(messages, new AbortController().signal)).rejects.toThrow('重新保存时限');
+    expect(prompt).not.toHaveBeenCalled();
+    expect(invoke.mock.calls).toEqual([['directProfile']]);
+    expect(() => saveDirectTimeout('5')).toThrow('未能保存直连时限');
+    expect(() => saveDirectTimeout('5')).not.toThrow('secret');
   });
 
   it('一个明确操作只发一次，请求 ID 与 UTF-16 分块游标贯穿到结束', async () => {

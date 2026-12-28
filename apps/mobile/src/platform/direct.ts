@@ -1,4 +1,5 @@
 import { mobile, MobileError } from './bridge';
+import { readDirectTimeout } from './direct-timeout';
 
 export type DirectMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 export interface DirectProfile {
@@ -122,10 +123,13 @@ export async function generateDirect(
   if (expectedProfile && expectedProfile.id !== profile.id) {
     throw new MobileError('模型连接已更换，请检查当前设置后重新确认。');
   }
+  // 用户确认和原生执行使用同一份快照。时限只影响本机，不加入服务商请求体。
+  const timeoutSeconds = readDirectTimeout();
   const hint = profile.baseUrl.startsWith('http:') ? '\n当前连接为 HTTP 明文，传输内容可能被读取。' : '';
   if (signal.aborted || !window.confirm(
     '将本次输入、选中的资料和提示词直接发送到\n' + profile.baseUrl +
     '\n模型为 ' + profile.model + '，费用由该服务商结算。' + hint +
+    (timeoutSeconds ? '\n本机直连总时限为 ' + timeoutSeconds + ' 秒，到时停止等待，服务商仍可能计费。' : '') +
     (writing ? '\n本次随笔的输入和收到的正文将作为草稿保存在本机。' : '') + '\n确认发送？',
   )) throw interrupted();
   if (signal.aborted) throw interrupted();
@@ -139,6 +143,7 @@ export async function generateDirect(
   try {
     const started = await mobile('directStart', {
       requestId, profileId: profile.id, messages, ...(writing ? { keepWritingDraft: true } : {}),
+      ...(timeoutSeconds ? { timeoutSeconds } : {}),
     });
     if (started.requestId !== requestId) invalid();
     signal.addEventListener('abort', cancel, { once: true });

@@ -119,11 +119,17 @@ class Direct internal constructor(context: Context, dbName: String) {
             }
             "directStart" -> {
                 requireIdle()
+                val fields = mutableListOf("profileId", "requestId", "messages")
                 val keep = payload.has("keepWritingDraft")
                 if (keep) {
-                    payload.exact("profileId", "requestId", "messages", "keepWritingDraft")
+                    fields.add("keepWritingDraft")
                     if (payload.opt("keepWritingDraft") != true) invalidDirect()
-                } else payload.exact("profileId", "requestId", "messages")
+                }
+                val timeout = if (payload.has("timeoutSeconds")) {
+                    fields.add("timeoutSeconds")
+                    (payload.opt("timeoutSeconds") as? Int)?.takeIf { it in 1..86_400 } ?: invalidDirect()
+                } else null
+                payload.exact(*fields.toTypedArray())
                 val id = payload.id("requestId")
                 val profile = profiles.requireProfile(payload.id("profileId"))
                 val messages = payload.optJSONArray("messages") ?: invalidDirect()
@@ -140,7 +146,10 @@ class Direct internal constructor(context: Context, dbName: String) {
                     .tag(AtomicBoolean::class.java, AtomicBoolean())
                 profiles.key(profile)?.let { request.header("Authorization", "Bearer $it") }
                 val recorder = if (keep) DraftRecorder(drafts, id) else null
-                val task = Generation(id, client.newCall(request.build()), recorder)
+                // 每个 Call 独立计时，涵盖连接、等待首帧和读取正文。WebView 重建、切换页面都不会重置时限。
+                val call = client.newCall(request.build())
+                if (timeout != null) call.timeout().timeout(timeout.toLong(), TimeUnit.SECONDS)
+                val task = Generation(id, call, recorder)
                 // 在发送前持久占位。即使进程死于发送与响应之间，也不能重新派发原 ID。
                 profiles.claim(id)
                 if (prompt != null) try {
@@ -274,7 +283,13 @@ private class Generation(val id: String, call: Call, private val draft: DraftRec
         active = null
     }
 
-    override fun onFailure(call: Call, e: IOException) = finish("failed", NETWORK_ERROR)
+    private fun fail(call: Call, message: String? = NETWORK_ERROR) {
+        // OkHttp 的整次调用超时会取消 Call。手动停止先写入 cancelled，后到的回调不能覆盖终态。
+        val timedOut = call.isCanceled() && call.timeout().timeoutNanos() > 0
+        finish("failed", if (timedOut) "已达到本机直连时限，停止等待。服务商可能仍在处理或已计费。" else message)
+    }
+
+    override fun onFailure(call: Call, e: IOException) = fail(call)
 
     override fun onResponse(call: Call, response: Response) {
         try {
@@ -299,9 +314,9 @@ private class Generation(val id: String, call: Call, private val draft: DraftRec
             }
             finish("completed")
         } catch (failure: DirectError) {
-            finish("failed", failure.message)
+            fail(call, failure.message)
         } catch (_: Exception) {
-            finish("failed", NETWORK_ERROR)
+            fail(call)
         }
     }
 }
