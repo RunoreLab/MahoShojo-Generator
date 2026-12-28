@@ -50,6 +50,14 @@ class HostWorkflowTest {
     private lateinit var scenario: ActivityScenario<Activity>
     private val retryText = "再次生成成功🌷" + "月光越过石桥。".repeat(1500) + "最后一段🌙"
 
+    // 失败诊断只关联本次跨页面测试。不要在阶段标识中加入正文、连接或文件信息。
+    private val attempt = InstrumentationRegistry.getArguments().getString("mahoAttempt")
+        ?.takeIf { it.matches(Regex("[a-f0-9-]{36}")) }
+
+    private fun phase(name: String) {
+        if (attempt != null) Log.i("MahoHostTest", "attempt=$attempt phase=$name")
+    }
+
     private fun requireCleanEmulator() {
         assertTrue("仅限 Android 模拟器验证包", context.packageName == "me.colanns.mahoshojo.poc.capacitor")
         assertTrue("仅限专用模拟器", Build.HARDWARE in setOf("ranchu", "goldfish", "cutf_cvm"))
@@ -194,7 +202,9 @@ class HostWorkflowTest {
     }
 
     private fun visitPages() {
+        phase("home")
         home()
+        phase("recreate")
         // 不依赖设备当前的旋转或字体设置，强制经历同一进程内 Activity 销毁与重建。
         // 后续整条流程必须经新界面访问原生能力，包括 SQLite、文件和直连确认。
         lateinit var previous: Activity
@@ -203,6 +213,7 @@ class HostWorkflowTest {
         scenario.onActivity { assertTrue("模拟器没有实际重建界面", it !== previous && previous.isDestroyed) }
         home()
         watchLocalJourney()
+        phase("storage")
         open("本地卡库", "el('[data-testid=page-local-library] [data-testid=local-cards-empty]') && text.includes('本地库中还没有数据卡')")
         assertTrue("本地卡库未打开原生存储", context.getDatabasePath("mobile-cards.db").isFile)
         backHome()
@@ -214,6 +225,7 @@ class HostWorkflowTest {
         backHome()
         open("角色历练", inBattle)
         backHome()
+        phase("routes")
         for ((title, ready) in listOf(
             "花名灵感" to "button('换一批') && button('导出本批花名')",
             "自由生成" to "text.includes('模型直连') && button('生成数据卡')",
@@ -518,6 +530,7 @@ class HostWorkflowTest {
 
     // 只对本用例的专用模拟器和当前 WebView 执行。断开的是渲染进程，原生直连仍在传输。
     private fun recoverRenderer(server: ServerSocket) {
+        phase("renderer")
         expectPage("离开原页面前未观察到外联", "window.finishMahoJourneyCheck?.() === true")
         lateinit var previous: Activity
         scenario.onActivity { activity ->
@@ -656,6 +669,7 @@ class HostWorkflowTest {
         server.soTimeout = 10_000
         server.accept().use { replyWithPartialText(it, key) }
         retry(server, base, key)
+        phase("files")
         exportAndShare()
         confirm("离开未保存随笔", "el('header button[aria-label=返回]')", "本页输入和未导出的内容")
         expectPage("只清理本次测试创建的连接",
@@ -664,7 +678,9 @@ class HostWorkflowTest {
         fill("取消时限", "el('#direct-timeout')", "")
         expectPage("保存不限时", "click(button('保存时限'))")
         expectPage("后续请求恢复不限时", "text.includes('之后的直连不限时') && text.includes('密钥已保存在本机')")
+        phase("creation")
         createAndBattle(server, base, key)
+        phase("draft")
         testInterruptedWriting(server, base, key)
         confirm("删除测试连接", "button('删除连接')", "删除此连接和本机保存的密钥")
         expectPage("删除成功", "text.includes('已删除连接和密钥') && !button('删除连接')")
@@ -677,9 +693,11 @@ class HostWorkflowTest {
         requireCleanEmulator()
         val launcher = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: throw AssertionError("当前测试包没有真实启动入口")
+        phase("launch")
         scenario = ActivityScenario.launch<Activity>(launcher)
         try {
             visitPages()
+            phase("direct")
             val automation = instrumentation.uiAutomation
             val info = automation.serviceInfo
             val oldFlags = info.flags
@@ -693,6 +711,7 @@ class HostWorkflowTest {
                 automation.serviceInfo = info
             }
         } finally {
+            phase("closing")
             scenario.close()
         }
     }

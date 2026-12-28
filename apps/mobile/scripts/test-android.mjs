@@ -1,5 +1,7 @@
 // 只安装到用户指定、专用的干净模拟器。拒绝覆盖已有安装或隐式清除数据。
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { describeHostFailure } from './host-failure.mjs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -20,10 +22,15 @@ for (const suffix of ['', '-androidTest']) {
   if (!/^Success\r?$/m.test(result)) throw new Error('无法安装验证包');
 }
 function instrument(...args) {
-  const result = adb('shell', 'am', 'instrument', '-w', ...args, pkg + '.test/androidx.test.runner.AndroidJUnitRunner');
-  console.log(result);
+  const attempt = args[1] === 'class' && args[2] === hostTest ? randomUUID() : undefined;
+  const marker = attempt ? ['-e', 'mahoAttempt', attempt] : [];
+  const result = adb('shell', 'am', 'instrument', '-w', ...args, ...marker, pkg + '.test/androidx.test.runner.AndroidJUnitRunner');
+  // 系统崩溃摘要可能含异常参数。仅输出测试阶段和固定的系统信息。
+  if (/Process crashed/.test(result)) console.error('Android 设备测试进程崩溃。');
+  else console.log(result);
   const count = result.match(/^OK \(([1-9]\d*) tests?\)\s*$/m);
   if (!count || /INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed/.test(result)) {
+    if (attempt) console.error(describeHostFailure(serial, pkg, attempt));
     throw new Error('设备测试未通过');
   }
   return Number(count[1]);

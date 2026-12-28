@@ -182,6 +182,59 @@ esac
     }
   });
 
+  it.skipIf(process.platform === 'win32')('跨页面测试崩溃后仅报告本轮进程的固定诊断，缺少日志时仍然失败', () => {
+    const bin = mkdtempSync(join(tmpdir(), 'maho-host-failure-'));
+    try {
+      writeFileSync(join(bin, 'adb'), `#!/bin/sh
+set -eu
+[ "$1 $2" = "-s emulator-5574" ] || exit 2
+shift 2
+case "$*" in
+  "shell getprop ro.kernel.qemu"|"shell getprop sys.boot_completed") echo 1 ;;
+  "shell pm list packages -u me.colanns.mahoshojo.poc.capacitor") ;;
+  install*) echo Success ;;
+  "shell am instrument "*)
+    if [ "$6" = notClass ]; then echo "OK (38 tests)"; exit 0; fi
+    [ "$9" = mahoAttempt ] || exit 3
+    echo "\${10}" > "$ATTEMPT"
+    echo 'INSTRUMENTATION_RESULT: shortMsg=Process crashed. NEVER_PRINT'
+    ;;
+  "logcat "*)
+    echo NEVER_PRINT >&2
+    if [ "$STATE" = missing ]; then exit 4; fi
+    IFS= read -r id < "$ATTEMPT"
+    echo "12-28 11:00:00.001  334  335 I MahoHostTest: attempt=other phase=files"
+    echo "12-28 11:00:01.002  123  124 I MahoHostTest: attempt=$id phase=launch"
+    echo "12-28 11:00:01.003  123  124 I MahoHostTest: attempt=$id phase=recreate"
+    echo "12-28 11:00:01.004  123  124 I MahoHostTest: attempt=$id phase=NEVER_PRINT"
+    echo "12-28 11:00:01.005  334  335 F libc    : Fatal signal 6 (SIGABRT)"
+    echo "12-28 11:00:01.006  123  124 E AndroidRuntime: FATAL EXCEPTION: NEVER_PRINT"
+    echo "12-28 11:00:01.007  123  124 E AndroidRuntime:  at me.colanns.mahoshojo.poc.capacitor.MainActivity.onCreate(MainActivity.kt:18) NEVER_PRINT"
+    ;;
+  "shell dumpsys activity exit-info me.colanns.mahoshojo.poc.capacitor")
+    echo 'ApplicationExitInfo #0: timestamp=now pid=334 process=me.colanns.mahoshojo.poc.capacitor reason=10 (USER REQUESTED) status=0'
+    echo 'ApplicationExitInfo #1: timestamp=now pid=123 process=me.colanns.mahoshojo.poc.capacitor reason=4 (CRASH) status=9 description=NEVER_PRINT'
+    ;;
+  *) exit 5 ;;
+esac
+`, { mode: 0o700 });
+      for (const state of ['crash', 'missing']) {
+        const result = spawnSync(process.execPath, ['apps/mobile/scripts/test-android.mjs', 'emulator-5574'], {
+          env: { ...process.env, PATH: bin, STATE: state, ATTEMPT: join(bin, state) }, encoding: 'utf8',
+        });
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('设备测试未通过');
+        expect(result.stdout + result.stderr).not.toMatch(/NEVER_PRINT|原生信号|退出原因码=10|已通过 39 项/);
+        if (state === 'crash') {
+          expect(result.stderr).toContain('阶段=recreate，退出原因码=4，状态码=9');
+          expect(result.stderr).toContain('应用栈=MainActivity.kt:18');
+        } else expect(result.stderr).toContain('未找到本次跨页面测试的阶段标记');
+      }
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
   it('安装测试只面向专用模拟器，不能清除已有安装', () => {
     const runner = read('apps/mobile/scripts/test-android.mjs');
     expect(runner).toContain('ro.kernel.qemu');
