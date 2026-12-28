@@ -1,4 +1,4 @@
-name: Android PoC
+name: Android
 
 on:
   workflow_dispatch:
@@ -14,30 +14,25 @@ on:
       - 'pnpm-lock.yaml'
       - '.node-version'
       - '.github/workflows/mobile-ci.yml'
+      - 'tests/mobile-ci-workflow.test.ts'
   pull_request:
     paths:
       - 'apps/mobile/**'
       - '.github/workflows/mobile-ci.yml'
+      - 'tests/mobile-ci-workflow.test.ts'
 
 permissions:
   contents: read
 
 concurrency:
-  group: mobile-poc-${{ github.workflow }}-${{ github.ref }}
+  group: mobile-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   verify:
-    name: Android · ${{ matrix.host }}
+    name: Android · Capacitor
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        host: [capacitor, tauri]
-    env:
-      HOST_RUNTIME: ${{ matrix.host }}
-      CARGO_BUILD_JOBS: 2
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,15 +49,9 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-        if: matrix.host == 'capacitor'
         with:
           gradle-version: 8.14.3
           cache-disabled: true
-      - uses: dtolnay/rust-toolchain@stable
-        if: matrix.host == 'tauri'
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-          components: rustfmt
       - name: 准备 Android 工具与专用 AVD
         shell: bash
         run: |
@@ -71,11 +60,6 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           packages=("platform-tools" "platforms;android-36" "build-tools;35.0.0" "build-tools;36.0.0" "emulator" "system-images;android-35;default;x86_64")
-          if [[ "$HOST_RUNTIME" == tauri ]]; then
-            packages+=("build-tools;36.1.0" "build-tools;37.0.0" "ndk;28.2.13676358")
-            echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          fi
           sdkmanager --install "${packages[@]}"
           # 新版 avdmanager 和 emulator 在 Linux 上的默认用户目录可能不同。
           export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
@@ -101,14 +85,11 @@ jobs:
         run: |
           pnpm --filter @mahoshojo/mobile run lint
           pnpm --filter @mahoshojo/mobile run test
-          if [[ "$HOST_RUNTIME" == tauri ]]; then
-            cargo fmt --check --manifest-path apps/mobile/src-tauri/Cargo.toml
-          fi
-      - name: 构建验证包并核对测试证书、ABI 和对齐
+      - name: 构建验证包并核对测试证书与对齐
         run: |
-          pnpm --filter @mahoshojo/mobile run android:build "$HOST_RUNTIME" debug
-          pnpm --filter @mahoshojo/mobile run android:build "$HOST_RUNTIME" optimized
-          git diff --exit-code -- apps/mobile/src-tauri/Cargo.lock pnpm-lock.yaml
+          pnpm --filter @mahoshojo/mobile run android:build debug
+          pnpm --filter @mahoshojo/mobile run android:build optimized
+          git diff --exit-code -- pnpm-lock.yaml
       - name: 在干净模拟器验证本机数据、页面和直连取消
         shell: bash
         run: |
@@ -154,15 +135,15 @@ jobs:
             echo '模拟器没有稳定断网，未安装验证包。' >&2
             exit 1
           fi
-          pnpm --filter @mahoshojo/mobile run android:test "$HOST_RUNTIME" emulator-5574
+          pnpm --filter @mahoshojo/mobile run android:test emulator-5574
           maho_avd_offline
-          adb -s emulator-5574 install -r "apps/mobile/artifacts/$HOST_RUNTIME/optimized/maho-poc-$HOST_RUNTIME-optimized.apk"
-          node apps/mobile/scripts/measure-poc.mjs emulator-5574 --smoke "$HOST_RUNTIME"
+          adb -s emulator-5574 install -r "apps/mobile/artifacts/capacitor/optimized/maho-poc-capacitor-optimized.apk"
+          node apps/mobile/scripts/measure-android.mjs emulator-5574 --smoke
           maho_avd_offline
       - name: 保存短期调试包与 SHA-256
         uses: actions/upload-artifact@v7
         with:
-          name: maho-android-poc-${{ matrix.host }}-debug
-          path: apps/mobile/artifacts/${{ matrix.host }}/debug/
+          name: maho-android-debug
+          path: apps/mobile/artifacts/capacitor/debug/
           if-no-files-found: error
           retention-days: 5

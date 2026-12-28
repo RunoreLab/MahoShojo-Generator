@@ -1,4 +1,3 @@
-import { isTauri, invoke } from '@tauri-apps/api/core';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export type Operation =
@@ -11,7 +10,6 @@ type AndroidRequest = { operation: Operation; payload: object };
 const plugin = registerPlugin<{ execute: (args: AndroidRequest) => Promise<unknown> }>('Maho');
 
 export function runtime() {
-  if (isTauri()) return 'tauri';
   if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') return 'capacitor';
   return 'browser';
 }
@@ -33,11 +31,10 @@ export function unwrap(raw: unknown): Record<string, unknown> {
 // 仅本地、同包同版本的窄操作。桥异常可能包含输入或平台路径，禁止原样显示、记录或自动重发。
 export async function mobile(operation: Operation, payload: object = {}) {
   const request = { operation, payload };
-  const host = runtime();
-  if (host === 'browser') throw new MobileError('此操作需要在 Android 应用中使用。');
+  if (runtime() === 'browser') throw new MobileError('此操作需要在 Android 应用中使用。');
   let result: unknown;
   try {
-    result = host === 'tauri' ? await invoke('mobile_call', request) : await plugin.execute(request);
+    result = await plugin.execute(request);
   } catch {
     throw new MobileError('未能确认设备操作结果，请先检查当前状态。');
   }

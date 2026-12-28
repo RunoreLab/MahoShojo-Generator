@@ -38,7 +38,7 @@ private fun JSONObject.id(field: String): String =
     stringField(field, 36).also { if (!directId.matches(it)) invalidDirect() }
 
 /**
- * 两个候选共用的 Android 文本直连。宿主在应用进程中持有一个实例。
+ * Android 文本直连。宿主在应用进程中持有一个实例。
  * 只保留最近一份有界正文；页面重建可按 UTF-16 游标重读，不能从断点重新发起计费请求。
  */
 class Direct internal constructor(context: Context, dbName: String) {

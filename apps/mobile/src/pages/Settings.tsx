@@ -116,6 +116,6 @@ export default function Settings({ navigate }: { navigate: (href: string) => voi
       <Button className="mt-2 w-full" variant="link" onClick={() => navigate('/writing')}>打开随笔与最近一次生成</Button>
     </section>
     <AppearanceSettingsSection />
-    <p className="text-center text-xs text-(--app-text-muted)">Android · {runtime() === 'tauri' ? 'Tauri' : runtime() === 'capacitor' ? 'Capacitor' : '浏览器预览'} · 功能验证版<br />两个验证包的数据各自独立。卸载前请导出作品。</p>
+    <p className="text-center text-xs text-(--app-text-muted)">Android · {runtime() === 'capacitor' ? 'Capacitor' : '浏览器预览'} · 功能验证版<br />作品保存在本机，卸载前请导出备份。</p>
   </div>;
 }

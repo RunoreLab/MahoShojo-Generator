@@ -1,13 +1,13 @@
-// 仅用于专用 AVD。验证单个优化包可交互，或对比同机两份优化包。强制停止进程，不清除应用数据。
+// 仅用于专用 AVD。验证优化包可交互，采集同机冷启动与内存。强制停止进程，不清除应用数据。
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [serial, mode, target] = process.argv.slice(2);
+const [serial, mode] = process.argv.slice(2);
 const smoke = mode === '--smoke';
-if (process.argv.length !== 3 && !(smoke && process.argv.length === 5 && ['capacitor', 'tauri'].includes(target))) {
-  throw new Error('用法：node scripts/measure-poc.mjs emulator-端口号 [--smoke capacitor|tauri]');
+if (process.argv.length !== 3 && !(smoke && process.argv.length === 4)) {
+  throw new Error('用法：node scripts/measure-android.mjs emulator-端口号 [--smoke]');
 }
 if (!/^emulator-\d+$/.test(serial ?? '')) throw new Error('请指定专用模拟器，例如 emulator-5574');
 const adb = (...args) => execFileSync('adb', ['-s', serial, ...args], {
@@ -17,20 +17,15 @@ const shell = (...args) => adb('shell', ...args);
 if (shell('getprop', 'ro.kernel.qemu') !== '1' || shell('getprop', 'sys.boot_completed') !== '1') {
   throw new Error('请使用已启动且解锁的专用模拟器');
 }
-const hosts = smoke ? [target] : ['capacitor', 'tauri'];
-const packageOf = host => 'me.colanns.mahoshojo.poc.' + host;
-const builds = {};
-for (const host of hosts) {
-  const pkg = packageOf(host);
-  const path = shell('pm', 'path', pkg).match(/^package:(\/data\/app\/[a-zA-Z0-9_.~=\-\/]+\/base\.apk)$/)?.[1];
-  if (!path || !path.includes('/' + pkg + '-')) throw new Error('未找到验证包 ' + pkg);
-  const apk = readFileSync(new URL('../artifacts/' + host + '/optimized/maho-poc-' + host + '-optimized.apk', import.meta.url));
-  const digest = createHash('sha256').update(apk).digest('hex');
-  if (shell('sha256sum', path).split(/\s/)[0] !== digest || /\bDEBUGGABLE\b/.test(shell('dumpsys', 'package', pkg))) {
-    throw new Error('请先在模拟器安装本次构建的优化包 ' + pkg);
-  }
-  builds[host] = { sha256: digest, apkBytes: apk.length };
+const pkg = 'me.colanns.mahoshojo.poc.capacitor';
+const path = shell('pm', 'path', pkg).match(/^package:(\/data\/app\/[a-zA-Z0-9_.~=\-\/]+\/base\.apk)$/)?.[1];
+if (!path || !path.includes('/' + pkg + '-')) throw new Error('未找到验证包 ' + pkg);
+const apk = readFileSync(new URL('../artifacts/capacitor/optimized/maho-poc-capacitor-optimized.apk', import.meta.url));
+const digest = createHash('sha256').update(apk).digest('hex');
+if (shell('sha256sum', path).split(/\s/)[0] !== digest || /\bDEBUGGABLE\b/.test(shell('dumpsys', 'package', pkg))) {
+  throw new Error('请先在模拟器安装本次构建的优化包 ' + pkg);
 }
+const builds = { capacitor: { sha256: digest, apkBytes: apk.length } };
 
 function lastDrawn(pkg) {
   const log = adb('logcat', '-d', '-b', 'main', '-b', 'system', '-v', 'epoch', '-s', 'ActivityTaskManager:I');
@@ -70,16 +65,15 @@ function processes(pkg) {
   return { main, renderers, combinedPssKiB: main.pssKiB + renderers.reduce((sum, item) => sum + item.pssKiB, 0) };
 }
 
-async function launch(host) {
-  for (const other of hosts) shell('am', 'force-stop', packageOf(other));
-  const pkg = packageOf(host);
+async function launch() {
+  shell('am', 'force-stop', pkg);
   const before = lastDrawn(pkg);
   const output = shell('am', 'start', '-W', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER',
     '-n', pkg + '/.MainActivity');
   const first = output.match(/TotalTime:\s*(\d+)/);
   if (!first || !output.includes('Status: ok') || !output.includes('LaunchState: COLD')) throw new Error('未确认冷启动 ' + pkg);
   const fullyDrawnMs = await fullyDrawn(pkg, before);
-  const timing = { host, firstDisplayMs: Number(first[1]), fullyDrawnMs };
+  const timing = { host: 'capacitor', firstDisplayMs: Number(first[1]), fullyDrawnMs };
   if (smoke) return timing;
   await delay(1250);
   return { ...timing, ...processes(pkg) };
@@ -91,12 +85,10 @@ const device = {
   webview: shell('dumpsys', 'webviewupdate').split('\n').find(line => line.includes('Current WebView package'))?.trim(),
 };
 const samples = [];
-// 每个宿主先预热一次，随后交替先后次序。进程冷启动，资源和系统缓存没有清除。
+// 完整测量先预热一次。进程冷启动，不清除资源或系统缓存。
 for (let round = smoke ? 1 : 0; round <= (smoke ? 1 : 6); round++) {
-  for (const host of round % 2 ? hosts : hosts.toReversed()) {
-    const result = await launch(host);
-    if (round > 0) samples.push({ round, ...result });
-    console.error(round ? '第 ' + round + ' 轮' : '预热', host, result.fullyDrawnMs + ' ms');
-  }
+  const result = await launch();
+  if (round > 0) samples.push({ round, ...result });
+  console.error(round ? '第 ' + round + ' 轮' : '预热', result.fullyDrawnMs + ' ms');
 }
 console.log(JSON.stringify({ device, builds, samples }, null, 2));

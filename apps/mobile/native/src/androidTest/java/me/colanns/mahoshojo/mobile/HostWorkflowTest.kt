@@ -45,14 +45,13 @@ import org.junit.runner.RunWith
 class HostWorkflowTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private val tauri = context.packageName == "me.colanns.mahoshojo.poc.tauri"
-    private val origin = if (tauri) "https://tauri.localhost" else "https://localhost"
-    private val scheme = if (tauri) "maho-tauri-test" else "maho-capacitor-test"
+    private val origin = "https://localhost"
+    private val scheme = "maho-capacitor-test"
     private lateinit var scenario: ActivityScenario<Activity>
     private val retryText = "再次生成成功🌷" + "月光越过石桥。".repeat(1500) + "最后一段🌙"
 
     private fun requireCleanEmulator() {
-        assertTrue("仅限 Android 模拟器验证包", tauri || context.packageName == "me.colanns.mahoshojo.poc.capacitor")
+        assertTrue("仅限 Android 模拟器验证包", context.packageName == "me.colanns.mahoshojo.poc.capacitor")
         assertTrue("仅限专用模拟器", Build.HARDWARE in setOf("ranchu", "goldfish", "cutf_cvm"))
         for (name in listOf("mobile-direct.db", "mobile-cards.db", "mobile-rpg.db")) {
             assertFalse("已有业务数据库，未进入应用。请使用新安装的专用模拟器验证包。", context.getDatabasePath(name).exists())
@@ -150,7 +149,7 @@ class HostWorkflowTest {
             try {
               const url = new URL(input, location.href);
               return ['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) &&
-                url.origin !== location.origin && url.origin !== 'https://ipc.localhost';
+                url.origin !== location.origin;
             } catch { return false; }
           };
           let attempted = false;
@@ -208,8 +207,7 @@ class HostWorkflowTest {
         deepLink("/name")
         expectPage("运行中接收深链", "document.title === '花名灵感' && button('换一批')")
         backHome() // 如果非法参数的 /rpg 也被消费，返回将落在战斗页面。
-        val host = if (tauri) "Tauri" else "Capacitor"
-        open("设置", "el('#connection') && el('form input[type=password]') && text.includes('Android · $host')")
+        open("设置", "el('#connection') && el('form input[type=password]') && text.includes('Android · Capacitor')")
         expectPage("初始连接为空", "!button('删除连接') && !el('form input[type=url]').value")
         for ((title, mode) in listOf("深色" to "dark", "浅色" to "light")) {
             expectPage("切换$title", "click(button('$title'))")
@@ -558,9 +556,7 @@ class HostWorkflowTest {
                 automation.serviceInfo = info
             }
         } finally {
-            // Tauri 销毁最后一个窗口会同时结束同进程的 AndroidJUnitRunner。
-            // 该场景单独运行，移至后台，由系统在收齐测试结果后结束 instrumentation。
-            if (tauri) scenario.onActivity { it.moveTaskToBack(true) } else scenario.close()
+            scenario.close()
         }
     }
 }

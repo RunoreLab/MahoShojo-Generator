@@ -11,7 +11,7 @@ const job = workflow.jobs.verify;
 const commands = job.steps.flatMap((step: { run?: string }) => step.run ? [step.run] : []) as string[];
 
 describe('Android 验证渠道', () => {
-  it('限制触发范围和凭据，两个候选都必须先验证再上传调试包', () => {
+  it('限制触发范围和凭据，只构建 Capacitor 并在验证后上传调试包', () => {
     expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push', 'workflow_dispatch']);
     expect(workflow.on.push.branches).toEqual(['feature/android-client', 'feature/android-client-ci']);
     expect(workflow.on.push).not.toHaveProperty('tags');
@@ -21,21 +21,23 @@ describe('Android 验证渠道', () => {
     expect(job).not.toHaveProperty('permissions');
     expect(yaml).not.toMatch(/\bsecrets\b|id-token|gh release|production-release|pull_request_target|deploy:/i);
     expect(job.steps[0].with['persist-credentials']).toBe(false);
-    expect(job.strategy.matrix.host).toEqual(['capacitor', 'tauri']);
+    expect(job).not.toHaveProperty('strategy.matrix.host');
+    expect(job.name).toBe('Android · Capacitor');
+    expect(yaml).not.toMatch(/tauri|cargo|rust-toolchain|ndk;|HOST_RUNTIME/i);
+    expect(job.steps.some((step: { with?: Record<string, unknown> }) => step.with?.['gradle-version'] === '8.14.3')).toBe(true);
     const steps = job.steps as { run?: string; uses?: string; with?: Record<string, unknown> }[];
     const build = steps.findIndex(step => step.run?.includes('android:build'));
     const test = steps.findIndex(step => step.run?.includes('android:test'));
     const upload = steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact'));
     expect(build).toBeGreaterThan(0);
-    expect(steps[build].run).toContain('android:build "$HOST_RUNTIME" debug');
-    expect(steps[build].run).toContain('android:build "$HOST_RUNTIME" optimized');
+    expect(steps[build].run).toContain('android:build debug');
+    expect(steps[build].run).toContain('android:build optimized');
     expect(test).toBeGreaterThan(build);
     const device = steps[test].run ?? '';
     expect(device).toMatch(/airplane-mode enable[^]*Active default network: none[^]*android:test/);
-    expect(device).toMatch(/android:test[^]*install -r .*optimized\.apk"[^]*measure-poc\.mjs emulator-5574 --smoke "\$HOST_RUNTIME"/);
+    expect(device).toMatch(/android:test emulator-5574[^]*install -r .*optimized\.apk"[^]*measure-android\.mjs emulator-5574 --smoke/);
     expect(upload).toBeGreaterThan(test);
     expect(steps[upload].with?.path).toMatch(/^apps\/mobile\/artifacts\/.*\/debug\/$/);
-    expect(job.strategy['fail-fast']).toBe(false);
     expect(yaml).not.toContain('continue-on-error');
   });
 
@@ -55,7 +57,7 @@ describe('Android 验证渠道', () => {
     const end = device.indexOf('pnpm --filter @mahoshojo/mobile run android:test');
     expect(start).toBeGreaterThan(0);
     expect(end).toBeGreaterThan(start);
-    expect(device.slice(end)).toMatch(/android:test[^]*\nmaho_avd_offline\nadb [^]*--smoke [^\n]*\nmaho_avd_offline/);
+    expect(device.slice(end)).toMatch(/android:test[^]*\nmaho_avd_offline\nadb [^]*--smoke\nmaho_avd_offline/);
     // 执行工作流原文。只模拟系统状态，不调用 adb 或等待真实时钟。
     const simulate = (...states: string[]) => spawnSync('bash', ['-c', `
       set -euo pipefail
@@ -91,14 +93,14 @@ describe('Android 验证渠道', () => {
   });
 
   it('安装测试只面向专用模拟器，不能清除已有安装', () => {
-    const runner = read('apps/mobile/scripts/test-poc.mjs');
+    const runner = read('apps/mobile/scripts/test-android.mjs');
     expect(runner).toContain('ro.kernel.qemu');
     expect(runner).toContain("'list', 'packages'");
     expect(runner).not.toMatch(/uninstall|'clear'|'-r'|'-d'/);
     expect(runner).toContain('INSTRUMENTATION_FAILED');
     expect(runner).toContain('Process crashed');
     expect(runner).toContain("instrument('-e', 'notClass', hostTest)");
-    expect(runner).toContain("instrument('-e', 'class', hostTest, ...options)");
+    expect(runner).toContain("instrument('-e', 'class', hostTest)");
     expect(runner).toContain('hostTests !== 1');
   });
 });

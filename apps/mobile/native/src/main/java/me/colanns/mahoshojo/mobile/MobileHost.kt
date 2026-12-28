@@ -88,7 +88,7 @@ fun bindMobileView(activity: AppCompatActivity, webView: WebView) {
     })
 }
 
-// 两个候选同进程内各自共用一份实例。页面重建不会重启生成或更换连接。
+// 应用进程内共用一份实例。页面重建不会重启生成或更换连接。
 private class Services(context: Context) {
     val local = LocalStore(context)
     val cards = Cards(context)

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
-  <application android:label="魔法少女生成器 · C" android:icon="@drawable/maho_icon"
+  <application android:label="魔法少女生成器 · 开发版" android:icon="@drawable/maho_icon"
       android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false"
       android:fullBackupContent="false" android:dataExtractionRules="@xml/mobile_backup"
       android:usesCleartextTraffic="true">
