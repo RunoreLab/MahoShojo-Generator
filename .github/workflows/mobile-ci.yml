@@ -129,17 +129,36 @@ jobs:
           adb -s emulator-5574 shell wm dismiss-keyguard
           adb -s emulator-5574 shell svc power stayon true
           # 仅操作本步骤创建的全新 AVD。先断开所有默认网络，再进行首次安装与启动。
-          adb -s emulator-5574 shell cmd connectivity airplane-mode enable
-          adb -s emulator-5574 shell svc wifi disable
-          adb -s emulator-5574 shell svc data disable
-          for i in {1..15}; do
-            if adb -s emulator-5574 shell dumpsys connectivity | grep -F 'Active default network: none'; then break; fi
+          disconnect_maho_avd() {
+            adb -s emulator-5574 shell cmd connectivity airplane-mode enable
+            adb -s emulator-5574 shell svc wifi disable
+            adb -s emulator-5574 shell svc data disable
+          }
+          maho_avd_offline() {
+            adb -s emulator-5574 shell dumpsys connectivity | tr -d '\r' | grep -Ex '[[:space:]]*Active default network: none[[:space:]]*'
+          }
+          # 启动中可能先报告无网络，再短暂连上 Wi-Fi。只在连续三次断网后开始安装。
+          disconnect_maho_avd
+          offline_samples=0
+          for i in {1..30}; do
+            if maho_avd_offline; then
+              offline_samples=$((offline_samples + 1))
+              if (( offline_samples == 3 )); then break; fi
+            else
+              offline_samples=0
+              disconnect_maho_avd
+            fi
             sleep 1
           done
-          adb -s emulator-5574 shell dumpsys connectivity | grep -F 'Active default network: none'
+          if (( offline_samples < 3 )); then
+            echo '模拟器没有稳定断网，未安装验证包。' >&2
+            exit 1
+          fi
           pnpm --filter @mahoshojo/mobile run android:test "$HOST_RUNTIME" emulator-5574
+          maho_avd_offline
           adb -s emulator-5574 install -r "apps/mobile/artifacts/$HOST_RUNTIME/optimized/maho-poc-$HOST_RUNTIME-optimized.apk"
           node apps/mobile/scripts/measure-poc.mjs emulator-5574 --smoke "$HOST_RUNTIME"
+          maho_avd_offline
       - name: 保存短期调试包与 SHA-256
         uses: actions/upload-artifact@v7
         with:
