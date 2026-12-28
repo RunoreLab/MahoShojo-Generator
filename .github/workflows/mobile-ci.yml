@@ -113,23 +113,26 @@ jobs:
           adb -s emulator-5574 shell svc power stayon true
           # 仅操作本步骤创建的全新 AVD。先断开所有默认网络，再进行首次安装与启动。
           disconnect_maho_avd() {
-            adb -s emulator-5574 shell cmd connectivity airplane-mode enable
-            adb -s emulator-5574 shell svc wifi disable
-            adb -s emulator-5574 shell svc data disable
+            adb -s emulator-5574 shell cmd connectivity airplane-mode enable &&
+              adb -s emulator-5574 shell svc wifi disable &&
+              adb -s emulator-5574 shell svc data disable
           }
           maho_avd_offline() {
             adb -s emulator-5574 shell dumpsys connectivity | tr -d '\r' | grep -Ex '[[:space:]]*Active default network: none[[:space:]]*'
           }
           # 启动中可能先报告无网络，再短暂连上 Wi-Fi。只在连续三次断网后开始安装。
-          disconnect_maho_avd
           offline_samples=0
           for i in {1..30}; do
+            # sys.boot_completed 可能早于 phone 服务，关闭移动数据失败时不能开始计数。
+            if (( offline_samples == 0 )) && ! disconnect_maho_avd; then
+              sleep 1
+              continue
+            fi
             if maho_avd_offline; then
               offline_samples=$((offline_samples + 1))
               if (( offline_samples == 3 )); then break; fi
             else
               offline_samples=0
-              disconnect_maho_avd
             fi
             sleep 1
           done
