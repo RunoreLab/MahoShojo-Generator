@@ -56,6 +56,7 @@ export default function FreeGeneratorPage({ navigate }: Props) {
   const [saved, setSaved] = useState(false);
   const [exported, setExported] = useState(false);
   const [raw, setRaw] = useState('');
+  const [waitNotice, setWaitNotice] = useState('');
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
   const [operation, setOperation] = useState<Operation | null>(null);
@@ -109,7 +110,7 @@ export default function FreeGeneratorPage({ navigate }: Props) {
             setRaw(text);
             notify();
           }
-        },
+        }, setWaitNotice,
       );
       if (active.current !== controller || controller.signal.aborted) return;
       setResult(output);
@@ -166,6 +167,7 @@ export default function FreeGeneratorPage({ navigate }: Props) {
   };
 
   const feedback = <>
+    {operation === 'generating' && waitNotice && <p role="status" className="text-sm">{waitNotice}</p>}
     {failure && <p role="alert" className="error-message">{failure}</p>}
     {notice && <p role="status" className="text-sm text-(--app-text-muted)">{notice}</p>}
   </>;
@@ -206,7 +208,7 @@ export default function FreeGeneratorPage({ navigate }: Props) {
     />}
     result={(result || raw) && <div ref={resultRef} className="space-y-4 [overflow-wrap:anywhere]">
       {feedback}
-      {raw && <FreeResultPanel title={generating ? '正在接收正文' : '未生成卡片的原文'}>
+      {raw && <FreeResultPanel title={generating ? '已收到的正文' : '未生成卡片的原文'}>
         <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-sm">{raw.slice(-16000)}</pre>
         {raw.length > 16000 && <p className="text-xs">仅显示最后 16,000 个字符。</p>}
         {!generating && <Button disabled={busy} onClick={() => void store('raw')}>导出收到的原文</Button>}

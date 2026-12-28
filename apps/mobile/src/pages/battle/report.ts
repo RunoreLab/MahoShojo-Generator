@@ -23,6 +23,7 @@ function reportFromText(text: string, participants: string[], completion: Battle
 
 export async function requestBattle(
   draft: BattleDraft, profile: DirectProfile, signal: AbortSignal, onProgress: (tail: string) => void,
+  onWait?: (notice: string) => void,
 ): Promise<{ report?: BattleReport; message?: string }> {
   const messages = battleMessages(draft);
   let received = '';
@@ -33,7 +34,7 @@ export async function requestBattle(
       if (signal.aborted) return;
       received += chunk;
       onProgress(received.slice(-4000));
-    }, profile);
+    }, profile, { onWait });
     signal.throwIfAborted();
     const body = splitStreamMeta(text).markdown;
     if (looksLikeTrivialEmptyOutput(body)) return { message: '未收到有效战报正文，本次没有生成可用的战报。' };

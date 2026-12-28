@@ -46,6 +46,33 @@ afterEach(() => {
 });
 
 describe('移动端自由生成', () => {
+  it('结构化生成等待首段时也有进度提示，最终仍解析同一次请求', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mobile, confirm } = setup();
+      const wait = vi.fn();
+      let complete = false;
+      mobile.mockImplementation(async (op, payload) => {
+        if (op === 'directProfile') return { profile };
+        const { requestId } = payload as { requestId: string };
+        if (op === 'directStart') return { requestId };
+        if (op !== 'directPoll') throw new Error('意外请求');
+        return complete ? { requestId, status: 'completed', text: raw } : { requestId, status: 'running', text: '' };
+      });
+      const result = generateFree(input, profile, new AbortController().signal, vi.fn(), wait);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(wait).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('30 秒'));
+      complete = true;
+      await vi.advanceTimersByTimeAsync(120);
+      expect((await result).record.title).toBe('铃兰');
+      expect(wait).toHaveBeenLastCalledWith('');
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(mobile.mock.calls.filter(([op]) => op !== 'directPoll').map(([op]) => op)).toEqual(['directProfile', 'directStart']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('初始页面使用共源表单，不自动生成、存储或发起网络请求', () => {
     const mobile = vi.spyOn(bridge, 'mobile');
     const html = renderToStaticMarkup(<FreeGeneratorPage navigate={vi.fn()} />);

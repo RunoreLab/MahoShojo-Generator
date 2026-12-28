@@ -24,6 +24,20 @@ afterEach(() => {
 });
 
 describe('直连配置和请求所有权', () => {
+  it('等待提示和原型上的默认值不能代替本次随笔的主动勾选', async () => {
+    const invoke = vi.spyOn(bridge, 'mobile').mockImplementation(async (op, payload) => {
+      if (op === 'directProfile') return { profile };
+      const { requestId } = payload as { requestId: string };
+      return op === 'directStart' ? { requestId } : { requestId, status: 'completed', text: '桥灯' };
+    });
+    const options = { onWait: vi.fn() };
+    Object.setPrototypeOf(options, { keepWritingDraft: true });
+    await generateDirect(messages, new AbortController().signal, undefined, profile, options);
+    expect(invoke.mock.calls[1][1]).not.toHaveProperty('keepWritingDraft');
+    expect(prompt.mock.calls[0][0]).not.toContain('草稿');
+    expect(options.onWait).not.toHaveBeenCalled();
+  });
+
   it('中断提醒只读数量，确认不会重发、取消或清除原请求', async () => {
     const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValueOnce({ count: 2 }).mockResolvedValueOnce({ count: 0 });
     const count = await pendingDirectCount();
@@ -150,6 +164,68 @@ describe('直连配置和请求所有权', () => {
       ['directProfile'], ['directStart', { requestId, profileId: profile.id, messages }],
       ['directPoll', { requestId, offset: 0 }], ['directPoll', { requestId, offset: 3 }],
     ]);
+  });
+
+  it('等待新正文时只提示一次，收到片段后重新计时，提示不改变派发、时限或草稿选项', async () => {
+    vi.useFakeTimers();
+    try {
+      const wait = vi.fn();
+      const frame = { status: 'running', text: '' };
+      const invoke = vi.spyOn(bridge, 'mobile').mockImplementation(async (operation, payload) => {
+        if (operation === 'directProfile') return { profile };
+        const { requestId } = payload as { requestId: string };
+        if (operation === 'directStart') return { requestId };
+        if (operation !== 'directPoll') throw new Error('意外调用');
+        return { requestId, ...frame };
+      });
+      const out = generateDirect(messages, new AbortController().signal, undefined, profile, { onWait: wait });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(wait).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5_001);
+      expect(wait.mock.calls).toEqual([[expect.stringContaining('不会自动重发')]]);
+      frame.text = '桥';
+      await vi.advanceTimersByTimeAsync(120);
+      frame.text = '';
+      expect(wait.mock.calls[1]).toEqual(['']);
+      await vi.advanceTimersByTimeAsync(29_800);
+      expect(wait).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(240);
+      expect(wait.mock.calls[2]).toEqual([expect.stringContaining('30 秒')]);
+      frame.status = 'completed';
+      frame.text = '灯';
+      await vi.advanceTimersByTimeAsync(120);
+      await expect(out).resolves.toBe('桥灯');
+      expect(wait.mock.calls[3]).toEqual(['']);
+      expect(prompt).toHaveBeenCalledTimes(1);
+      expect(prompt.mock.calls[0][0]).not.toMatch(/保存在本机|时限/);
+      expect(invoke.mock.calls.filter(([op]) => op !== 'directPoll')).toEqual([
+        ['directProfile'], ['directStart', { requestId: expect.any(String), profileId: profile.id, messages }],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['abort', 'failed'] as const)('重看原请求时等待提示在 %s 后清除，不会重发或取消原请求', async end => {
+    vi.useFakeTimers();
+    try {
+      const wait = vi.fn();
+      const controller = new AbortController();
+      const invoke = vi.spyOn(bridge, 'mobile').mockResolvedValue({ requestId: id, status: 'running', text: '' });
+      const pending = followDirect(id, controller.signal, undefined, wait);
+      const rejected = expect(pending).rejects.toThrow(end === 'abort' ? '已停止' : '连接已断开');
+      await vi.advanceTimersByTimeAsync(30_120);
+      expect(wait).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('30 秒'));
+      if (end === 'abort') controller.abort();
+      else invoke.mockResolvedValueOnce({ requestId: id, status: 'failed', text: '', error: '连接已断开' });
+      await vi.advanceTimersByTimeAsync(120);
+      await rejected;
+      expect(wait).toHaveBeenLastCalledWith('');
+      expect(invoke.mock.calls.every(([op]) => op === 'directPoll')).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('派发回执到达前用户停止，只取消该请求一次', async () => {
