@@ -86,6 +86,15 @@ class Direct internal constructor(context: Context, dbName: String) {
                 payload.exact()
                 JSONObject().put("requestId", current?.id ?: JSONObject.NULL)
             }
+            "directPending" -> {
+                payload.exact()
+                JSONObject().put("count", profiles.pendingCount(current?.id))
+            }
+            "directAcknowledge" -> {
+                payload.exact("count")
+                profiles.acknowledge(current?.id, payload.opt("count") as? Int ?: invalidDirect())
+                JSONObject().put("count", 0)
+            }
             "directStart" -> {
                 requireIdle()
                 payload.exact("profileId", "requestId", "messages")
@@ -109,13 +118,19 @@ class Direct internal constructor(context: Context, dbName: String) {
                 payload.exact("requestId")
                 val task = requireTask(payload)
                 task.cancel()
+                // 用户已主动停止本机请求。界面仍提示上游可能已处理、计费。
+                profiles.settle(task.id)
                 JSONObject().put("requestId", task.id)
             }
             "directPoll" -> {
                 payload.exact("requestId", "offset")
                 val offset = payload.opt("offset") as? Number ?: invalidDirect()
                 if (offset.toDouble() != offset.toInt().toDouble()) invalidDirect()
-                requireTask(payload).poll(offset.toInt())
+                val task = requireTask(payload)
+                val frame = task.poll(offset.toInt())
+                // 完整读取终态前结束应用，下次启动仍应告知用户结果未知。
+                if (frame.getString("status") != "running") profiles.settle(task.id)
+                frame
             }
             else -> invalidDirect()
         }

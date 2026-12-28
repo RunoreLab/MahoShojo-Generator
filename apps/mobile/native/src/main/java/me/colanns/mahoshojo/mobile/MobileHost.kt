@@ -157,7 +157,8 @@ object MobileHost {
                         "cardList", "cardGet", "cardPut", "cardInsert", "cardDelete",
                         "cardRestore", "cardPurge" -> host.cards.call(op, payload)
                         "directProfile", "directSave", "directDelete", "directStart", "directPoll",
-                        "directCurrent", "directCancel" -> host.direct.call(op, payload)
+                        "directCurrent", "directCancel", "directPending", "directAcknowledge" ->
+                            host.direct.call(op, payload)
                         else -> throw IllegalArgumentException()
                     })
                 } catch (e: LocalStoreError) {

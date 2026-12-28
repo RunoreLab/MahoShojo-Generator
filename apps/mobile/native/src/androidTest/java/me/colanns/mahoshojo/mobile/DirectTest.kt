@@ -201,6 +201,69 @@ class DirectTest {
         }
     }
 
+    private fun pending() = direct.call("directPending", JSONObject()).getInt("count")
+    private fun acknowledge(count: Int) = direct.call("directAcknowledge", JSONObject().put("count", count))
+
+    @Test fun upgradePreservesClaimsAndCredentialWithoutFlaggingOldRequests() {
+        val profile = save(canary)
+        direct.close()
+        val old = UUID.randomUUID().toString()
+        // 在本测试独占的临时库重建 v1 表，其余配置和实际 Keystore 密文保持不变。
+        context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("DROP TABLE dispatched")
+            db.execSQL("CREATE TABLE dispatched(id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID")
+            db.execSQL("INSERT INTO dispatched VALUES (?)", arrayOf(old))
+            db.version = 1
+        }
+        direct = Direct(context, dbName)
+        assertEquals(0, pending())
+        expectRefused { direct.call("directStart", startPayload(profile, old)) }
+        val active = start(profile)
+        accept(true).use { it.sse(delta("旧连接可用") + done) }
+        assertEquals("旧连接可用", awaitResult(active).getString("text"))
+        direct.close()
+        direct = Direct(context, dbName)
+        assertEquals(0, pending())
+    }
+
+    @Test fun processLossWarnsWithoutReplayingAndAcknowledgementKeepsAllClaims() {
+        val profile = save(canary)
+        val first = start(profile)
+        accept(true).use { socket ->
+            socket.sse(delta("雨中的小猫"))
+            awaitResult(first) { it.getString("text").isNotEmpty() }
+            assertEquals(0, pending())
+            direct.close()
+        }
+        direct = Direct(context, dbName)
+        assertEquals(1, pending())
+        assertTrue(direct.call("directCurrent", JSONObject()).isNull("requestId"))
+        expectRefused { poll(first) }
+        expectRefused { acknowledge(0) }
+        expectRefused { acknowledge(2) }
+        expectRefused { direct.call("directAcknowledge", JSONObject().put("count", "1")) }
+        val second = start(profile)
+        accept(true).use { socket ->
+            socket.sse(delta("新的结果"))
+            awaitResult(second) { it.getString("text").isNotEmpty() }
+            assertEquals(1, pending())
+            assertEquals(0, acknowledge(1).getInt("count"))
+            assertEquals(0, pending())
+            direct.close()
+        }
+        direct = Direct(context, dbName)
+        assertEquals(1, pending())
+        acknowledge(1)
+        assertEquals(0, pending())
+        expectRefused { direct.call("directStart", startPayload(profile, first)) }
+        expectRefused { direct.call("directStart", startPayload(profile, second)) }
+        server.soTimeout = 300
+        try {
+            server.accept().close()
+            fail("不应重发旧请求")
+        } catch (_: SocketTimeoutException) { }
+    }
+
     @Test fun realSseKeepsKeyInNativeAndPreventsReplayAfterRestart() {
         val profile = save(canary)
         val first = start(profile)
