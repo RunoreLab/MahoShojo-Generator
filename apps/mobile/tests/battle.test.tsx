@@ -118,9 +118,10 @@ describe('Direct 战报执行与安全阅读', () => {
     fakeDirect.mockImplementationOnce(async (_messages, _signal, onText) => { onText?.(body); return body; });
     const onText = vi.fn();
     const signal = new AbortController().signal;
-    const { report } = await requestBattle(draft, profile, signal, onText);
+    const onWait = vi.fn();
+    const { report } = await requestBattle(draft, profile, signal, onText, onWait);
     expect(fakeDirect).toHaveBeenCalledTimes(1);
-    expect(fakeDirect).toHaveBeenCalledWith(battleMessages(draft), signal, expect.any(Function), profile);
+    expect(fakeDirect).toHaveBeenCalledWith(battleMessages(draft), signal, expect.any(Function), profile, { onWait });
     expect(onText).toHaveBeenCalledWith(body);
     expect(report?.completion).toBe('completed');
     await downloadReport(report!, 'txt');

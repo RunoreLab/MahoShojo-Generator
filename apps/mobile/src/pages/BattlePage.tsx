@@ -37,6 +37,7 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
   const [message, setMessage] = useState('');
   const [preview, setPreview] = useState('');
   const [stream, setStream] = useState('');
+  const [waitNotice, setWaitNotice] = useState('');
   const [report, setReport] = useState<BattleReport>();
   const [reportEdition, setReportEdition] = useState(0);
   const [stopping, setStopping] = useState(false);
@@ -165,7 +166,7 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
       const next = await requestBattle(draft, profile, signal, tail => {
         setStream(tail);
         if (tail.trim()) notify();
-      });
+      }, setWaitNotice);
       if (active.current?.signal !== signal) return;
       setStream('');
       setMessage(next.message && report && !next.report ? next.message + ' 下方保留上一份战报。' : next.message ?? '');
@@ -266,7 +267,7 @@ export default function BattlePage({ navigate }: { navigate: (href: string) => v
           : <Button variant="primary" className="w-full" disabled={!profile || disabled || !!issues.length} onClick={() => void start()}>
             生成普通战报
           </Button>}
-        {work && <p role="status">{generating ? '正在生成战报…' : '正在处理文件和卡片…'}</p>}
+        {work && <p role="status">{generating ? waitNotice || '正在生成战报…' : '正在处理文件和卡片…'}</p>}
         {message && <p role="alert">{message}</p>}
       </div>,
       result: <div ref={resultRef} className="scroll-mt-28">

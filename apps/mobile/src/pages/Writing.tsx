@@ -21,6 +21,7 @@ export default function Writing({ navigate }: { navigate: (href: string) => void
   const [recent, setRecent] = useState<string | null>(null);
   const [mode, setMode] = useState<'reading' | 'writing' | null>(null);
   const [message, setMessage] = useState('');
+  const [waitNotice, setWaitNotice] = useState('');
   const [dirty, setDirty] = useState(false);
   const [exporting, setExporting] = useState(false);
   const pending = useRef<AbortController | null>(null);
@@ -104,11 +105,11 @@ export default function Writing({ navigate }: { navigate: (href: string) => void
     }
     try {
       if (restore && recent) {
-        await followDirect(recent, controller.signal, append);
+        await followDirect(recent, controller.signal, append, setWaitNotice);
         setMessage('已取回最近一次生成，没有发送新请求。');
       } else if (profile) {
         await generateDirect([{ role: 'user', content: prompt }], controller.signal, append, profile,
-          keep ? { keepWritingDraft: true } : undefined);
+          { onWait: setWaitNotice, ...(keep ? { keepWritingDraft: true } : {}) });
         setMessage('生成完成。');
       }
     } catch (error) {
@@ -185,7 +186,7 @@ export default function Writing({ navigate }: { navigate: (href: string) => void
       {recent && <Button className="w-full" variant="link" disabled={busy}
         onClick={() => void run(true)}><RotateCcw size={16} aria-hidden />查看最近一次生成</Button>}
       <p className="text-xs text-(--app-text-muted)">最近一次生成也可能来自其他页面。新请求或退出应用进程会清除这份记录，单独保留的草稿不受影响。</p>
-      <p role="status" className="text-sm">{message || (mode ? '正在接收正文…' : '')}</p>
+      <p role="status" className="text-sm">{message || (mode ? waitNotice || '等待模型回复…' : '')}</p>
     </div>
     {text && <section aria-label="正文" className="rounded-2xl border border-(--app-border) bg-(--app-surface) p-4">
       <div className="mb-4 flex flex-wrap gap-2">

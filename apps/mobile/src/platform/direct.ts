@@ -81,29 +81,44 @@ function nextPoll(signal: AbortSignal) {
 }
 
 // 查看已有请求只按 UTF-16 游标取回内存中的结果。离开查看页不会触发取消或重新派发。
-export async function followDirect(requestId: string, signal: AbortSignal, onText?: (chunk: string) => void) {
+export async function followDirect(
+  requestId: string, signal: AbortSignal, onText?: (chunk: string) => void, onWait?: (notice: string) => void,
+) {
   let text = '';
-  for (;;) {
-    if (signal.aborted) throw interrupted();
-    const frame = await mobile('directPoll', { requestId, offset: text.length });
-    if (signal.aborted) throw interrupted();
-    if (frame.requestId !== requestId || typeof frame.text !== 'string' ||
-        frame.text.length > 16384 || text.length + frame.text.length > 4 * 1024 * 1024 ||
-        !['running', 'completed', 'cancelled', 'failed'].includes(String(frame.status))) invalid();
-    if (frame.text) {
-      text += frame.text;
-      onText?.(frame.text);
+  // 只根据本次查看收到的正文判断。空轮询与心跳不代表新增正文，也不能据此判定断网或停止请求。
+  let lastProgress = performance.now();
+  let waiting = false;
+  try {
+    for (;;) {
+      if (signal.aborted) throw interrupted();
+      const frame = await mobile('directPoll', { requestId, offset: text.length });
+      if (signal.aborted) throw interrupted();
+      if (frame.requestId !== requestId || typeof frame.text !== 'string' ||
+          frame.text.length > 16384 || text.length + frame.text.length > 4 * 1024 * 1024 ||
+          !['running', 'completed', 'cancelled', 'failed'].includes(String(frame.status))) invalid();
+      if (frame.text) {
+        lastProgress = performance.now();
+        text += frame.text;
+        onText?.(frame.text);
+      }
+      if (frame.status === 'completed') {
+        if (!text.trim()) invalid();
+        return text;
+      }
+      if (frame.status === 'cancelled') throw interrupted();
+      if (frame.status === 'failed') {
+        throw new MobileError(typeof frame.error === 'string' && frame.error.length <= 200
+          ? frame.error : '生成中断，服务商可能已处理本次请求。');
+      }
+      const delayed = performance.now() - lastProgress >= 30_000;
+      if (delayed !== waiting) {
+        waiting = delayed;
+        onWait?.(waiting ? '已有 30 秒没收到新内容。可以继续等待或手动停止。服务商可能仍在处理，应用不会自动重发。' : '');
+      }
+      if (frame.text.length < 16383) await nextPoll(signal);
     }
-    if (frame.status === 'completed') {
-      if (!text.trim()) invalid();
-      return text;
-    }
-    if (frame.status === 'cancelled') throw interrupted();
-    if (frame.status === 'failed') {
-      throw new MobileError(typeof frame.error === 'string' && frame.error.length <= 200
-        ? frame.error : '生成中断，服务商可能已处理本次请求。');
-    }
-    if (frame.text.length < 16383) await nextPoll(signal);
+  } finally {
+    if (waiting) onWait?.('');
   }
 }
 
@@ -112,10 +127,11 @@ export async function generateDirect(
   signal: AbortSignal,
   onText?: (chunk: string) => void,
   expectedProfile?: Pick<DirectProfile, 'id'>,
-  writing?: { keepWritingDraft: true },
+  options?: { keepWritingDraft?: true; onWait?: (notice: string) => void },
 ) {
   if (signal.aborted) throw interrupted();
-  if (writing && (writing.keepWritingDraft !== true || messages.length !== 1 ||
+  const writing = options && Object.hasOwn(options, 'keepWritingDraft') ? options.keepWritingDraft : undefined;
+  if (writing !== undefined && (writing !== true || messages.length !== 1 ||
     messages[0].role !== 'user' || !messages[0].content.trim() || messages[0].content.length > 180000)) invalid();
   const profile = await readProfile();
   if (!profile) throw new MobileError('请先在设置中添加模型连接。');
@@ -148,7 +164,7 @@ export async function generateDirect(
     if (started.requestId !== requestId) invalid();
     signal.addEventListener('abort', cancel, { once: true });
     if (signal.aborted) cancel();
-    return await followDirect(requestId, signal, onText);
+    return await followDirect(requestId, signal, onText, options?.onWait);
   } finally {
     signal.removeEventListener('abort', cancel);
     // 回执丢失或无法解析时，原生仍可能已经发出请求。只按本次生成的 UUID 停止，绝不重发。

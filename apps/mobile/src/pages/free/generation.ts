@@ -55,6 +55,7 @@ function ensureActive(signal: AbortSignal) {
 
 export async function generateFree(
   input: FreeInput, profile: DirectProfile, signal: AbortSignal, onText: (text: string) => void,
+  onWait?: (notice: string) => void,
 ): Promise<FreeResult> {
   ensureActive(signal);
   const snapshot = { ...input };
@@ -70,7 +71,7 @@ export async function generateFree(
       received += chunk;
       onText(received);
     }
-  }, { id: profile.id });
+  }, { id: profile.id }, { onWait });
   ensureActive(signal);
   if (text !== received) onText(text);
 
