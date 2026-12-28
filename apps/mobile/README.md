@@ -32,7 +32,7 @@ pnpm --filter @mahoshojo/mobile run android:build optimized
 
 ## 设备验收
 
-[Android 工作流](../../.github/workflows/mobile-ci.yml)给出完整配置。设备脚本仅用于解锁且没有现存验证包的专用 AVD，基准为 Android 15 AOSP、x86_64。替换以下示例中的设备序列号。测试脚本不会卸载旧安装、清除数据或选用未指定的设备。
+[Android 工作流](../../.github/workflows/mobile-ci.yml)给出完整配置。设备脚本仅用于解锁且没有现存验证包的专用 AVD，基准为 Android 15 AOSP、x86_64。替换以下示例中的设备序列号。测试脚本检查启动状态和保留的包记录。安装主包和测试包时均使用 `adb install -R`，由系统拒绝替换已有包。遇到冲突时停止，不会卸载旧安装、清除数据或选用未指定的设备。
 
 ```sh
 pnpm --filter @mahoshojo/mobile run android:test emulator-5574

@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -129,6 +131,54 @@ describe('Android 验证渠道', () => {
     for (const command of commands) {
       const check = spawnSync('bash', ['-n'], { input: command, encoding: 'utf8' });
       expect(check.status, check.stderr).toBe(0);
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('查包后才出现旧安装时，主包和测试包都拒绝覆盖，也不进入设备测试', () => {
+    // 只在临时目录寻找 adb。即使验收脚本回归也不会连接真实设备。
+    const bin = mkdtempSync(join(tmpdir(), 'maho-test-device-'));
+    try {
+      writeFileSync(join(bin, 'adb'), `#!/bin/sh
+set -eu
+[ "$1 $2" = "-s emulator-5574" ] || exit 2
+shift 2
+echo "$*" >> "$TRACE"
+case "$*" in
+  "shell getprop ro.kernel.qemu") echo 1 ;;
+  "shell getprop sys.boot_completed") [ "$STATE" = booting ] || echo 1 ;;
+  "shell pm list packages -u me.colanns.mahoshojo.poc.capacitor")
+    case "$STATE" in
+      existing) echo package:me.colanns.mahoshojo.poc.capacitor ;;
+      error) exit 3 ;;
+    esac ;;
+  install*)
+    [ "$2" = "-R" ] || exit 4
+    case "$STATE:$3" in
+      main:*debug.apk|test:*androidTest.apk) echo INSTALL_FAILED_ALREADY_EXISTS >&2; exit 5 ;;
+      aborted:*) echo "No Success"; exit 0 ;;
+    esac
+    echo Success ;;
+  "shell am instrument "*)
+    echo "OK (1 test)" ;;
+  *) exit 6 ;;
+esac
+`, { mode: 0o700 });
+      const attempts = { booting: 0, existing: 0, error: 0, main: 1, test: 2, aborted: 1, clean: 2 };
+      for (const [state, installs] of Object.entries(attempts)) {
+        const trace = join(bin, state);
+        const result = spawnSync(process.execPath, ['apps/mobile/scripts/test-android.mjs', 'emulator-5574'], {
+          env: { ...process.env, PATH: bin, STATE: state, TRACE: trace }, encoding: 'utf8',
+        });
+        expect(result.status, state).toBe(state === 'clean' ? 0 : 1);
+        const calls = readFileSync(trace, 'utf8').trim().split('\n');
+        const commands = calls.filter(cmd => cmd.startsWith('install '));
+        expect(commands, state).toHaveLength(installs);
+        for (const cmd of commands) expect(cmd).toMatch(/^install -R /);
+        expect(calls.filter(cmd => cmd.startsWith('shell am instrument ')), state).toHaveLength(state === 'clean' ? 2 : 0);
+        if (state === 'main' || state === 'test') expect(result.stderr).toContain('INSTALL_FAILED_ALREADY_EXISTS');
+      }
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
     }
   });
 

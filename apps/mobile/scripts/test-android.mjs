@@ -10,12 +10,14 @@ if (process.argv.length !== 3 || !/^emulator-\d+$/.test(serial ?? '')) {
 const adb = (...args) => execFileSync('adb', ['-s', serial, ...args], { encoding: 'utf8', timeout: 270000 });
 const pkg = 'me.colanns.mahoshojo.poc.capacitor';
 if (adb('shell', 'getprop', 'ro.kernel.qemu').trim() !== '1') throw new Error('请使用专用 Android 模拟器');
-if (adb('shell', 'pm', 'list', 'packages', pkg).trim()) throw new Error('验证包已存在，请另选空白模拟器');
+if (adb('shell', 'getprop', 'sys.boot_completed').trim() !== '1') throw new Error('请等待模拟器完成启动');
+if (adb('shell', 'pm', 'list', 'packages', '-u', pkg).trim()) throw new Error('验证包或保留数据已存在，请另选空白模拟器');
 const dir = fileURLToPath(new URL('../artifacts/capacitor/debug/', import.meta.url));
 for (const suffix of ['', '-androidTest']) {
   const file = join(dir, 'maho-poc-capacitor-debug' + suffix + '.apk');
-  const result = adb('install', file);
-  if (!result.includes('Success')) throw new Error('无法安装验证包');
+  // 查包与安装之间的状态可能变化。让系统在安装每个 APK 时再次拒绝替换已有包。
+  const result = adb('install', '-R', file);
+  if (!/^Success\r?$/m.test(result)) throw new Error('无法安装验证包');
 }
 function instrument(...args) {
   const result = adb('shell', 'am', 'instrument', '-w', ...args, pkg + '.test/androidx.test.runner.AndroidJUnitRunner');
