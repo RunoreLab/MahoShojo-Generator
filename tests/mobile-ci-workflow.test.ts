@@ -24,7 +24,12 @@ describe('Android 验证渠道', () => {
     expect(job).not.toHaveProperty('strategy.matrix.host');
     expect(job.name).toBe('Android · Capacitor');
     expect(yaml).not.toMatch(/tauri|cargo|rust-toolchain|ndk;|HOST_RUNTIME/i);
-    expect(job.steps.some((step: { with?: Record<string, unknown> }) => step.with?.['gradle-version'] === '8.14.3')).toBe(true);
+    const gradle = job.steps.find((step: { uses?: string }) => step.uses === 'gradle/actions/setup-gradle@v6');
+    expect(gradle.with).toMatchObject({
+      'gradle-version': '8.14.3',
+      'cache-provider': 'basic',
+      'cache-read-only': "${{ github.event_name != 'push' }}",
+    });
     const steps = job.steps as { run?: string; uses?: string; with?: Record<string, unknown> }[];
     const build = steps.findIndex(step => step.run?.includes('android:build'));
     const test = steps.findIndex(step => step.run?.includes('android:test'));

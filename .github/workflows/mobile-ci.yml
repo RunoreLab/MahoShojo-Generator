@@ -51,7 +51,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 8.14.3
-          cache-disabled: true
+          # 避免每次冷启动都从 Maven Central 重新下载工具链。PR 和手动运行只读。
+          cache-provider: basic
+          cache-read-only: ${{ github.event_name != 'push' }}
       - name: 准备 Android 工具与专用 AVD
         shell: bash
         run: |
