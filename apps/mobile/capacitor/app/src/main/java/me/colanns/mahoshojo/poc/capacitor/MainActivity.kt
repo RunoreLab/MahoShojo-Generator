@@ -31,6 +31,12 @@ class MainActivity : BridgeActivity(), MobileOwner {
         screen.bind(host.webView)
     }
 
+    override fun onDestroy() {
+        screen.unbind()
+        (bridge?.webView as? PageWebView)?.retire()
+        super.onDestroy()
+    }
+
     private fun rendererGone(view: WebView, didCrash: Boolean): Boolean {
         // BridgeActivity 暂停时会向页面发送 pause 事件。先解除旧桥并结束插件生命周期，
         // 避免重建 Activity 时再次调用已经销毁的 WebView。

@@ -16,6 +16,7 @@ class BridgeBoundaryTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val bridge = activity.bridge
+                assertTrue("未使用具备生命周期保护的页面", bridge.webView is PageWebView)
                 assertNull(bridge.getPlugin("CapacitorHttp"))
                 assertNull(bridge.getPlugin("CapacitorCookies"))
                 assertNull(bridge.getPlugin("SystemBars"))
