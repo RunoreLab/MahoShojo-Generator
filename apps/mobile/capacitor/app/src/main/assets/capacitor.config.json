@@ -1,6 +1,6 @@
 {
   "appId": "me.colanns.mahoshojo.poc.capacitor",
-  "appName": "魔法少女生成器 · C",
+  "appName": "魔法少女生成器 · 开发版",
   "webDir": "dist",
   "loggingBehavior": "none",
   "plugins": {

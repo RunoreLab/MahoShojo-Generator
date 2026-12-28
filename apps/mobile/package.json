@@ -10,10 +10,9 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests scripts/fixture-direct.ts vite.config.ts vitest.config.ts",
     "test": "vitest run",
-    "tauri": "tauri",
-    "android:build": "node scripts/build-poc.mjs",
-    "android:test": "node scripts/test-poc.mjs",
-    "android:measure": "node scripts/measure-poc.mjs"
+    "android:build": "node scripts/build-android.mjs",
+    "android:test": "node scripts/test-android.mjs",
+    "android:measure": "node scripts/measure-android.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.7.2",
@@ -23,7 +22,6 @@
     "@mahoshojo/domain": "workspace:*",
     "@mahoshojo/local-library": "workspace:*",
     "@mahoshojo/ui-web": "workspace:*",
-    "@tauri-apps/api": "^2.13.0",
     "lucide-react": "1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
@@ -33,7 +31,6 @@
     "fflate": "^0.8.4",
     "@tailwindcss/vite": "^4.3.5",
     "tailwindcss": "^4.3.5",
-    "@tauri-apps/cli": "2.13.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",

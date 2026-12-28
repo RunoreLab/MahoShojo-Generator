@@ -2,10 +2,10 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 
 def webAssets = tasks.register('bundleWeb', Sync) {
-    from('../../dist-capacitor') { into 'public' }
+    from('../../dist') { into 'public' }
     into layout.buildDirectory.dir('web-assets')
     doFirst {
-        if (!file('../../dist-capacitor/index.html').isFile()) throw new GradleException('请先构建 Capacitor 页面资源')
+        if (!file('../../dist/index.html').isFile()) throw new GradleException('请先构建 Capacitor 页面资源')
     }
 }
 

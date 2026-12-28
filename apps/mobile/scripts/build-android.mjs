@@ -1,4 +1,4 @@
-// 仅生成验证包。两个候选使用独立 applicationId 和 Android 默认调试证书。
+// 仅生成验证包。优化包同样只使用 Android 默认调试证书。
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -7,9 +7,9 @@ import { createHash } from 'node:crypto';
 import { unzipSync } from 'fflate';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const [runtime, mode = 'debug'] = process.argv.slice(2);
-if (!['tauri', 'capacitor'].includes(runtime) || !['debug', 'optimized'].includes(mode)) {
-  throw new Error('用法：node scripts/build-poc.mjs tauri|capacitor [debug|optimized]');
+const mode = process.argv[2] ?? 'debug';
+if (process.argv.length > 3 || !['debug', 'optimized'].includes(mode)) {
+  throw new Error('用法：node scripts/build-android.mjs [debug|optimized]');
 }
 const debug = mode === 'debug';
 const tools = join(process.env.ANDROID_HOME ?? '', 'build-tools', '36.0.0');
@@ -25,30 +25,12 @@ function run(command, args, cwd = root, output = false) {
 }
 
 const gradleFlags = ['--max-workers=2', '-Pkotlin.compiler.execution.strategy=in-process'];
-let apk;
-let tests;
-// 每套宿主独占输出目录，另一边构建时不能清掉 Rust 正在嵌入的文件。
-run('pnpm', ['run', 'build', '--outDir', 'dist-' + runtime]);
-if (runtime === 'tauri') {
-  const project = join(root, 'src-tauri/gen/android');
-  const cli = join(root, 'node_modules/.bin/tauri');
-  if (!existsSync(join(project, 'gradlew'))) run(cli, ['android', 'init', '--ci', '--skip-targets-install']);
-  run(process.execPath, ['scripts/prepare-tauri.mjs']);
-  run(cli, ['android', 'build', '--ci', '--apk', ...(debug ? ['--debug'] : []), '-t', 'x86_64', 'aarch64']);
-  const variant = debug ? 'debug' : 'release';
-  apk = join(project, 'app/build/outputs/apk/universal', variant, 'app-universal-' + variant + '.apk');
-  if (debug) {
-    // CLI 已构建实际 APK 和两份 so。纯测试 APK 不应重入已经结束的 CLI 构建会话。
-    run('./gradlew', [':app:assembleUniversalDebugAndroidTest', '-x', ':app:rustBuildUniversalDebug', ...gradleFlags], project);
-    tests = join(project, 'app/build/outputs/apk/androidTest/universal/debug/app-universal-debug-androidTest.apk');
-  }
-} else {
-  const project = join(root, 'capacitor');
-  run('gradle', [...gradleFlags, ...(debug ? [':app:assembleDebug', ':app:assembleDebugAndroidTest'] : [':app:assembleRelease'])], project);
-  const variant = debug ? 'debug' : 'release';
-  apk = join(project, 'app/build/outputs/apk', variant, 'app-' + variant + '.apk');
-  if (debug) tests = join(project, 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk');
-}
+const project = join(root, 'capacitor');
+run('pnpm', ['run', 'build']);
+run('gradle', [...gradleFlags, ...(debug ? [':app:assembleDebug', ':app:assembleDebugAndroidTest'] : [':app:assembleRelease'])], project);
+const variant = debug ? 'debug' : 'release';
+const apk = join(project, 'app/build/outputs/apk', variant, 'app-' + variant + '.apk');
+const tests = debug && join(project, 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk');
 
 function verify(file, testOnly) {
   const signature = run(join(tools, 'apksigner'), ['verify', '--verbose', '--print-certs', file], root, true);
@@ -58,17 +40,12 @@ function verify(file, testOnly) {
   }
   run(join(tools, 'zipalign'), ['-c', '-P', '16', '4', file]);
   const meta = run(join(tools, 'aapt'), ['dump', 'badging', file], root, true);
-  const pkg = 'me.colanns.mahoshojo.poc.' + runtime + (testOnly ? '.test' : '');
+  const pkg = 'me.colanns.mahoshojo.poc.capacitor' + (testOnly ? '.test' : '');
   if (!meta.includes("package: name='" + pkg + "'")) throw new Error('验证包名称异常');
   if (!testOnly && meta.includes('application-debuggable') !== debug) throw new Error('调试标志与构建模式不一致');
   const data = readFileSync(file);
   const libraries = unzipSync(data, { filter: ({ name }) => name.startsWith('lib/') && name.endsWith('.so') });
-  if (!testOnly && runtime === 'tauri') {
-    for (const abi of ['arm64-v8a', 'x86_64']) {
-      if (!libraries['lib/' + abi + '/libmaho_mobile_lib.so']) throw new Error('缺少 ' + abi);
-    }
-  }
-  // 两个 64 位小端目标。核对每个 ELF PT_LOAD，不能仅凭 ZIP 容器对齐下结论。
+  // 如后续引入 64 位原生动态库，核对每个 ELF PT_LOAD，不能仅凭 ZIP 容器对齐下结论。
   for (const [name, bytes] of Object.entries(libraries)) {
     const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length);
     if (b.readUInt32BE(0) !== 0x7f454c46 || b[4] !== 2 || b[5] !== 1) throw new Error('无法校验 ' + name);
@@ -91,11 +68,11 @@ function verify(file, testOnly) {
 const main = verify(apk, false);
 const androidTest = tests && verify(tests, true);
 if (androidTest && main.certificate !== androidTest.certificate) throw new Error('测试 APK 证书不匹配');
-const output = resolve(root, 'artifacts', runtime, mode);
+const output = resolve(root, 'artifacts', 'capacitor', mode);
 mkdirSync(output, { recursive: true });
 const sums = [];
 for (const info of [main, androidTest].filter(Boolean)) {
-  const name = 'maho-poc-' + runtime + '-' + mode + (info === main ? '' : '-androidTest') + '.apk';
+  const name = 'maho-poc-capacitor-' + mode + (info === main ? '' : '-androidTest') + '.apk';
   copyFileSync(info.file, join(output, name));
   sums.push(info.digest + '  ' + name);
   console.log(name, info.size, 'bytes', info.digest);
