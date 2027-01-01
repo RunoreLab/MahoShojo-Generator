@@ -15,6 +15,9 @@ export const ARENA_CANONICAL_CAPABILITIES = Object.freeze({
   }),
 });
 
+/** 故事方向引导按 UTF-16 代码单元计数，与浏览器和 Zod 一致。 */
+export const MAX_GLOBAL_GUIDANCE_LENGTH = 800;
+
 export const ARENA_RUNTIME_RESOURCE_BUDGET_KEYS = [
   'hardBodyBytes',
   'cancelBodyBytes',

@@ -1,3 +1,4 @@
+import { ArenaStoryCreateRequestSchema } from '../src/arena-story';
 import { describe, expect, it } from 'vitest';
 import {
   STORY_PENDING_LIMITS, StoryPendingInputSchema, StoryPendingHeaderSchema,
@@ -17,6 +18,12 @@ const input = (userGuidance: string) => ({
 /** Real serialized carrier boundaries, separate from tiny declaration tests so
  * memory-heavy Native capacity runs can use their own reserved execution window. */
 describe('durable pending exact original JSON capacity', () => {
+  it('limits new requests without invalidating pending originals', () => {
+    const guidance = '引'.repeat(798) + '😀';
+    expect(ArenaStoryCreateRequestSchema.parse(input(guidance)).userGuidance).toBe(guidance);
+    expect(ArenaStoryCreateRequestSchema.safeParse(input(guidance + '尾')).success).toBe(false);
+    expect(StoryPendingInputSchema.parse(input(guidance + '尾')).userGuidance).toBe(guidance + '尾');
+  });
   it('retains a success telemetry original at the event budget, rejecting the next byte', () => {
     const telemetry = (aiModel: string) => ({ aiModel, usage: { promptTokens: null, completionTokensIncludesReasoning: false } });
     const model = 'x'.repeat(STORY_PENDING_LIMITS.telemetryBytes - bytes(telemetry('')));

@@ -1,3 +1,4 @@
+import { MAX_GLOBAL_GUIDANCE_LENGTH } from '@mahoshojo/contracts/arena-capabilities';
 import { projectStoryPromptCombatant, projectStoryPromptMaterial, sanitizeStoryPromptValue } from './story-prompt-data';
 
 export type BattleStorySessionAction = 'start' | 'continue' | 'branch' | 'rewrite';
@@ -128,7 +129,6 @@ export type BattleStoryGenerateNextValidationResult =
 
 const DEFAULT_MAX_RECENT_CHAPTERS = 2;
 const DEFAULT_MAX_FULL_CHAPTER_CHARS = 6_000;
-const DEFAULT_MAX_USER_GUIDANCE_CHARS = 800;
 const DEFAULT_ARENA_HISTORY_LIMIT = 3;
 const DEFAULT_BODY_EXCERPT_CHARS = 240;
 const DEFAULT_MAX_IMPACT_ITEMS = 8;
@@ -519,7 +519,7 @@ export const buildBattleStoryPromptContext = (
   }
   const normalizedUserGuidance = truncateText(
     normalizeText(input.userGuidance),
-    Math.max(120, Math.floor(input.maxUserGuidanceChars ?? DEFAULT_MAX_USER_GUIDANCE_CHARS)),
+    Math.max(120, Math.floor(input.maxUserGuidanceChars ?? MAX_GLOBAL_GUIDANCE_LENGTH)),
   ).text;
   if (normalizedUserGuidance && !delegated) {
     sections.push({ key: 'user-guidance', title: '本轮用户引导层', text: normalizedUserGuidance });

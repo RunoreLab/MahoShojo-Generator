@@ -68,7 +68,7 @@ describe('account-bound advisory Strict preflight contract', () => {
     }
   });
   it('uses UTF-16 limits and ECMAScript trim for identifiers', () => {
-    for (const [path, max] of [['body/language', 64], ['body/settings/userGuidance', 200], ['body/combatants/0/characterGuidance', 2000], ['body/combatants/0/sourceDataCardId', 256]] as const) {
+    for (const [path, max] of [['body/language', 64], ['body/settings/userGuidance', 800], ['body/combatants/0/characterGuidance', 2000], ['body/combatants/0/sourceDataCardId', 256]] as const) {
       expect(DesktopStrictPreflightRequestSchema.safeParse(patch(fixture.request, path, '😀'.repeat(max / 2))).success).toBe(true);
       expect(DesktopStrictPreflightRequestSchema.safeParse(patch(fixture.request, path, `${'😀'.repeat(max / 2)}x`)).success).toBe(false);
     }

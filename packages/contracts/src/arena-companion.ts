@@ -1,3 +1,4 @@
+import { GlobalGuidanceSchema } from './primitives';
 import { z } from './zod';
 import { ARENA_CANONICAL_RESOURCE_LIMITS } from './arena-capabilities';
 import { DesktopArenaHostedGenerationIdSchema, DesktopArenaHostedPublicBodySchema } from './desktop-arena-hosted';
@@ -54,7 +55,7 @@ export const ArenaCompanionMetadataSchema = z.object({
   outputContract: z.enum(['structured-report', 'web-document', 'web-package-target']),
   webPackageRef: WebPackageRefSchema.optional(), mode: mode.optional(),
   scenarioDisplayName: z.string().optional(), language: z.string().optional(), storyLength: z.string().optional(),
-  reporterInfo: reporter.optional(), userGuidance: z.string().max(200).optional(),
+  reporterInfo: reporter.optional(), userGuidance: GlobalGuidanceSchema.optional(),
   characterGuidances: z.array(guidance).max(32).optional(), adjudicationResults: adjudications.optional(),
   narrativeHistoryReadCount: count.optional(),
 }).strict().superRefine((value, context) => {
@@ -69,7 +70,7 @@ export const ArenaCompanionReportSchema = z.object({
   article: z.object({ body: z.string(), analysis: z.string() }).strict(),
   officialReport: z.object({ winner: z.string(), conclusion: z.string() }).strict(), mode,
   reportFormat: z.literal('web').optional(), webHtml: z.string().optional(), webPackage: WebPackageArtifactSchema.optional(),
-  userGuidance: z.string().max(200).optional(), characterGuidances: z.array(guidance).max(32).optional(),
+  userGuidance: GlobalGuidanceSchema.optional(), characterGuidances: z.array(guidance).max(32).optional(),
   aiModel: ArenaCompanionModelIdSchema.optional(), aiUsage: ArenaCompanionUsageSchema.optional(),
   aiReasoning: ArenaCompanionReasoningSchema.optional(), narrativeHistoryReadCount: count.optional(),
 }).strict().superRefine((value, context) => {

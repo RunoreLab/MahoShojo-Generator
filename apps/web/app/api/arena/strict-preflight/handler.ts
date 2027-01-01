@@ -54,12 +54,6 @@ const readNonNegativeInt = (value: unknown): number => {
   return Math.max(0, Math.floor(n));
 };
 
-const normalizeStrictStoryGuidance = (value: unknown): string => {
-  const trimmed = trimString(value);
-  if (!trimmed) return '';
-  return trimmed.slice(0, 200);
-};
-
 type ArenaEntity = { entityType: 'data_card' | 'preset'; entityId: string };
 
 const isRankableCombatant = (value: unknown): boolean => {
@@ -192,7 +186,7 @@ async function handler(req: NextRequest) {
     if (!Array.isArray(combatants) || (combatants.length !== 2 && !randomMatchPreflight)) reasons.push('combatant-count-not-2');
     if (trimString(language) !== 'zh-CN') reasons.push('language-not-zh-cn');
 
-    const actualStoryGuidance = normalizeStrictStoryGuidance(userGuidance);
+    const actualStoryGuidance = trimString(userGuidance);
     if (seasonStrictRules.storyGuidance) {
       if (!actualStoryGuidance) reasons.push('season-user-guidance-missing');
       else if (actualStoryGuidance !== seasonStrictRules.storyGuidance) reasons.push('season-user-guidance-mismatch');

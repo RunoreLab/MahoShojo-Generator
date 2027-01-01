@@ -21,10 +21,7 @@ export type SeasonStrictRules = {
 };
 
 export const normalizeStrictStoryGuidance = (value: unknown): string => {
-  if (typeof value !== 'string') return '';
-  const trimmed = value.trim();
-  if (!trimmed) return '';
-  return trimmed.slice(0, 200);
+  return typeof value === 'string' ? value.trim() : '';
 };
 const normalizeSeasonBattleMode = (value: unknown): SeasonBattleMode | null => {
   const raw = typeof value === 'string' ? value.trim() : '';
@@ -67,7 +64,7 @@ const normalizeSeasonQuestionnaireLorePresetIds = (value: unknown): string[] => 
 export const deriveSeasonStrictRules = (season: Pick<PublicSeasonMeta, 'specialRules'> | null | undefined): SeasonStrictRules => {
   const special = season?.specialRules && typeof season.specialRules === 'object' ? season.specialRules : null;
   const mode = normalizeSeasonBattleMode(special?.mode) ?? 'classic';
-  const storyGuidance = normalizeStrictStoryGuidance(special?.storyGuidance);
+  const storyGuidance = normalizeStrictStoryGuidance(special?.storyGuidance).slice(0, 200);
   const scenarioPresetFilename = normalizeSeasonScenarioPresetFilename(mode, special?.scenarioPresetFilename);
   const questionnaireLorePresetIds = normalizeSeasonQuestionnaireLorePresetIds(special?.questionnaireLorePresetIds);
   const questionnaireLoreAllowed =

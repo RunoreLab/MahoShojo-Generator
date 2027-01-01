@@ -1,3 +1,4 @@
+import { MAX_GLOBAL_GUIDANCE_LENGTH } from '@mahoshojo/contracts/arena-capabilities';
 import { z } from 'zod/v3';
 import {
   BATTLE_REPORT_CARD_WIDTH_MAX,
@@ -27,7 +28,7 @@ export const BattleSettingsSchema = z.object({
 
 export const StoryPreferencesSchema = z.object({
   selectedLanguage: z.string().min(1, '请选择语言'),
-  userGuidance: z.string().max(200, '提示语不应超过 200 字').optional(),
+  userGuidance: z.string().max(MAX_GLOBAL_GUIDANCE_LENGTH, `故事方向引导不应超过 ${MAX_GLOBAL_GUIDANCE_LENGTH} 字`).optional(),
 });
 
 export type BattleSettingsFormValues = z.infer<typeof BattleSettingsSchema>;

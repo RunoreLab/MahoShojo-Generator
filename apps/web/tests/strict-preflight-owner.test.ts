@@ -67,6 +67,17 @@ describe('strict preflight requires an owned participant', () => {
   const card = (id: string, isPreset = false) => ({ isPreset, filename: isPreset ? id : null,
     sourceDataCardId: isPreset ? null : id, characterGuidance: null });
 
+  it('compares the complete guidance even when the first 200 units match the season', async () => {
+    const storyGuidance = '赛'.repeat(200);
+    mocks.season.mockResolvedValue({ specialRules: { storyGuidance } });
+    for (const guarded of [false, true]) {
+      const body = { ...fixture.request.body, combatants: [card('card-a')],
+        settings: { ...fixture.request.body.settings, userGuidance: storyGuidance + '尾'.repeat(600) } };
+      const result = await request(guarded ? { ...body, expectedUserId: 42 } : body);
+      expect(await result.json()).toMatchObject({ willCount: false, reasons: ['season-user-guidance-mismatch'] });
+    }
+  });
+
   it('allows one owned public card for random matching without reading pair state', async () => {
     for (const guarded of [false, true]) {
       const result = await ownedRule([card('a')], [42], guarded);

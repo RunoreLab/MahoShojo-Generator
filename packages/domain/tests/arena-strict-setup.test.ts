@@ -53,7 +53,9 @@ describe('shared Strict basic setup, not server eligibility', () => {
     expect(rules.storyGuidance).toBe('😀'.repeat(100));
     expect(rules.questionnaireLorePresetIds).toHaveLength(10);
     expect(rules.questionnaireLoreAllowed).toBe(true);
-    expect(normalizeStrictStoryGuidance(` ${'😀'.repeat(120)} `)).toBe(rules.storyGuidance);
+    expect(normalizeStrictStoryGuidance(` ${'😀'.repeat(120)} `)).toBe('😀'.repeat(120));
+    expect(buildStrictSetupMissingReasons({ ...ready(), requiredStoryGuidance: rules.storyGuidance,
+      userGuidance: rules.storyGuidance + '追加' })).toContain('需使用赛季指定的「故事引导」');
     expect(deriveSeasonStrictRules({ specialRules: { mode: 'scenario', scenarioPresetFilename: 'unknown-future.json' } }).scenarioPresetFilename).toBeNull();
   });
 });

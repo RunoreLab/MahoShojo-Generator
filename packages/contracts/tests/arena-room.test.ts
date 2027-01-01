@@ -20,6 +20,15 @@ describe('Arena Room v1 wire contract', () => {
     expect(ArenaRoomSnapshotSchema.parse(parsed)).toEqual(parsed);
   });
 
+  it('preserves multiline guidance up to 800 UTF-16 units in room snapshots', async () => {
+    const snapshot = JSON.parse(await readFile(fixturePath, 'utf8'));
+    const guidance = '引'.repeat(797) + '\n😀';
+    snapshot.sharedConfig.userGuidance = guidance;
+    expect(parseArenaRoomSnapshot(snapshot).sharedConfig.userGuidance).toBe(guidance);
+    snapshot.sharedConfig.userGuidance += '尾';
+    expect(ArenaRoomSnapshotSchema.safeParse(snapshot).success).toBe(false);
+  });
+
   it('requires an opaque versionToken on every online data-card reference', () => {
     expect(() => DataCardRefSchema.parse({ id: 'c1', kind: 'character' })).toThrow(z.ZodError);
   });

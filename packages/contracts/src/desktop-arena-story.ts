@@ -155,7 +155,11 @@ export const STORY_PENDING_LIMITS = Object.freeze({
  * safeExtend preserves the linear-context checks on the refined Zod object. The
  * provider carrier is forbidden even when explicitly present as undefined. Card
  * JSON is never recursively filtered by field name, normalized or truncated. */
-const pendingInput = ArenaStoryCreateRequestSchema.safeExtend({ customProvider: z.never().optional() })
+const pendingInput = ArenaStoryCreateRequestSchema.safeExtend({
+  // 旧版待恢复记录可超过新建请求的引导上限，读取仍遵守原始 JSON 总预算。
+  userGuidance: z.string().optional(),
+  customProvider: z.never().optional(),
+})
   .refine((value) => !Object.prototype.hasOwnProperty.call(value, 'customProvider'), 'Provider credentials are not pending input');
 const pendingJson = z.unknown().refine((value) => JsonValueSchema.safeParse(value).success, 'Pending originals must be plain JSON');
 export const StoryPendingInputSchema = pendingJson.pipe(pendingInput)

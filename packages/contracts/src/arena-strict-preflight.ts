@@ -1,3 +1,4 @@
+import { GlobalGuidanceSchema } from './primitives';
 import { z } from './zod';
 
 /** A bounded advisory read, not a ticket or authority for generation/settlement. */
@@ -16,7 +17,7 @@ export const StrictPreflightInputSchema = z.object({
   auxScenarioCount: count, materialCount: count,
   questionnaireLoreEnabled: z.boolean(), questionnaireLoreIds: z.array(identifier).max(20),
   settings: z.object({
-    userGuidance: z.string().max(200), readArenaHistory: z.boolean(),
+    userGuidance: GlobalGuidanceSchema, readArenaHistory: z.boolean(),
     readCurrentState: z.boolean(), readNarrativeHistory: z.boolean(),
   }).strict(),
   combatants: z.array(z.object({

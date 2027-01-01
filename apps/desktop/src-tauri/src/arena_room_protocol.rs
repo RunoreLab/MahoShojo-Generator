@@ -24,6 +24,8 @@ pub(crate) const MAX_START_RECOVERY_RESPONSE_BYTES: usize = 8 * 1024;
 pub(crate) const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_WEBSOCKET_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_TICKET_BYTES: usize = 4096;
+// Mirrors MAX_GLOBAL_GUIDANCE_LENGTH in packages/contracts/src/limits.ts.
+pub(crate) const MAX_GLOBAL_GUIDANCE_LENGTH: usize = 800;
 pub(crate) const MAX_JSON_DEPTH: usize = 64;
 pub(crate) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
@@ -748,7 +750,7 @@ fn shared_config(v: &mut Value) -> Check {
         config_entry(x, "scenario")
     })?;
     array(&mut v["materials"], 0, 256, |x| config_entry(x, "material"))?;
-    string(&mut v["userGuidance"], 0, 200, false)?;
+    string(&mut v["userGuidance"], 0, MAX_GLOBAL_GUIDANCE_LENGTH, false)?;
     story_length(&v["storyLength"])?;
     custom_length(&v["customStoryLength"])?;
     string(&mut v["selectedLanguage"], 1, 64, true)?;
@@ -1011,7 +1013,7 @@ fn proposal_change(v: &mut Value) -> Check {
                 "setReportFormat" => one_of(x, &["markdown", "web"]),
                 "setBattleMode" => battle_mode(x),
                 "setSelectedLanguage" => string(x, 1, 64, true),
-                "setUserGuidance" => string(x, 0, 200, false),
+                "setUserGuidance" => string(x, 0, MAX_GLOBAL_GUIDANCE_LENGTH, false),
                 "setHistorySettings" => history_settings(x),
                 _ => nullable(x, web_package_ref),
             };
@@ -2595,6 +2597,29 @@ mod tests {
         let mut bad = ended;
         bad["request"]["cancelServer"] = json!(true);
         assert!(parse_request(&bad).is_err());
+    }
+    #[test]
+    fn guidance_limits_match_across_config_and_proposal_snapshots() {
+        let mut session = fixture()["operations"]["session"]["success"].clone();
+        let snapshot = &mut session["result"]["snapshot"];
+        snapshot["sharedConfig"]["userGuidance"] = json!("😀".repeat(400));
+        snapshot["proposals"] = json!([proposal_with(json!({
+            "changeId": "guidance",
+            "type": "setUserGuidance",
+            "value": "文".repeat(800),
+            "expectedBase": {"kind": "value", "value": "😀".repeat(400)}
+        }))]);
+        assert_eq!(response(Operation::Session, &session).unwrap(), session);
+        for path in [
+            "/sharedConfig/userGuidance",
+            "/proposals/0/changes/0/value",
+            "/proposals/0/changes/0/expectedBase/value",
+        ] {
+            let mut bad = session.clone();
+            *bad["result"]["snapshot"].pointer_mut(path).unwrap() =
+                json!(format!("{}x", "😀".repeat(400)));
+            assert!(response(Operation::Session, &bad).is_err(), "{path}");
+        }
     }
     #[test]
     fn config_protocol_is_closed_bounded_and_matches_producer_wire() {

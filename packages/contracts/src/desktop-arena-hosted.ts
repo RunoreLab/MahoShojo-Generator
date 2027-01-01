@@ -1,3 +1,4 @@
+import { GlobalGuidanceSchema } from './primitives';
 import { z } from './zod';
 import { GenerationRankingResponseSchema, parseGenerationRankingResponse } from './arena-generation-ranking';
 import { JsonValueSchema, type JsonValue } from './json-value';
@@ -64,7 +65,7 @@ const DesktopArenaHostedWritableBodySchema = z.object({
   combatants: z.array(JsonObjectSchema).min(1).max(32),
   mode: z.enum(['classic', 'kizuna', 'daily', 'scenario']),
   webPackageRef: WebPackageRefSchema.optional(), webPackagePromptProjection: WebPackagePromptProjectionSchema.optional(),
-  arenaFreeRankingEnabled: z.literal(false).optional(), userGuidance: z.string().optional(),
+  arenaFreeRankingEnabled: z.literal(false).optional(), userGuidance: GlobalGuidanceSchema.optional(),
   strictRandomMatch: z.literal(true).optional(),
   scenario: JsonObjectSchema.optional(), auxScenarios: z.array(json).optional(), materials: z.array(json).optional(),
   scenarioTitle: z.string().nullable().optional(), scenarioFileName: z.string().nullable().optional(),

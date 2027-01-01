@@ -1,7 +1,8 @@
 //! Closed current-generation DTO validation over borrowed JSON. The complete wire
 //! buffer stays with the caller; only the small authority mirror is materialized.
 use crate::arena_room_protocol::{
-    validate_generation_mirror, RoomError, MAX_JSON_DEPTH, MAX_SAFE_INTEGER, PROTOCOL_VERSION,
+    validate_generation_mirror, RoomError, MAX_GLOBAL_GUIDANCE_LENGTH, MAX_JSON_DEPTH,
+    MAX_SAFE_INTEGER, PROTOCOL_VERSION,
 };
 use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use serde::Deserializer as _;
@@ -412,7 +413,9 @@ fn generation_result(raw: &RawValue) -> Check {
         text(field(&f, "publication")?, 0, 300, false)
     })?;
     optional(&f, "scenarioDisplayName", |raw| text(raw, 1, 200, true))?;
-    optional(&f, "sharedGuidance", |raw| text(raw, 0, 200, false))?;
+    optional(&f, "sharedGuidance", |raw| {
+        text(raw, 0, MAX_GLOBAL_GUIDANCE_LENGTH, false)
+    })?;
     optional(&f, "characterGuidances", |raw| {
         array(raw, 32, |raw| {
             let f = fields(raw, &["combatantKey", "displayName", "guidance"], &[])?;
@@ -1146,7 +1149,7 @@ mod tests {
             ("/result/result/reporterInfo/name", 300),
             ("/result/result/reporterInfo/publication", 300),
             ("/result/result/scenarioDisplayName", 200),
-            ("/result/result/sharedGuidance", 200),
+            ("/result/result/sharedGuidance", 800),
             ("/result/result/characterGuidances/0/displayName", 200),
             ("/result/result/characterGuidances/0/guidance", 100),
             ("/result/result/language", 64),

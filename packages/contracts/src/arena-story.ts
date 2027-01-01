@@ -1,3 +1,4 @@
+import { GlobalGuidanceSchema } from './primitives';
 import { z } from './zod';
 import { ARENA_CANONICAL_CAPABILITIES, ARENA_CANONICAL_RESOURCE_LIMITS } from './arena-capabilities';
 
@@ -54,7 +55,7 @@ export const ArenaStoryCreateRequestSchema = z.object({
       writeNarrativeHistory: z.boolean(),
     }).strict(),
   }).strict(),
-  userGuidance: z.string().optional(),
+  userGuidance: GlobalGuidanceSchema.optional(),
   // Validated by the existing strict preset-only custom-provider authority before dispatch.
   customProvider: z.unknown().optional(),
 }).strict().superRefine((value, context) => {

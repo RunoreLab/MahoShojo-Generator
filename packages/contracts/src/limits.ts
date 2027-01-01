@@ -15,7 +15,7 @@ export const MAX_STORY_FRAME_BYTES = 64 * 1024;
 export const MAX_GENERATION_BRIDGE_BATCH_BYTES = 64 * 1024;
 export const MAX_PROPOSAL_BYTES = 64 * 1024;
 export const MAX_CHARACTER_GUIDANCE_LENGTH = 100;
-export const MAX_GLOBAL_GUIDANCE_LENGTH = 200;
+export { MAX_GLOBAL_GUIDANCE_LENGTH } from './arena-capabilities';
 /** @deprecated Use the cumulative MAX_ARENA_REFERENCE_ITEMS budget. */
 export const MAX_AUX_SCENARIOS = MAX_ARENA_REFERENCE_ITEMS;
 /** @deprecated Use the cumulative MAX_ARENA_REFERENCE_ITEMS budget. */

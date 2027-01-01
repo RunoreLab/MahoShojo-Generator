@@ -11,6 +11,16 @@ describe('complete report-only Arena companion contract', () => {
     for (const value of [...fixture.successEnvelopes, ...fixture.errorEnvelopes]) expect(parseArenaCompanionEnvelope(JSON.stringify(value))).toEqual(value);
     expect(Object.keys(fixture.successEnvelopes[2]!.metadata)).toHaveLength(12);
   });
+  it('preserves the full story guidance in both metadata and report', () => {
+    const value = fixture.successEnvelopes[0]!;
+    const envelope = (userGuidance: string) => ({
+      ...value, metadata: { ...value.metadata, userGuidance },
+      body: { ...value.body, report: { ...value.body.report, userGuidance } },
+    });
+    const guidance = '引'.repeat(797) + '\n😀';
+    expect(ArenaCompanionEnvelopeSchema.parse(envelope(guidance))).toEqual(envelope(guidance));
+    expect(ArenaCompanionEnvelopeSchema.safeParse(envelope(guidance + '尾')).success).toBe(false);
+  });
   it('rejects unsupported extensions instead of silently stripping', () => {
     const value = fixture.successEnvelopes[0]!;
     for (const candidate of [

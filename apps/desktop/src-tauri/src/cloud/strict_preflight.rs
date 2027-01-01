@@ -1,5 +1,6 @@
 //! Advisory Strict read: fixed Next route, closed DTOs and account-generation fencing.
 use super::*;
+use crate::arena_room_protocol::MAX_GLOBAL_GUIDANCE_LENGTH;
 use futures_util::StreamExt;
 
 const PATH: &str = "/api/arena/strict-preflight";
@@ -172,7 +173,7 @@ impl StrictPreflightRequest {
             || body.adjudication_event_count.0 > 256
             || body.questionnaire_lore_ids.len() > 20
             || body.combatants.len() > 32
-            || !bounded(&body.settings.0.user_guidance, 200)
+            || !bounded(&body.settings.0.user_guidance, MAX_GLOBAL_GUIDANCE_LENGTH)
             || body.combatants.iter().any(|c| {
                 c.0.character_guidance
                     .as_ref()
@@ -655,7 +656,7 @@ mod tests {
         }
         for (pointer, max) in [
             ("/body/language", 64),
-            ("/body/settings/userGuidance", 200),
+            ("/body/settings/userGuidance", 800),
             ("/body/combatants/0/characterGuidance", 2000),
             ("/body/combatants/0/sourceDataCardId", 256),
         ] {
