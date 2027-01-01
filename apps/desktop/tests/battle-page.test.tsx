@@ -363,7 +363,7 @@ describe('Desktop /battle journey against loopback fixture', () => {
     await openRecoveryTools(); expect(button('检查恢复条件').disabled).toBe(false);
     expect(localStorage.getItem(ARENA_HOSTED_RECOVERY_KEYS[product])).toBe(pointerRaw);
     expect(button('恢复草稿')).toBeUndefined(); expect(button('生成战报').disabled).toBe(false);
-    expect(document.querySelector<HTMLInputElement>('#arena-story-guidance')?.disabled).toBe(false);
+    expect(document.querySelector<HTMLTextAreaElement>('#arena-story-guidance')?.disabled).toBe(false);
     expect(calls()).toHaveLength(0); expect(docs.size).toBe(0);
     expect(mocks.invoke.mock.calls.some(([command]) => ['arena_hosted_stream', 'arena_hosted_control'].includes(command))).toBe(false);
     expect(localStorage.getItem(key)).toBe(raw);
@@ -561,11 +561,11 @@ describe('Desktop /battle journey against loopback fixture', () => {
     localStorage.setItem(DESKTOP_AI_CONFIG_STORAGE_KEY, JSON.stringify({ version: 2, selection: { executionPreference: 'server', clientConnectionId: 'loopback' }, hiddenPresetIds: [] }));
     saveDraft(draft('daily', 'non-stream')); await mount();
     expect(container.textContent).toContain('官方服务器生成'); expect(button('生成战报').disabled).toBe(false);
-    expect(document.querySelector<HTMLInputElement>('#arena-story-guidance')?.disabled).toBe(false); expect(calls()).toHaveLength(0);
+    expect(document.querySelector<HTMLTextAreaElement>('#arena-story-guidance')?.disabled).toBe(false); expect(calls()).toHaveLength(0);
   });
   it('missing configuration leaves shared inputs editable and connection edits join the single close guard', async () => {
     mocks.profile.mockResolvedValue(null); await mount();
-    expect(button('生成战报').disabled).toBe(true); expect(document.querySelector<HTMLInputElement>('#arena-story-guidance')?.disabled).toBe(false);
+    expect(button('生成战报').disabled).toBe(true); expect(document.querySelector<HTMLTextAreaElement>('#arena-story-guidance')?.disabled).toBe(false);
     const trigger = document.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!; expect(trigger).toBeTruthy();
     await act(async () => trigger.click()); await settle();
     await act(async () => [...document.querySelectorAll('button')].find((item) => item.textContent?.includes('新建自定义连接'))!.click()); await settle();
@@ -958,9 +958,11 @@ describe('Desktop two-route continuous story through actual default binder', () 
     expect(container.querySelector('[aria-label="连续战报会话"]')?.textContent).toContain('共 1 章');
     expect(JSON.parse(received[0]!.arenaInputJson!).internalGuidance).toContain('首章');
     expect(JSON.parse(localStorage.getItem(product === 'arena' ? ADVANCED_ARENA_DRAFT_KEY : ARENA_DRAFT_KEY)!).draft.combatants).toEqual(value.combatants);
-    await change('textarea[aria-label="下一章故事引导"]', '沿本故事继续');
+    const nextGuidance = '沿本故事继续\n' + '续'.repeat(793);
+    expect(container.querySelector<HTMLTextAreaElement>('#next-chapter-guidance')?.maxLength).toBe(800);
+    await change('textarea[aria-label="下一章故事引导"]', nextGuidance);
     await click('继续续写'); await vi.waitFor(() => expect(storyPort.heads()[0]?.chapterCount).toBe(2)); await settle();
-    expect(received).toHaveLength(2); expect(JSON.parse(received[1]!.arenaInputJson!).userGuidance).toBe('沿本故事继续');
+    expect(received).toHaveLength(2); expect(JSON.parse(received[1]!.arenaInputJson!).userGuidance).toBe(nextGuidance);
     expect(mocks.invoke.mock.calls.filter(([command]) => command === 'append_arena_story_part').every(([,body]) => body instanceof Uint8Array)).toBe(true);
     await click('导出完整 Markdown'); await vi.waitFor(() => expect(container.textContent).toContain('完整故事已导出'));
     expect(storyIpc.exported).toContain('章节数：2 章'); expect(storyIpc.exported.match(/^# 车站重逢$/gm)).toHaveLength(3);

@@ -25,6 +25,7 @@ it('renders every registered section, the real result card, and a working modal 
   for (const section of SHOWROOM_SECTIONS) {
     expect(container.querySelector(`#showroom-${section.id}`), `缺 ${section.id} 分区`).not.toBeNull();
   }
+  expect(container.querySelector<HTMLTextAreaElement>('#showroom-forms textarea[name="arena_story_guidance"]')?.maxLength).toBe(800);
   expect(container.querySelectorAll('#showroom-forms [name="arena-history-retention-strategy"]')).toHaveLength(3);
   // 结果卡分区渲染的是真实 MagicalGirlCard（.result-card 来自 product-shell.css）。
   expect(container.querySelector('#showroom-result-surfaces .result-card')).not.toBeNull();

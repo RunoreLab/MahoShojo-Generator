@@ -1,3 +1,4 @@
+import { StoryGuidanceField } from '@mahoshojo/ui-web/arena';
 import { useRef, useState, useSyncExternalStore } from 'react';
 import {
   BattleStoryChapterPlanControl, BattleStoryActions, BattleStoryBranchChainButton, BattleStoryBranchChainModal, BattleStoryBranchAction, BattleStoryDeleteSessionControls, BattleStoryChapterDirectory, BattleStoryChapterReader, BattleStorySessionDirectory, BattleStoryContentPreview, BattleStoryPendingOutcome, formatBattleStoryDisplayTitle,
@@ -199,9 +200,11 @@ export function DesktopArenaStoryControls(props: {
       scenarioPlan={draft.battleMode === 'scenario' ? readScenarioBattleStoryConfig(draft.scenario.content) : null}
       locked={fixed} disabled={busy} error={planError ? '自定义章节计划须为 1–20 的整数。' : null}
       onModeChange={setPlanMode} onInputChange={setPlanInput} />
-    <label className="block text-sm">下一章故事引导（独立于单次草稿；首章使用当前页引导）
-      <textarea aria-label="下一章故事引导" className="mt-1 block w-full rounded-lg border p-2" value={guidance} disabled={busy} onChange={(event) => setGuidance(event.target.value)} />
-    </label>
+    <div className="input-group">
+      <label className="input-label" htmlFor="next-chapter-guidance">下一章故事引导（独立于单次草稿；首章使用当前页引导）</label>
+      <StoryGuidanceField id="next-chapter-guidance" name="next_chapter_guidance" ariaLabel="下一章故事引导"
+        userGuidance={guidance} onUserGuidanceChange={setGuidance} isGenerating={busy} />
+    </div>
     <BattleStoryActions>
       <button className={secondary} type="button" disabled={!canGenerate || !!planError} title={props.unavailableReason ?? undefined} onClick={() => props.onStart(plan ?? undefined)}>新建连续战报</button>
       <button className={secondary} type="button" disabled={!canGenerate || !state.active || reached || otherStoryCandidate || owner.hasUnconfirmedDeletion()} title={props.unavailableReason ?? undefined} onClick={() => props.onContinue(guidance)}>继续续写</button>

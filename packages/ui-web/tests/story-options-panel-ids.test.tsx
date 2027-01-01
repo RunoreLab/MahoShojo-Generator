@@ -72,9 +72,9 @@ function button(text: string) {
   return found!;
 }
 
-async function input(field: HTMLInputElement, value: string) {
+async function input(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
@@ -92,7 +92,7 @@ describe('StoryOptionsPanel instance IDs', () => {
       </>,
     );
 
-    const originalIds = ['arena-story-guidance', 'custom-story-length', 'language-select'];
+    const originalIds = ['arena-story-guidance', 'arena-story-guidance-count', 'custom-story-length', 'language-select'];
     for (const [panelName, prefix] of [['web', ''], ['desktop', 'desktop-host-story-']]) {
       const panel = container.querySelector(`[data-panel="${panelName}"]`)!;
       const ids = [...panel.querySelectorAll('[id]')].map((control) => control.id);
@@ -107,14 +107,14 @@ describe('StoryOptionsPanel instance IDs', () => {
 
     const ids = [...container.querySelectorAll('[id]')].map((control) => control.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids).toHaveLength(6);
+    expect(ids).toHaveLength(8);
   });
 
   it.each([undefined, '', 'desktop-host-story'])('preserves all four controlled callbacks with prefix %s', async (idPrefix) => {
     const changed = vi.fn();
     await render(<ControlledPanel idPrefix={idPrefix} onChange={changed} />);
 
-    await input(container.querySelector<HTMLInputElement>('input[name="arena_story_guidance"]')!, '雨中相遇');
+    await input(container.querySelector<HTMLTextAreaElement>('textarea[name="arena_story_guidance"]')!, '雨中相遇');
     await input(container.querySelector<HTMLInputElement>('input[name="custom_story_length"]')!, '1a2.50字');
     await act(async () => {
       const language = container.querySelector('select')!;
@@ -158,11 +158,38 @@ describe('StoryOptionsPanel instance IDs', () => {
     expect(draft()).toEqual({ userGuidance: '', storyLength: 'short', customStoryLength: '', selectedLanguage: '' });
   });
 
+  it('counts multiline input and refuses an oversized paste without losing the draft or selection', async () => {
+    await render(<ControlledPanel />);
+    const field = container.querySelector('textarea')!;
+    expect(field.maxLength).toBe(800);
+    const text = '前情\n' + '雨'.repeat(796);
+    await input(field, text);
+    expect(draft().userGuidance).toBe(text);
+    const count = document.getElementById(field.getAttribute('aria-describedby')!)!;
+    expect(count.textContent).toContain('799 / 800 字（接近上限）');
+    const paste = async (value: string) => {
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: { getData: () => value } });
+      await act(async () => { field.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    field.setSelectionRange(0, 2);
+    expect(await paste('序幕\r\n雨')).toBe(true);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('超出上限 1 字');
+    expect(draft().userGuidance).toBe(text);
+    expect(await paste('序幕\r\n')).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await input(field, text + '夜');
+    expect(count.textContent).toContain('800 / 800 字（已达上限）');
+    await act(async () => button('清空').click());
+    expect(count.textContent).toBe('0 / 800 字');
+  });
+
   it('disables every editable control and prevents button mutations while generating', async () => {
     const changed = vi.fn();
     await render(<ControlledPanel idPrefix="desktop-host-story" isGenerating onChange={changed} />);
 
-    const fields = [...container.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input[id], select')];
+    const fields = [...container.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input[id], textarea, select')];
     expect(fields).toHaveLength(3);
     for (const field of fields) {
       expect(field.disabled).toBe(true);
@@ -176,7 +203,7 @@ describe('StoryOptionsPanel instance IDs', () => {
 
     expect(changed).not.toHaveBeenCalled();
     expect(draft()).toEqual(initialDraft);
-    expect(container.querySelector<HTMLInputElement>('input[name="arena_story_guidance"]')!.value).toBe(initialDraft.userGuidance);
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[name="arena_story_guidance"]')!.value).toBe(initialDraft.userGuidance);
     expect(container.querySelector<HTMLInputElement>('input[name="custom_story_length"]')!.value).toBe(initialDraft.customStoryLength);
     expect(container.querySelector('select')!.value).toBe(initialDraft.selectedLanguage);
   });

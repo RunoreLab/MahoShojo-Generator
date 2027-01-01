@@ -174,7 +174,7 @@ export const StreamingBattleReportCard: React.FC<StreamingBattleReportCardProps>
 
         const hasGuidanceSection = /(^|\n)##\s*故事引导\s*(\n|$)/.test(result);
         if (!hasGuidanceSection && userGuidance?.trim()) {
-            result = `${result.trim()}\n\n---\n\n## 故事引导\n> ${userGuidance.trim()}\n`;
+            result = `${result.trim()}\n\n---\n\n## 故事引导\n> ${userGuidance.trim().replace(/\r\n?|\n/g, '\n> ')}\n`;
         }
 
         const normalizedCharacterGuidances =
@@ -633,7 +633,7 @@ export const StreamingBattleReportCard: React.FC<StreamingBattleReportCardProps>
                     {userGuidance?.trim() && (
                         <div className="mt-6 border-l-4 border-purple-400 bg-black/20 p-3 rounded">
                             <div className="text-sm font-semibold mb-1">📖 故事引导</div>
-                            <p className="app-reading app-reading-width text-sm opacity-90 italic">“{userGuidance.trim()}”</p>
+                            <p className="app-reading app-reading-width whitespace-pre-wrap break-words text-sm opacity-90 italic">“{userGuidance.trim()}”</p>
                         </div>
                     )}
 

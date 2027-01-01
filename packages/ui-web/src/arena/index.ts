@@ -11,7 +11,7 @@ export { ArenaScenarioSection, type ArenaScenarioSectionProps } from './features
 export type { ArenaScenarioAuxView, ArenaScenarioSectionCapabilities, ArenaScenarioSectionModel } from './features/scenario/scenario-contract';
 export { ArenaAuxScenarioList, type ArenaAuxScenarioItemView } from './presentation/ArenaScenarioList';
 export { BattleModeSelector, type BattleModeKey } from './BattleModeSelector';
-export { StoryOptionsPanel, type StoryLengthOption, type LanguageOption } from './StoryOptionsPanel';
+export { StoryGuidanceField, StoryOptionsPanel, type StoryLengthOption, type LanguageOption } from './StoryOptionsPanel';
 export { BattleModeControl } from './presentation/BattleModeControl';
 export { StoryOptionsControl, type StoryOptionsControlProps } from './presentation/StoryOptionsControl';
 export { PresetGridPicker, type PresetGridPickerProps } from './PresetGridPicker';

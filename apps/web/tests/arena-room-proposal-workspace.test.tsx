@@ -229,7 +229,7 @@ describe('Arena room Proposal workspace', () => {
     await act(async () => button('模拟选择素材').click());
     await act(async () => button('关闭数据卡').click());
 
-    const storyGuidance = container.querySelector<HTMLInputElement>('#arena-story-guidance');
+    const storyGuidance = container.querySelector<HTMLTextAreaElement>('#arena-story-guidance');
     const language = container.querySelector<HTMLSelectElement>('#language-select');
     if (!storyGuidance || !language) throw new Error('shared story controls not found');
     await act(async () => setValue(storyGuidance, '雨夜守城'));
@@ -550,7 +550,7 @@ describe('Arena room Proposal workspace', () => {
     expect(document.body.textContent).not.toContain('确认丢弃并同步');
 
     // 脏草稿：先确认再丢弃同步
-    const storyGuidance = container.querySelector<HTMLInputElement>('#arena-story-guidance');
+    const storyGuidance = container.querySelector<HTMLTextAreaElement>('#arena-story-guidance');
     if (!storyGuidance) throw new Error('story guidance input not found');
     await act(async () => setValue(storyGuidance, '同步前草稿'));
     expect(button('预览提案').disabled).toBe(false);

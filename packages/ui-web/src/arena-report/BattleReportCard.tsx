@@ -174,7 +174,7 @@ ${report.userGuidance ? `
 ---
 
 ## 故事引导
-> ${report.userGuidance}` : ''}
+> ${report.userGuidance.replace(/\r\n?|\n/g, '\n> ')}` : ''}
 ${Array.isArray(report.characterGuidances) && report.characterGuidances.length > 0 ? `
 ---
 
@@ -524,7 +524,7 @@ ${adjudicationMarkdown}
           <div className="result-item" style={{ borderLeft: '4px solid #a78bfa', background: 'rgba(0,0,0,0.2)' }}>
             <div className="result-label">📖 故事引导</div>
             <div className="result-value app-reading app-reading-width">
-              <p className="text-sm opacity-90 italic">“{report.userGuidance}”</p>
+              <p className="whitespace-pre-wrap break-words text-sm opacity-90 italic">“{report.userGuidance}”</p>
             </div>
           </div>
         )}

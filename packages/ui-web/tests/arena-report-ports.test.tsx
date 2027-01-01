@@ -25,6 +25,21 @@ describe('shared report capabilities', () => {
 });
 
 describe('完整报告导出展示契约', () => {
+  it.each(['streaming', 'structured'])('%s 的多行故事引导保留段落，导出时所有行均在引用内', async (kind) => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div'), root = createRoot(container);
+    const userGuidance = '雨夜相遇\n\n## 不要提前揭晓结局';
+    const ports = { downloadMarkdown: vi.fn() };
+    try {
+      await act(async () => root.render(kind === 'streaming'
+        ? <StreamingBattleReportCard content="# 标题" userGuidance={userGuidance} ports={ports} />
+        : <BattleReportCard report={{ ...report, userGuidance }} ports={ports} />));
+      expect([...container.querySelectorAll('p.whitespace-pre-wrap')].map(p => p.textContent).join('')).toContain(userGuidance);
+      const download = [...container.querySelectorAll('button')].find(b => b.textContent?.includes('下载'))!;
+      await act(async () => download.click());
+      expect(ports.downloadMarkdown).toHaveBeenCalledWith(expect.stringContaining('> 雨夜相遇\n> \n> ## 不要提前揭晓结局'), expect.any(String));
+    } finally { await act(async () => root.unmount()); }
+  });
   it('安全内嵌内容沿用共享品牌和真实元数据，仅显式拥有页头的 Web 文档避免重复', async () => {
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement('div'), root = createRoot(container);

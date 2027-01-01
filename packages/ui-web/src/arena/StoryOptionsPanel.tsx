@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { MAX_GLOBAL_GUIDANCE_LENGTH } from '@mahoshojo/contracts/arena-capabilities';
 import { hasCustomStoryLength, normalizeCustomStoryLength } from '@mahoshojo/domain/story-length';
 
 export type StoryLengthOption = 'default' | 'short' | 'standard' | 'detailed' | 'long';
@@ -32,6 +33,82 @@ type Props = {
   selectedLanguage: string;
   onSelectedLanguageChange: (value: string) => void;
 };
+
+export function StoryGuidanceField({
+  id, ariaLabel, name = 'arena_story_guidance', isGenerating, userGuidance, onUserGuidanceChange,
+}: Pick<Props, 'isGenerating' | 'userGuidance' | 'onUserGuidanceChange'> & {
+  id: string;
+  ariaLabel?: string;
+  name?: string;
+}) {
+  const countId = id + '-count';
+  const [pasteOverflow, setPasteOverflow] = useState(0);
+  const nearLimit = userGuidance.length >= MAX_GLOBAL_GUIDANCE_LENGTH * 0.9;
+  const changeGuidance = (value: string) => {
+    setPasteOverflow(0);
+    onUserGuidanceChange(value);
+  };
+  return (
+    <>
+      <textarea
+        id={id}
+        aria-label={ariaLabel}
+        aria-describedby={countId}
+        name={name}
+        rows={3}
+        className="input-field block field-sizing-content min-h-24 max-h-72 resize-y"
+        placeholder="描述你希望发生的剧情、人物互动或叙事风格……"
+        maxLength={MAX_GLOBAL_GUIDANCE_LENGTH}
+        autoComplete="new-password"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        data-form-type="other"
+        data-lpignore="true"
+        data-1p-ignore="true"
+        data-bwignore="true"
+        disabled={isGenerating}
+        value={userGuidance}
+        onChange={(e) => changeGuidance(e.target.value)}
+        onPaste={(e) => {
+          const { value, selectionStart, selectionEnd } = e.currentTarget;
+          const pasted = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+          const length = value.length - (selectionEnd - selectionStart) + pasted.length;
+          if (length > MAX_GLOBAL_GUIDANCE_LENGTH) {
+            e.preventDefault();
+            setPasteOverflow(length - MAX_GLOBAL_GUIDANCE_LENGTH);
+          } else {
+            setPasteOverflow(0);
+          }
+        }}
+      />
+      <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-xs">
+        <span
+          id={countId}
+          className={nearLimit ? 'battle-lite-strong-text font-semibold' : 'battle-lite-subtle-text'}
+        >
+          {userGuidance.length} / {MAX_GLOBAL_GUIDANCE_LENGTH} 字
+          {nearLimit && (userGuidance.length >= MAX_GLOBAL_GUIDANCE_LENGTH ? '（已达上限）' : '（接近上限）')}
+        </span>
+        {userGuidance ? (
+          <button
+            type="button"
+            className="battle-lite-tonal-button rounded px-3 py-2 text-xs font-semibold disabled:opacity-50"
+            onClick={() => changeGuidance('')}
+            disabled={isGenerating}
+          >
+            清空
+          </button>
+        ) : null}
+      </div>
+      {pasteOverflow > 0 && (
+        <p role="alert" className="battle-lite-strong-text mt-1 text-xs">
+          未粘贴。内容超出上限 {pasteOverflow} 字，请精简后重试。
+        </p>
+      )}
+    </>
+  );
+}
 
 export function StoryOptionsPanel({
   idPrefix = '',
@@ -87,38 +164,12 @@ export function StoryOptionsPanel({
             <input type="text" name="username" autoComplete="username" tabIndex={-1} readOnly />
             <input type="password" name="password" autoComplete="current-password" tabIndex={-1} readOnly />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              id={controlId('arena-story-guidance')}
-              name="arena_story_guidance"
-              type="text"
-              className="input-field flex-1 min-w-[12rem]"
-              placeholder="输入关键词或一句话 (最多200字)"
-              maxLength={200}
-              autoComplete="new-password"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              data-form-type="other"
-              data-lpignore="true"
-              data-1p-ignore="true"
-              data-bwignore="true"
-              disabled={isGenerating}
-              value={userGuidance}
-              onChange={(e) => onUserGuidanceChange(e.target.value)}
-            />
-            {userGuidance.trim() ? (
-              <button
-                type="button"
-                className="battle-lite-tonal-button rounded px-3 py-2 text-xs font-semibold disabled:opacity-50"
-                onClick={() => onUserGuidanceChange('')}
-                disabled={isGenerating}
-              >
-                清空
-              </button>
-            ) : null}
-          </div>
-          <p className="battle-lite-subtle-text mt-1 text-xs">例如：“在雨中相遇”、“保卫要地”、“猫咖聚会”等。</p>
+          <StoryGuidanceField
+            id={controlId('arena-story-guidance')}
+            isGenerating={isGenerating}
+            userGuidance={userGuidance}
+            onUserGuidanceChange={onUserGuidanceChange}
+          />
         </div>
       )}
 

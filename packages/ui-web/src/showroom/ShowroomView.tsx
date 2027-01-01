@@ -1,4 +1,5 @@
 import type { AdjudicatorEvent } from '@mahoshojo/domain/arena-types';
+import { StoryOptionsPanel } from '../arena/StoryOptionsPanel';
 import { AdjudicatorSettingsPanel } from '../arena/AdjudicatorSettingsPanel';
 import { useEffect, useState, type ReactNode } from 'react';
 import { DEFAULT_MODELSCOPE_SIZE, DEFAULT_MODELSCOPE_MODEL, type ModelScopePresetSize } from '@mahoshojo/ai-core/modelscope';
@@ -314,6 +315,7 @@ function BulkAnswerToolsSample() {
 }
 
 function FormsSection() {
+  const [guidance, setGuidance] = useState('两人在雨夜的车站避雨。\n从对话中揭开误会，结尾保留悬念。');
   const [readHistory, setReadHistory] = useState(true);
   const [writeHistory, setWriteHistory] = useState(true);
   const [retention, setRetention] = useState<ArenaHistoryRetentionStrategy>('keep-all');
@@ -337,6 +339,12 @@ function FormsSection() {
         onReadArenaHistoryChange={setReadHistory}
         onWriteArenaHistoryChange={setWriteHistory}
         onRetentionStrategyChange={setRetention}
+      />
+      <StoryOptionsPanel
+        idPrefix="showroom" enableUserGuidance isGenerating={false}
+        userGuidance={guidance} onUserGuidanceChange={setGuidance}
+        showStoryLength={false} storyLength="default" onStoryLengthChange={() => {}}
+        showLanguage={false} selectedLanguage="" onSelectedLanguageChange={() => {}}
       />
       <AdjudicatorSettingsPanel events={events} onEventsChange={setEvents} />
       <div className="max-w-md">

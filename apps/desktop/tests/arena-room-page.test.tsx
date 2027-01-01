@@ -178,9 +178,9 @@ const requiredButton = (text: string, scope?: ParentNode) => { const found = but
 const click = async (text: string, scope?: ParentNode) => { await act(async () => requiredButton(text, scope).click()); };
 const room = () => { const node = container.querySelector<HTMLElement>('[aria-label="桌面多人房间"]'); expect(node).not.toBeNull(); return node!; };
 const change = async (selector: string, value: string) => {
-  const input = document.querySelector<HTMLInputElement>(selector); expect(input, selector).not.toBeNull();
+  const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector); expect(input, selector).not.toBeNull();
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input!), 'value')!.set!.call(input, value);
     input!.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
@@ -206,6 +206,11 @@ const assertConstrained = () => {
   expect(diagnostics!.closest('[hidden]')).not.toBeNull();
   for (const control of container.querySelectorAll('textarea, [aria-label="API Key"], [role="combobox"]')) {
     if (control.closest('[aria-label="本次房间服务器生成选择"]')) continue;
+    // 成员可在提案工作区编辑自己的故事引导；普通对战输入仍须隐藏、禁用。
+    if (control.matches('[aria-labelledby="arena-room-proposal-workspace-heading"] textarea[name="arena_story_guidance"]')) {
+      expect(mocks.owner?.getSnapshot().session?.self.role).toBe('member');
+      continue;
+    }
     if (mocks.owner?.getSnapshot().session?.self.role !== 'host') expect(control.closest('[hidden]')).not.toBeNull();
     if (!mocks.owner?.canEditHostDraft()) expect(control.matches(':disabled')).toBe(true);
   }
@@ -916,9 +921,9 @@ describe('Desktop /arena Room journey through the real route and Native bridge',
     const seed = savedDraft(); seedOrdinary({ ...seed, scenario: { ...seed.scenario, isPreset: false } }); await mount(); const before = ordinarySnapshot(); await open();
     const create = await startAction('创建多人房间', 'create'); const authority = await confirmMembership(create, 'host');
     const editor = container.querySelector<HTMLElement>('[aria-label="房主本地故事设置"]')!;
-    expect(editor).not.toBeNull(); expect(editor.querySelector('input[name="arena_story_guidance"]')!.matches(':disabled')).toBe(true);
+    expect(editor).not.toBeNull(); expect(editor.querySelector('textarea[name="arena_story_guidance"]')!.matches(':disabled')).toBe(true);
     await publishOnline(authority); assertConstrained();
-    expect(editor.querySelector('input[name="arena_story_guidance"]')!.matches(':disabled')).toBe(false);
+    expect(editor.querySelector('textarea[name="arena_story_guidance"]')!.matches(':disabled')).toBe(false);
     expect(container.querySelectorAll('#arena-story-guidance')).toHaveLength(1);
     expect(container.querySelectorAll('#room-host-draft-arena-story-guidance')).toHaveLength(1);
     expect(editor.querySelector<HTMLLabelElement>('label[for="room-host-draft-arena-story-guidance"]')!.control).toBe(editor.querySelector('#room-host-draft-arena-story-guidance'));
@@ -941,10 +946,10 @@ describe('Desktop /arena Room journey through the real route and Native bridge',
     await click('发布已比较的设置', room()); const publishing = await startAction('确认发布房间配置', 'config');
     expect(publishing.action).toMatchObject({ kind: 'config', request: { expectedRevision: authority.snapshot.revision,
       sharedConfig: { userGuidance: '房主本地新引导', storyLength: 'long', customStoryLength: null, selectedLanguage: other.value } } });
-    expect(editor.querySelector('input[name="arena_story_guidance"]')!.matches(':disabled')).toBe(true);
+    expect(editor.querySelector('textarea[name="arena_story_guidance"]')!.matches(':disabled')).toBe(true);
     await port.deliver({ kind: 'mutation-unknown', operation: 'config', intentId: 'config-unknown', roomId: authority.roomId });
     await port.deliver({ kind: 'request-error', operation: 'config', requestId: publishing.requestId, error: ipcFixture.error });
-    expect(editor.querySelector('input[name="arena_story_guidance"]')!.matches(':disabled')).toBe(true);
+    expect(editor.querySelector('textarea[name="arena_story_guidance"]')!.matches(':disabled')).toBe(true);
     await change('#room-host-draft-arena-story-guidance', 'must remain blocked');
     expect(ordinarySnapshot().advanced).toBe(after.advanced); expect(port.actions.map(value => value.action.kind)).toEqual(['create', 'config']); assertNoExecution();
   });
@@ -1010,7 +1015,7 @@ describe('Desktop /arena Room journey through the real route and Native bridge',
     const subscribed = port.nextSubscription(); await act(async () => { delivered.ackGate.resolve(); await subscribed; });
     await publishOnline(resolved);
     expect(room().textContent).not.toContain('提案 ID：host-review-proposal');
-    expect(container.querySelector<HTMLInputElement>('#room-host-draft-arena-story-guidance')!.value).toBe('尚未发布的本机 dirty draft');
+    expect(container.querySelector<HTMLTextAreaElement>('#room-host-draft-arena-story-guidance')!.value).toBe('尚未发布的本机 dirty draft');
     await click('比较本地与房间设置', room());
     await vi.waitFor(async () => { await act(async () => { await Promise.resolve(); }); expect(room().querySelector('[aria-label="本地与房间配置比较"] pre')).not.toBeNull(); });
     const comparison = room().querySelectorAll('[aria-label="本地与房间配置比较"] pre');
@@ -1098,7 +1103,7 @@ describe('Desktop /arena Room journey through the real route and Native bridge',
     await act(async () => { late.pullGate.resolve(); await late.pullReturned.promise; });
     await act(async () => port.notify(late));
     expect(ordinarySnapshot()).toEqual(afterRetirement); expect(container.textContent).toBe(textAfterRetirement);
-    expect(container.querySelector<HTMLInputElement>('#arena-story-guidance')!.value).toBe('账号退休后的当前普通草稿');
+    expect(container.querySelector<HTMLTextAreaElement>('#arena-story-guidance')!.value).toBe('账号退休后的当前普通草稿');
     expect(container.textContent).not.toContain('旧账号晚到的服务器设定'); expect(port.subscriptions).toHaveLength(1);
     expect(port.actions.map(item => item.action.kind)).toEqual(['create', 'proposal-resolve']); assertNoExecution();
   });
@@ -1333,12 +1338,12 @@ const memberWorkspace = () => {
   expect(node, 'the real shared full member workspace').not.toBeNull(); return node!;
 };
 const memberGuidance = () => {
-  const input = memberWorkspace().querySelector<HTMLInputElement>('input[name="arena_story_guidance"]');
+  const input = memberWorkspace().querySelector<HTMLTextAreaElement>('textarea[name="arena_story_guidance"]');
   expect(input).not.toBeNull(); return input!;
 };
 const editMemberGuidance = async (value: string) => {
   const input = memberGuidance(); await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
@@ -1367,8 +1372,7 @@ describe('Desktop member full shared editor journey', () => {
     expect(memberGuidance().matches(':disabled')).toBe(true);
     expect(memberWorkspace().textContent).not.toContain('上次提案请求结果未知');
     await publishOnline(session); expect(memberGuidance().matches(':disabled')).toBe(false);
-    // HTML text inputs normalize line breaks; the model retains the full protocol value.
-    expect(memberGuidance().value).toBe(session.snapshot.sharedConfig.userGuidance.replace(/[\r\n]/g, ''));
+    expect(memberGuidance().value).toBe(session.snapshot.sharedConfig.userGuidance.replace(/\r\n?/g, '\n'));
     await editMemberGuidance('仅保存在成员稿中的修改');
     expect(ordinarySnapshot()).toEqual(ordinary); expect(port.actions.map(item => item.action.kind)).toEqual(['join']);
     assertConstrained(); assertNoExecution();
@@ -1542,6 +1546,6 @@ it('keeps top-page draft repair and discard constrained while allowing a read-on
   await click('清除草稿', notice); await click('重试保存草稿', notice);
   expect(window.confirm).not.toHaveBeenCalled(); expect(ordinarySnapshot()).toEqual(before);
   expect(container.querySelector('[aria-label="战报结果"]')?.textContent).toContain(reportText);
-  expect((container.querySelector('#room-host-draft-arena-story-guidance') as HTMLInputElement).value).toBe('保留房主未存引导');
+  expect((container.querySelector('#room-host-draft-arena-story-guidance') as HTMLTextAreaElement).value).toBe('保留房主未存引导');
   assertConstrained();
 });

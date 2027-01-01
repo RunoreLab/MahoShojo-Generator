@@ -261,9 +261,9 @@ test('真实 Lite 页面通过共源页框保留四模式、故事输入清除�
       await act(async () => button(label).click()); expect(useBattleStore.getState().battleMode).toBe(value);
     }
     expect(container.textContent).toContain('battle-lite-scenario');
-    const guidance = container.querySelector<HTMLInputElement>('#arena-story-guidance')!;
+    const guidance = container.querySelector<HTMLTextAreaElement>('#arena-story-guidance')!;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(guidance, '雨夜相遇');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(guidance, '雨夜相遇');
       guidance.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(useBattleStore.getState().settings.userGuidance).toBe('雨夜相遇');
