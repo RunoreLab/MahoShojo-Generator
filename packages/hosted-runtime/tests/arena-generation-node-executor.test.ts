@@ -462,7 +462,7 @@ describe('Node Arena generation executor', () => {
       generationRequestId: 'request-byok-safety-budget',
       payload: {
         ...validPayload,
-        userGuidance: '安'.repeat(130_000),
+        combatants: [{ data: { name: 'A', description: '安'.repeat(130_000) } }, validPayload.combatants[1]],
         customProvider: {
           providerId: 'chatbox',
           modelId: 'gpt-5.4',
@@ -480,7 +480,23 @@ describe('Node Arena generation executor', () => {
     expect(generateWithStructuredAI).not.toHaveBeenCalled();
   });
 
-  it('keeps legacy non-stream guidance bounds before safety and prompting', async () => {
+  it.each(['generate', 'generate-stream'])('rejects 801 guidance units before safety on %s', async (endpoint) => {
+    const enforceSafety = vi.fn();
+    const executor = createNodeArenaGenerationExecutor({
+      env: {}, finalizer, signatureService, enforceSafety, generateWithStreamAI: vi.fn(),
+    });
+    const result = await executor.prepare!({
+      request: new Request('https://example.test/api/arena/' + endpoint),
+      actorKey: 'anonymous:test',
+      generationRequestId: 'request-guidance-overflow',
+      payload: { ...validPayload, userGuidance: '用'.repeat(799) + '😀' },
+    });
+    expect((result as Response).status).toBe(400);
+    await expect((result as Response).json()).resolves.toMatchObject({ code: 'INVALID_USER_GUIDANCE' });
+    expect(enforceSafety).not.toHaveBeenCalled();
+  });
+
+  it('preserves 800 user guidance units before non-stream safety and prompting', async () => {
     let inspectedText = '';
     const inspected = vi.fn(async (input: { combinedText: string }) => {
       inspectedText = input.combinedText;
@@ -494,7 +510,7 @@ describe('Node Arena generation executor', () => {
       generateWithStructuredAI: vi.fn(),
       generateWithStreamAI: vi.fn(),
     });
-    const userGuidance = `${'用'.repeat(200)}USER_TAIL`;
+    const userGuidance = `${'用'.repeat(791)}USER_TAIL`;
     const characterGuidance = `${'角'.repeat(100)}CHARACTER_TAIL`;
 
     const prepared = await executor.prepare!({
@@ -515,9 +531,9 @@ describe('Node Arena generation executor', () => {
       prepared instanceof Response
       || isArenaGenerationAuditableRejection(prepared)
     ) throw new Error('unexpected response');
-    expect(prepared.executionPayload.userGuidance).toBe('用'.repeat(200));
+    expect(prepared.executionPayload.userGuidance).toBe(userGuidance);
     expect(inspected).toHaveBeenCalledWith(expect.objectContaining({
-      combinedText: expect.not.stringContaining('USER_TAIL'),
+      combinedText: expect.stringContaining('USER_TAIL'),
     }));
     expect(inspectedText).not.toContain('CHARACTER_TAIL');
   });
@@ -534,7 +550,7 @@ describe('Node Arena generation executor', () => {
       }),
       generateWithStreamAI: vi.fn(),
     });
-    const userGuidance = `${'用'.repeat(200)}STREAM_USER_TAIL`;
+    const userGuidance = `${'用'.repeat(784)}STREAM_USER_TAIL`;
     const characterGuidance = `${'角'.repeat(100)}STREAM_CHARACTER_TAIL`;
 
     const prepared = await executor.prepare!({

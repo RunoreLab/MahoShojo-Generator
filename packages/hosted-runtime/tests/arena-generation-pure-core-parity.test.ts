@@ -22,11 +22,11 @@ describe('Arena Hosted and pure-core prompt parity', () => {
   }
 });
 
-it('keeps delivery-specific guidance truncation in Hosted, including boundary whitespace', async () => {
+it('keeps the same trimmed guidance on both Hosted deliveries', async () => {
   const guidance = `${'字'.repeat(199)} 尾部完整保留`;
   for (const delivery of arenaDeliveries) {
     const payload = { ...arenaParityPayload('classic', delivery), userGuidance: `  ${guidance}  ` };
     const result = await buildArenaGenerationPrompt({ actorKey: 'fixture', payload, random: () => 0 });
-    expect(result.metadata.userGuidance).toBe(delivery === 'non-stream' ? guidance.slice(0, 200) : guidance);
+    expect(result.metadata.userGuidance).toBe(guidance);
   }
 });

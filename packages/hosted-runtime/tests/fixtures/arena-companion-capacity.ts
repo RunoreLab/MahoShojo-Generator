@@ -96,7 +96,8 @@ export function arenaCompanionCapacityFixture(name: string): ArenaCompanionCapac
   }
   if (name === 'structured_metadata_guidance_adjudication') {
     const { payload, fundingMode } = metadataPayload(1024);
-    return { name, payload, fundingMode, source: JSON.stringify(reportBase()), notes: ['201/101 UTF-16-unit guidance inputs are reduced to 200/100 by production prompt code. 100 adjudications are generated from request events, not forged result input.'] };
+    payload.userGuidance = CTRL.repeat(800);
+    return { name, payload, fundingMode, source: JSON.stringify(reportBase()), notes: ['Story guidance retains all 800 UTF-16 units. Character guidance is reduced from 101 to 100. 100 adjudications are generated from request events, not forged result input.'] };
   }
   if (name === 'freeweb_4m_plus_metadata') {
     const { payload, fundingMode } = metadataPayload(1024); payload.reportFormat = 'web';

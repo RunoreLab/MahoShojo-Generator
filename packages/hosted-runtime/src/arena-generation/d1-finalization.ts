@@ -1,3 +1,4 @@
+import { MAX_GLOBAL_GUIDANCE_LENGTH } from '@mahoshojo/contracts/arena-capabilities';
 import { hasArenaWebPackageMeta, hasArenaWebPackageReport } from '@mahoshojo/ai-core/arena-generation';
 import type {
   ArenaGenerationRejectedTerminalRecorder,
@@ -493,7 +494,7 @@ const buildExtraJson = async (
         currentStateSummary: boundedString(impact.currentStateSummary, 2_000),
       }];
     }),
-    userGuidance: boundedString(input.payload.userGuidance, 600),
+    userGuidance: boundedString(input.payload.userGuidance, MAX_GLOBAL_GUIDANCE_LENGTH),
     scenario: {
       title: boundedString(scenario?.title, 300) ?? boundedString(scenario?.name, 300),
       isNative: serverContext?.scenarioNative === true,
@@ -1101,7 +1102,7 @@ VALUES (
         numberOf(usage?.totalTokens),
         numberOf(usage?.cachedTokens),
         numberOf(usage?.reasoningTokens),
-        boundedString(input.payload.userGuidance, 600),
+        boundedString(input.payload.userGuidance, MAX_GLOBAL_GUIDANCE_LENGTH),
         null,
         JSON.stringify(extraJson),
         endedAt.toISOString(),

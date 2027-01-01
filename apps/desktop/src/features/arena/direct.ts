@@ -27,7 +27,7 @@ import { RepairNormalizeError } from '@mahoshojo/ai-core/repair-pipeline';
 import { AiStreamProtocolError, collectAiStreamResult, looksLikeTrivialEmptyOutput, type AiStreamEvent } from '@mahoshojo/ai-core/stream-events';
 import { ARENA_METADATA_TRUNCATED_MESSAGE, type NarrativeDraftCompletion } from '@mahoshojo/domain/narrative-drafts';
 import { findAiProviderPreset } from '@mahoshojo/ai-core/provider-catalog';
-import { ARENA_CANONICAL_RESOURCE_LIMITS } from '@mahoshojo/contracts/arena-capabilities';
+import { ARENA_CANONICAL_RESOURCE_LIMITS, MAX_GLOBAL_GUIDANCE_LENGTH } from '@mahoshojo/contracts/arena-capabilities';
 import { AiExecutionRequestSchema, validateArenaAiInputJson, type AiExecutionFinishReason, type AiExecutionResult, type AiExecutionUsage } from '@mahoshojo/contracts/ai-execution';
 import { WebPackageRefSchema, type WebPackageRef } from '@mahoshojo/contracts/web-package';
 import type { BattleReportRenderSnapshotV1 } from '@mahoshojo/contracts';
@@ -197,6 +197,9 @@ export const executeArenaDirect = async (
   } catch {
     return failed('invalid-request', 'Arena 输入或连续故事上下文未通过资源校验。');
   }
+  if ((payload.userGuidance?.length ?? 0) > MAX_GLOBAL_GUIDANCE_LENGTH) {
+    return failed('invalid-request', `故事方向引导不能超过 ${MAX_GLOBAL_GUIDANCE_LENGTH} 字`);
+  }
   if (target?.kind === 'system') return failed('unsupported-model', '系统默认配置需要服务器执行。');
   if (target?.kind === 'preset') {
     const preset = findAiProviderPreset(target.providerId);
@@ -243,7 +246,7 @@ export const executeArenaDirect = async (
   };
   const schema = buildArenaStructuredReportSchema(reportOptions);
   const prompt = assembleArenaGenerationPrompt({
-    payload: { ...payload, userGuidance: streaming ? (payload.userGuidance ?? '').trim() : (payload.userGuidance ?? '').trim().slice(0, 200) },
+    payload: { ...payload, userGuidance: (payload.userGuidance ?? '').trim() },
     outputContract: web ? packageContext ? 'web-package-target' : 'web-document' : streaming ? 'stream-markdown' : 'structured-report',
     ...(packageContext ? { packageContext } : {}),
     reporterInfo: host.reporterInfo,

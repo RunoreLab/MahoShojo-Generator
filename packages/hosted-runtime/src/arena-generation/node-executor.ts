@@ -1,3 +1,4 @@
+import { MAX_GLOBAL_GUIDANCE_LENGTH } from '@mahoshojo/contracts/arena-capabilities';
 import { resolveArenaDefaultMaxOutputTokens } from '@mahoshojo/ai-core/generation-settings';
 import { strictGenerationHooks } from './strict-generation';
 import { STRICT_RANKED_MODEL_FALLBACKS, isStrictRankedModelBlacklisted } from '@mahoshojo/domain/arena-ranked-model-policy';
@@ -400,7 +401,6 @@ const buildSafetyText = async (
   policy: SafetyCheckPolicy,
   enableBundle: boolean,
 ): Promise<string> => {
-  const preserveLegacyNonStreamBounds = (payload.__arenaServerContextV1 as Record<string, unknown> | undefined)?.deliveryMode === 'non-stream';
   const inputs: Array<{
     type: keyof SafetyCheckPolicy;
     content: string;
@@ -417,10 +417,7 @@ const buildSafetyText = async (
     const guidance = readString(combatant.characterGuidance).slice(0, 100);
     if (guidance) inputs.push({ type: 'userGuidance', content: guidance, isNative: false });
   }
-  const rawUserGuidance = readString(payload.userGuidance);
-  const userGuidance = preserveLegacyNonStreamBounds
-    ? rawUserGuidance.slice(0, 200)
-    : rawUserGuidance;
+  const userGuidance = readString(payload.userGuidance);
   if (userGuidance) inputs.push({ type: 'userGuidance', content: userGuidance, isNative: false });
   if (payload.readNarrativeHistory === true && Array.isArray(payload.narrativeHistory)) {
     inputs.push({
@@ -583,6 +580,12 @@ export const createNodeArenaGenerationExecutor = (
     preparePayload: async ({ request, actorKey, generationRequestId, payload }) => {
       const readinessFailure = await options.readinessCheck?.() ?? null;
       if (readinessFailure) return readinessFailure;
+      if (typeof payload.userGuidance === 'string' && payload.userGuidance.length > MAX_GLOBAL_GUIDANCE_LENGTH) {
+        return jsonResponse({
+          code: 'INVALID_USER_GUIDANCE',
+          error: `故事方向引导不能超过 ${MAX_GLOBAL_GUIDANCE_LENGTH} 字`,
+        }, 400);
+      }
       const startedAt = now().toISOString();
       const requestAuditContext = arenaRequestAuditContext(request);
       const trustedGuidance = await (
@@ -681,9 +684,6 @@ export const createNodeArenaGenerationExecutor = (
           code: 'ARENA_SEASON_AUTHORITY_UNAVAILABLE',
           error: 'Arena season authority unavailable',
         }, 503);
-      }
-      if (requestAuditContext.deliveryMode === 'non-stream') {
-        normalized.userGuidance = readString(normalized.userGuidance).slice(0, 200) || null;
       }
       const fundingMode: ArenaHostedFundingMode = customProviderResolution.value
         && customProviderResolution.value.provider.id !== 'system'

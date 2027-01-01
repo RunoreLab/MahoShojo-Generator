@@ -125,15 +125,7 @@ export const buildArenaGenerationPrompt = async (input: {
       packagePrompt = buildWebPackagePromptFromProjection(webPackagePromptProjection);
     }
   }
-  const rawUserGuidance = text(payload.userGuidance);
-  // Legacy non-stream handlers bounded this field before safety, prompting,
-  // response projection and history writes. Streaming intentionally remains
-  // free-form and keeps the full guidance text.
-  const userGuidance = (
-    asRecord(payload.__arenaServerContextV1)?.deliveryMode === 'non-stream'
-      ? rawUserGuidance.slice(0, 200)
-      : rawUserGuidance
-  ) || null;
+  const userGuidance = text(payload.userGuidance) || null;
   return assembleArenaGenerationPrompt({
     payload: { ...payload, userGuidance },
     outputContract,

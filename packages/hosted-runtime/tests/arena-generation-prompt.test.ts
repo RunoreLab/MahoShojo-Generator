@@ -148,15 +148,15 @@ describe('Arena generation prompt', () => {
     expect(result.prompt).toContain('严格按宿主 JSON Schema');
     expect(result.prompt).not.toContain('请在文末 Arena control trailer');
     expect(result.prompt).not.toContain('## 胜利者');
-    expect(result.metadata.userGuidance).toHaveLength(200);
+    expect(result.metadata.userGuidance).toBe(longGuidance);
     expect(result.metadata.characterGuidances).toEqual([{
       characterName: 'A',
       guidance: `甲${'行动'.repeat(60)}尾`.slice(0, 100),
     }]);
-    expect(result.prompt).not.toContain('USER_TAIL_UNIQUE');
+    expect(result.prompt).toContain(longGuidance);
   });
 
-  it('流式契约不套用 legacy non-stream 的 userGuidance 200 字截断', async () => {
+  it('流式契约保留完整故事引导', async () => {
     const longGuidance = `前${'续'.repeat(210)}USER_TAIL_UNIQUE`;
     const result = await buildArenaGenerationPrompt({
       actorKey: 'anonymous:test',

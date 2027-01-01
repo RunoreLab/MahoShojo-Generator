@@ -11,7 +11,7 @@ const report = { headline: '测试', article: { body: '正文', analysis: '点�
 const payload = {
   generationRequestId: 'request-capacity-fixture', reportFormat: 'markdown', mode: 'classic',
   combatants: [{ data: { name: 'A' }, characterGuidance: 'x'.repeat(99) + '😀' }, { data: { name: 'B' } }],
-  writeArenaHistory: false, writeCurrentState: false, userGuidance: 'x'.repeat(199) + '😀',
+  writeArenaHistory: false, writeCurrentState: false, userGuidance: 'x'.repeat(798) + '😀',
   scenarioTitle: '场景', language: 'zh-CN', customStoryLength: '短篇',
   adjudicationEvents: [{ type: 'binary', probability: 100, description: '原输入事件' }],
   adjudicationResults: [{ description: 'FORGED_CLIENT_RESULT' }], readNarrativeHistory: true, narrativeHistory: [],
@@ -38,8 +38,7 @@ describe('C2 actual runtime and legacy companion parity', () => {
     expect(value.metadata).toEqual(modern.headerMeta);
     expect(Object.keys(value.metadata!)).toHaveLength(kind === 'package' ? 12 : 11);
     expect(modern.response.headers.get('x-mahoshojo-stream-meta')).toBeNull();
-    expect(value.metadata!.userGuidance!.length).toBe(200);
-    expect(value.metadata!.userGuidance!.charCodeAt(199)).toBe(0xd83d);
+    expect(value.metadata!.userGuidance).toBe(payload.userGuidance);
     expect(value.metadata!.characterGuidances![0]!.guidance.charCodeAt(99)).toBe(0xd83d);
     expect(wire).toContain('\\ud83d');
     expect(JSON.stringify(value)).not.toContain('FORGED_CLIENT_RESULT');

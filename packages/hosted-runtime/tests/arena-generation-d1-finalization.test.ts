@@ -390,6 +390,7 @@ describe('Arena D1/R2 finalization ports', () => {
       getD1Client: () => client,
       now: () => new Date('2026-08-25T04:00:00.000Z'),
     });
+    const userGuidance = '引'.repeat(797) + '\n末尾';
     const structured = {
       headline: '原生 JSON 战报',
       article: { body: '正文', analysis: '点评' },
@@ -401,6 +402,7 @@ describe('Arena D1/R2 finalization ports', () => {
       ...claimInput,
       payload: {
         ...claimInput.payload,
+        userGuidance,
         writeArenaHistory: true,
         writeCurrentState: false,
         __arenaServerContextV1: {
@@ -414,9 +416,11 @@ describe('Arena D1/R2 finalization ports', () => {
 
     expect(client.boundCalls[0]?.[33]).toBe(structured.headline);
     expect(client.boundCalls[0]?.[34]).toBe(structured.officialReport.winner);
+    expect(client.boundCalls[0]?.[42]).toBe(userGuidance);
     const extraJson = client.boundCalls[0]?.[44];
     expect(extraJson).toEqual(expect.any(String));
     expect(JSON.parse(extraJson as string).localCardReconciliation).toMatchObject({
+      userGuidance,
       report: {
         headline: structured.headline,
         officialReport: { winner: structured.officialReport.winner },

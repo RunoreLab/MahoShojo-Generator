@@ -312,19 +312,27 @@ it('metadata unsafe keys and unexpected extractor errors never acquire draft evi
   } finally { repair.mockRestore(); }
 });
 
-it('retains Hosted trim/slice guidance semantics without altering the frozen source', async () => {
+it('retains all 800 guidance units in both modes without altering the frozen source', async () => {
   for (const mode of ['stream', 'non-stream'] as const) {
     const value = input();
-    const guidance = `  ${'中'.repeat(199)}  末尾  `;
+    const guidance = `  ${'中'.repeat(792)}  末尾  `;
     const native = harness(mode === 'stream' ? streamText : JSON.stringify(report));
     const withGuidance = { ...value, settings: { ...value.settings, userGuidance: guidance } };
     const context = host();
     await executeArenaDirect(native.options, withGuidance, task(mode), context, new AbortController().signal);
     const payload = { ...buildArenaGenerationInputSnapshot(withGuidance), adjudicationResults: [] };
-    const expected = assembleArenaGenerationPrompt({ payload: { ...payload, userGuidance: mode === 'stream' ? guidance.trim() : guidance.trim().slice(0, 200) }, outputContract: mode === 'stream' ? 'stream-markdown' : 'structured-report', reporterInfo: context.reporterInfo, adjudicationResults: [] });
+    const expected = assembleArenaGenerationPrompt({ payload: { ...payload, userGuidance: guidance.trim() }, outputContract: mode === 'stream' ? 'stream-markdown' : 'structured-report', reporterInfo: context.reporterInfo, adjudicationResults: [] });
     expect(native.request!.messages.at(-1)!.content).toBe(expected.prompt);
     expect(JSON.parse(native.request!.arenaInputJson!).userGuidance).toBe(guidance);
   }
+});
+it.each(['stream', 'non-stream'] as const)('rejects oversized guidance before %s dispatch', async mode => {
+  const native = harness();
+  const value = input();
+  const withGuidance = { ...value, settings: { ...value.settings, userGuidance: '引'.repeat(799) + '😀' } };
+  const result = await executeArenaDirect(native.options, withGuidance, task(mode), host(), new AbortController().signal);
+  expect(result).toMatchObject({ status: 'failed', code: 'invalid-request', message: expect.stringContaining('800') });
+  expect(native.invoke).not.toHaveBeenCalled();
 });
 it.each(['reject', 'null'] as const)('cancellation wins when asynchronous local metadata repair returns %s', async ending => {
   const abort = new AbortController();
@@ -461,16 +469,18 @@ describe('controlled Direct story request seam', () => {
     expect(native.request!.arenaInputJson).toContain('保留投影全文');
   });
   it('includes controlled internal guidance in the exact 12 MiB/+1 business byte gate', async () => {
-    const request = story(); request.userGuidance = '';
+    const request = story();
+    const scenario = { content: '' };
+    request.seed.scenario = scenario;
     const context = { ...host(), story: request };
     const baseline = JSON.stringify({ ...buildArenaStoryGenerationInputSnapshot(request), adjudicationResults: [] });
     const padding = ARENA_CANONICAL_RESOURCE_LIMITS.requestBodyBytes - new TextEncoder().encode(baseline).byteLength;
-    request.userGuidance = 'x'.repeat(padding);
+    scenario.content = 'x'.repeat(padding);
     const boundary = harness();
     expect((await executeArenaDirect(boundary.options, input(), task(), context, new AbortController().signal)).status).toBe('completed');
     expect(new TextEncoder().encode(boundary.request!.arenaInputJson).byteLength).toBe(ARENA_CANONICAL_RESOURCE_LIMITS.requestBodyBytes);
     expect(boundary.invoke).toHaveBeenCalledTimes(1);
-    request.userGuidance += 'x';
+    scenario.content += 'x';
     const rejected = harness();
     const stringify = JSON.stringify;
     const guard = vi.spyOn(JSON, 'stringify').mockImplementation((value, ...args) => {
