@@ -20,24 +20,29 @@ const online = (id: string, name: string) => ({
 });
 
 describe('Arena server-owned ranked entity binding', () => {
-  it.each(['arena/generate', 'generate-battle-story'])('checks final non-stream guidance normalization for %s', async (route) => {
-    const combatants = await Promise.all(['C01_egg.json', 'C02_pupa.json'].map(async (filename) => ({
-      type: 'canshou', isPreset: true, filename,
-      data: JSON.parse(await readFile(new URL(`../../../content/presets/${filename}`, import.meta.url), 'utf8')),
-    })));
-    const guidance = '引'.repeat(200);
-    const executor = createNodeArenaGenerationExecutor({ env: {}, signatureService: signatures,
-      readSeasonContext: async () => ({ ...season, storyGuidance: guidance }), enforceSafety: async () => null,
-      generateWithStreamAI: vi.fn(), finalizer: async () => ({ resultRef: null, ranking: null }) });
-    const prepared = await executor.prepare!({ request: new Request(`https://example.test/api/${route}`, {
-      headers: { 'cf-connecting-ip': '192.0.2.10' },
-    }), actorKey: 'user:42', generationRequestId: 'non-stream-guidance-binding', payload: {
-      combatants, mode: 'classic', language: 'zh-CN', readArenaHistory: false,
-      readCurrentState: false, readNarrativeHistory: false, userGuidance: ` ${guidance}ignored-suffix `,
-    } });
-    if (prepared instanceof Response || !('executionPayload' in prepared)) throw new Error('Expected prepared generation');
-    expect(prepared.executionPayload.userGuidance).toBe(guidance);
-    expect(prepared.executionPayload.__arenaServerContextV1).toMatchObject({ ratingEntityBinding: { status: 'bound' } });
+  describe.each(['arena/generate', 'generate-battle-story'])('%s non-stream season guidance', (route) => {
+    it.each([
+      { suffix: '', expectedBinding: { status: 'bound' } },
+      { suffix: '追加要求', expectedBinding: null },
+    ])('compares the full trimmed guidance with suffix "$suffix"', async ({ suffix, expectedBinding }) => {
+      const combatants = await Promise.all(['C01_egg.json', 'C02_pupa.json'].map(async (filename) => ({
+        type: 'canshou', isPreset: true, filename,
+        data: JSON.parse(await readFile(new URL(`../../../content/presets/${filename}`, import.meta.url), 'utf8')),
+      })));
+      const guidance = '引'.repeat(200);
+      const executor = createNodeArenaGenerationExecutor({ env: {}, signatureService: signatures,
+        readSeasonContext: async () => ({ ...season, storyGuidance: guidance }), enforceSafety: async () => null,
+        generateWithStreamAI: vi.fn(), finalizer: async () => ({ resultRef: null, ranking: null }) });
+      const prepared = await executor.prepare!({ request: new Request(`https://example.test/api/${route}`, {
+        headers: { 'cf-connecting-ip': '192.0.2.10' },
+      }), actorKey: 'user:42', generationRequestId: 'non-stream-guidance-binding', payload: {
+        combatants, mode: 'classic', language: 'zh-CN', readArenaHistory: false,
+        readCurrentState: false, readNarrativeHistory: false, userGuidance: ` ${guidance}${suffix} `,
+      } });
+      if (prepared instanceof Response || !('executionPayload' in prepared)) throw new Error('Expected prepared generation');
+      expect(prepared.executionPayload.userGuidance).toBe(guidance + suffix);
+      expect(prepared.executionPayload.__arenaServerContextV1).toMatchObject({ ratingEntityBinding: expectedBinding });
+    });
   });
 
   it.each(['arena/generate-stream', 'arena/generate', 'generate-battle-story', 'arena/session/generate-next'])(
