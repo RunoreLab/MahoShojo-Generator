@@ -1,7 +1,7 @@
 import {
   formatBattleStoryChapterProgress,
   type BattleStoryChapterPlan,
-} from './arena-battle-story-session';
+} from './arena-story-chapter-plan';
 import { hasAdjudicationRecordSection, iterateAdjudicationRecordMarkdownParts, materializeAdjudicationMarkdownPart, type AdjudicationMarkdownPart } from './arena-adjudication-markdown';
 import type { AdjudicationResult } from './arena-types';
 
